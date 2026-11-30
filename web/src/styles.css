@@ -1217,3 +1217,4 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 
 /* Prevenção de perdas: célula acima das colegas */
 .table-wrap tbody tr td.alerta, .table-wrap tbody tr:nth-child(even) td.alerta { background: var(--critical-soft); }
+.aviso-carga { display: flex; gap: 6px; align-items: center; background: #fff7e0; border: 1px solid #f0d78a; padding: 8px 12px; border-radius: 10px; color: #6b4e00; }

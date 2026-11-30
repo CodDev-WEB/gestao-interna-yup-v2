@@ -17,6 +17,7 @@ import type { JobState, RunRecord, Settings, Store } from '../src/sync/store'
 import type { Aviso, TypedRow } from '../src/sync/convert'
 import { mirrorSql } from '../scripts/mirror-sql'
 import { auditar, comparar, texto, unidades } from '../src/auditoria'
+import { perfilEfetivo } from '../src/tributacao'
 
 let passed = 0
 async function test(name: string, fn: () => unknown | Promise<unknown>) {
@@ -37,6 +38,12 @@ await test('toTimestamp: hora local sem fuso vira instante com -03:00', () => {
   assert.equal(toTimestamp('2026-11-10T17:22:33Z', '-03:00'), '2026-11-10T17:22:33.000Z')
   assert.throws(() => toTimestamp('2026-02-30 10:00', '-03:00'))
   assert.throws(() => toTimestamp('ontem', '-03:00'))
+})
+await test('tributação: perfil da variação na empresa vence o da variação, que vence o da mercadoria (0 = herda)', () => {
+  assert.deepEqual(perfilEfetivo(3, 1, 1), { perfil: 3, origem: 'empresa' })
+  assert.deepEqual(perfilEfetivo(0, 2, 1), { perfil: 2, origem: 'variacao' })
+  assert.deepEqual(perfilEfetivo(0, 0, 1), { perfil: 1, origem: 'mercadoria' })
+  assert.deepEqual(perfilEfetivo(0, 0, 0), { perfil: 0, origem: 'nenhum' })
 })
 await test('auditoria: valores em centavos sem erro de ponto flutuante', () => {
   assert.equal(unidades('7686108.75', 2), 768610875n)

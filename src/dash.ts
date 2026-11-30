@@ -5,6 +5,7 @@ import { SupabaseError, type Supabase } from './supabase/client'
 import { produtoDetalhe } from './produto'
 import { clienteDetalhe, vendasCarregadasAte } from './cliente'
 import { mixAno, mixFamilia } from './mix'
+import { carregarTributacao } from './tributacao'
 
 export class DashError extends Error {}
 
@@ -502,6 +503,25 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const ano = int(q.get('ano'), Number(hojeBelem().slice(0, 4)), 2020, 2100)
       return relatorioExato(db, { fonte: 'vendas', de: `${ano}-01-01`, ate: `${ano}-12-31`, grupos: ['item'], metricas: ['liquido', 'qtd', 'documentos'], filtros: { setor_comercial: 'Sem setor' }, ordem: 'liquido', limite: 500 })
         .catch(e => { throw faltaSetores(e) })
+    }
+
+    // Tributação de ICMS: perfil de cada produto vendido no período (Tributada, Isenta, Substituída) e as regras do PA.
+    case 'tributacao': {
+      const fim = hojeBelem()
+      const de = ISO.test(q.get('de') ?? '') ? q.get('de')! : fim.slice(0, 8) + '01'
+      const ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : fim
+      if (de > ate) throw new DashError('A data inicial é depois da final.')
+      const [t, vendas, ncm] = await Promise.all([
+        carregarTributacao(db),
+        db.rpc<{ linhas: Record<string, unknown>[]; limitado?: boolean }>('relatorio', { p: { fonte: 'vendas', de, ate, grupos: ['item'], metricas: ['qtd', 'liquido', 'documentos'], limite: 5000, ordem: 'liquido' } }),
+        db.selectAll<{ idmercadoriavariacao: number; ncm: string | null }>('vw_produto_classe', 'select=idmercadoriavariacao,ncm').catch(() => []),
+      ])
+      const ncmDe = new Map(ncm.map(x => [Number(x.idmercadoriavariacao), x.ncm]))
+      return {
+        de, ate, completo: t.completo, lido_em: t.lido_em, produtos_lidos: t.produtos_lidos, perfis: t.perfis, regras: t.regras, classificacoes: t.classificacoes, limitado: !!vendas.limitado,
+        // [variação, produto, NCM, perfil na empresa, na variação, na mercadoria (null = ainda não lido), qtd, valor, nº de vendas]
+        itens: vendas.linhas.map(l => { const id = Number(l.variacao), p = t.mapa.get(id); return [id, l.produto, ncmDe.get(id) ?? null, p?.pe ?? null, p?.pv ?? null, p?.pm ?? null, Number(l.qtd ?? 0), Number(l.liquido ?? 0), Number(l.documentos ?? 0)] }),
+      }
     }
 
     case 'meses':
