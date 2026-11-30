@@ -117,3 +117,19 @@ export async function descobrirCaixa(erp: ErpClient) {
   r.exemplos = exemplos
   return r
 }
+
+/** Onde o ERP guarda a tributação de ICMS de cada produto (perfil tributário, CST/CSOSN, alíquotas, ST). Só leitura. */
+export async function descobrirTributos(erp: ErpClient) {
+  const r: Record<string, unknown> = {}
+  const tentar = async (nome: string, sql: string, limite = 100) => {
+    try { assertReadOnly(sql); r[nome] = (await erp.page(sql, 0, limite)).rows.slice(0, limite) }
+    catch (e) { r[nome] = { erro: String(e instanceof Error ? e.message : e).slice(0, 200) } }
+  }
+  await tentar('tabelas', "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND (table_name ILIKE '%tribut%' OR table_name ILIKE '%icms%' OR table_name ILIKE '%fiscal%' OR table_name ILIKE '%imposto%') ORDER BY table_name")
+  await tentar('colunas_produto', "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_name IN ('mercadoria', 'mercadoria_variacao', 'mercadoria_empresa', 'mercadoria_variacao_empresa') AND (column_name ILIKE '%trib%' OR column_name ILIKE '%icms%' OR column_name ILIKE '%cst%' OR column_name ILIKE '%perfil%' OR column_name ILIKE '%cfop%' OR column_name ILIKE '%origem%' OR column_name ILIKE '%fiscal%' OR column_name ILIKE '%aliq%' OR column_name ILIKE 'per%') ORDER BY table_name, column_name")
+  await tentar('colunas_item_documento', "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'documento_mercadoria' AND (column_name ILIKE '%trib%' OR column_name ILIKE '%icms%' OR column_name ILIKE '%cst%' OR column_name ILIKE '%csosn%' OR column_name ILIKE '%perfil%' OR column_name ILIKE '%cfop%' OR column_name ILIKE '%st%' OR column_name ILIKE '%base%' OR column_name ILIKE '%aliq%' OR column_name ILIKE 'per%') ORDER BY column_name")
+  await tentar('colunas_perfil', "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_name IN ('perfil_tributario', 'perfil_tributario_estadual', 'classificacao_tributaria') ORDER BY table_name, column_name")
+  await tentar('perfil_tributario', 'SELECT t._idperfil, t.descricao, t.tipo, t.flaginativo FROM perfil_tributario t ORDER BY 1', 100)
+  await tentar('perfil_estadual_exemplo', 'SELECT t._idperfil, t._idnaturezaoperacao, t._uforigem, t._ufdestino, t.cst, t.pericms, t.pericmsst, t.permva, t.perreducaoicms, t.idmodalidadeicmsst FROM perfil_tributario_estadual t ORDER BY 1, 2', 100)
+  return r
+}
