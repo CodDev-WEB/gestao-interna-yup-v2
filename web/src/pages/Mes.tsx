@@ -5,6 +5,7 @@ import { useApi } from '../api'
 import { brl, brlCurto, dataCurta, dec, int, mes as fmtMes, pct, variacao } from '../format'
 import { ItemLink } from '../ProdutoPainel'
 import CustosMes from '../CustosMes'
+import DevolucoesMes from '../DevolucoesMes'
 import { ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type K = {
@@ -175,7 +176,7 @@ export default function Mes() {
         <Metric icon={<ArrowLeftRight size={18} />} tone="blue" label="Reposição" value={pct(k.compras_sobre_custo_pct)}
           detail={k.compras_sobre_custo_pct === null ? 'sem custo vendido para comparar' : k.compras_sobre_custo_pct > 110 ? 'comprou mais do que vendeu: estoque crescendo' : k.compras_sobre_custo_pct < 90 ? 'comprou menos do que vendeu: estoque diminuindo' : 'comprou perto do que vendeu'} />
         <Metric icon={<BadgePercent size={18} />} tone="gold" label="Descontos" value={pct(k.pct_desconto)} detail={`${brl(k.descontos)} sobre ${brl(k.faturamento_bruto)} bruto`} />
-        <Metric icon={<Undo2 size={18} />} tone={k.pct_devolucao && k.pct_devolucao > 3 ? 'red' : 'purple'} label="Devoluções" value={pct(k.pct_devolucao)} detail={`${brl(k.devolucoes)} em ${int(k.qtd_devolucoes)} devoluções`} />
+        <Metric icon={<Undo2 size={18} />} tone={k.pct_devolucao && k.pct_devolucao > 3 ? 'red' : 'purple'} label="Devoluções" value={pct(k.pct_devolucao)} detail={`${brl(k.devolucoes)} em ${int(k.qtd_devolucoes)} devoluções`} onClick={() => document.getElementById('devolucoes')?.scrollIntoView({ behavior: 'smooth' })} />
       </div>
       {k.itens_sem_custo > 0 && <p className="hint" style={{ marginTop: 10 }}>{int(k.itens_sem_custo)} itens vendidos no mês não têm custo no ERP: ficam fora da margem e do lucro.</p>}
 
@@ -257,6 +258,7 @@ export default function Mes() {
       </div>
 
       {atual && <CustosMes mes={atual} />}
+      {atual && <DevolucoesMes mes={atual} />}
 
       <div className="grid-2 section">
         <Painel titulo="Principais fornecedores nas compras" sub="De quem a Yup mais comprou para o estoque no mês.">
