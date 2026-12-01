@@ -16,7 +16,7 @@ type Resp = {
 }
 type Custos = { total: { cmc_produtos: number; cmc: number } }
 type Mov = { tipo: string; entrada: boolean; valor: number; unidades: number; movimentos: number }
-type Ponte = { mes: string; completa: boolean; calculado_em: string | null; estoque_inicial: number | null; estoque_final: number | null; movimentos: Mov[]; entradas: number; saidas: number; diferenca: number | null }
+type Ponte = { mes: string; completa: boolean; calculado_em: string | null; estoque_inicial: number | null; estoque_final: number | null; movimentos: Mov[]; entradas: number; saidas: number; diferenca: number | null; diferenca_negativos?: number | null; diferenca_custo?: number | null }
 const EXPLICA: Record<string, string> = {
   'Compras NF-e': 'notas de fornecedor, a custo de compra (com frete e ST)',
   'Compras avulsas (1A)': 'notas lançadas à mão',
@@ -134,7 +134,10 @@ export default function FechamentoMes({ mes, ei }: { mes: string; ei: RespEI | n
                   {po.movimentos.map(m => (
                     <tr key={m.tipo}><td className="wrap">{m.entrada ? '+ ' : '− '}{m.tipo}<small>{EXPLICA[m.tipo] ?? ''}{EXPLICA[m.tipo] ? ' · ' : ''}{int(m.movimentos)} movimentos</small></td>
                       <td className="r">{dec(Math.abs(m.unidades))}</td><td className={`r money ${m.entrada ? '' : 'down'}`}>{m.entrada ? '' : '−'}{brl(Math.abs(m.valor))}</td></tr>))}
-                  {po.diferenca !== null && <tr><td className="wrap">± Diferença de custo<small>reavaliação do custo médio a cada compra e saldos negativos (ficam fora do estoque)</small></td><td /><td className="r money">{brl(po.diferenca)}</td></tr>}
+                  {po.diferenca !== null && (po.diferenca_negativos != null && po.diferenca_custo != null ? <>
+                    <tr><td className="wrap">± Saldos negativos<small>itens com saldo negativo ficam fora do estoque; entradas que zeraram (ou saídas que aprofundaram) esses saldos</small></td><td /><td className="r money">{brl(po.diferenca_negativos)}</td></tr>
+                    <tr><td className="wrap">± Reavaliação do custo médio<small>o custo médio muda a cada compra e reavalia o que já estava no estoque</small></td><td /><td className="r money">{brl(po.diferenca_custo)}</td></tr>
+                  </> : <tr><td className="wrap">± Diferença de custo<small>saldos negativos (ficam fora do estoque) e reavaliação do custo médio a cada compra; separados a partir do próximo recálculo da madrugada</small></td><td /><td className="r money">{brl(po.diferenca)}</td></tr>)}
                   <tr className="ponte-total"><td><b>Estoque final</b><small>dia 1º do mês seguinte</small></td><td /><td className="r money"><b>{po.estoque_final === null ? 'mês em andamento' : brl(po.estoque_final)}</b></td></tr>
                 </tbody>
               </table></div>

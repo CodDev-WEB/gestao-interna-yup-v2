@@ -19,7 +19,7 @@ const c = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 const SEM_SETOR = 'Sem categoria'
 
 export type Corte = { mes: string; hist: number; doc: number } // primeiro _idhistorico e primeiro _iddocumento do mês
-export type SomaMes = { valor: number; unidades: number; itens: number; negativos: number; unidades_negativas: number; sem_custo: number; setores: Record<string, number> }
+export type SomaMes = { valor: number; unidades: number; itens: number; negativos: number; unidades_negativas: number; valor_negativo?: number; sem_custo: number; setores: Record<string, number> }
 
 /** Meses desde o início da linha do tempo do estoque até o mês atual. */
 export async function mesesDesdeInicio(db: Supabase, ate: string): Promise<string[]> {
@@ -98,9 +98,9 @@ export async function calcularLote(db: Supabase, ids: number[], meses: Corte[]):
       while (il < ls.length && ls[il]._iddocumento < k.doc) { const v = medioLinha.get(chave(ls[il]._iddocumento, ls[il]._idsequencia)); if (v !== undefined && v > 0) custo = v; il++ }
       const q = ih < hs.length ? Number(hs[ih].qtdsaldoatual ?? 0) : ih > 0 ? Number(hs[ih - 1].qtdnovosaldo ?? 0) : (saldoAtual.get(id) ?? 0)
       const s = out[k.mes]
-      if (q < 0) { s.negativos++; s.unidades_negativas += q; continue }
-      if (q === 0) continue
       const un = custo ?? medioAtual.get(id) ?? 0
+      if (q < 0) { s.negativos++; s.unidades_negativas += q; s.valor_negativo = (s.valor_negativo ?? 0) + c(q * un); continue }
+      if (q === 0) continue
       s.itens++; s.unidades += q
       if (un <= 0) { s.sem_custo++; continue }
       const v = c(q * un)
@@ -116,6 +116,7 @@ export function somar(a: Record<string, SomaMes>, b: Record<string, SomaMes>) {
   for (const [mes, x] of Object.entries(b)) {
     const s = a[mes] ?? (a[mes] = { valor: 0, unidades: 0, itens: 0, negativos: 0, unidades_negativas: 0, sem_custo: 0, setores: {} })
     s.valor += x.valor; s.unidades += x.unidades; s.itens += x.itens; s.negativos += x.negativos; s.unidades_negativas += x.unidades_negativas; s.sem_custo += x.sem_custo
+    if (x.valor_negativo !== undefined) s.valor_negativo = (s.valor_negativo ?? 0) + x.valor_negativo
     for (const [st, v] of Object.entries(x.setores)) s.setores[st] = (s.setores[st] ?? 0) + v
   }
   return a
@@ -194,7 +195,7 @@ export async function lerEstoqueInicial(db: Supabase) {
     const ant = meses[i - 1]?.[1]
     return {
       mes, data: `${mes}-01`, valor: s.valor / 100, unidades: Math.round(s.unidades * 1000) / 1000, itens: s.itens,
-      negativos: s.negativos, unidades_negativas: Math.round(s.unidades_negativas * 1000) / 1000, sem_custo: s.sem_custo,
+      negativos: s.negativos, unidades_negativas: Math.round(s.unidades_negativas * 1000) / 1000, valor_negativo: s.valor_negativo === undefined ? null : s.valor_negativo / 100, sem_custo: s.sem_custo,
       estoque_final: prox ? prox.valor / 100 : null,
       variacao_pct: ant && ant.valor ? Math.round((s.valor / ant.valor - 1) * 10000) / 100 : null,
       setores: Object.entries(s.setores).map(([setor, v]) => ({ setor, valor: v / 100, pct: s.valor ? Math.round(v * 10000 / s.valor) / 100 : null })).sort((a, b) => b.valor - a.valor),

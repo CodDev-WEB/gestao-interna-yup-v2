@@ -121,22 +121,28 @@ export async function rodadaPonte(db: Supabase, t: Tarefa) {
 export async function lerPonte(db: Supabase, mes: string) {
   const [partes, [pronto]] = await Promise.all([
     db.select<Linha>('sync_runs', `dataset=eq.ponte2_parte&details->>mes=eq.${mes}&select=id,started_at,details&order=started_at.desc`),
-    db.select<{ details: { meses?: Record<string, { valor: number }> } | null }>('sync_runs', 'dataset=eq.ei2_pronto&select=details&order=started_at.desc&limit=1'),
+    db.select<{ details: { meses?: Record<string, { valor: number; valor_negativo?: number }> } | null }>('sync_runs', 'dataset=eq.ei2_pronto&select=details&order=started_at.desc&limit=1'),
   ])
   const total = Math.max(0, ...partes.map(x => Number(x.details?.partes ?? 0)))
   const ult = Array.from({ length: total }, (_, p) => partes.find(x => Number(x.details?.parte) === p)).filter((x): x is Linha => !!x)
   const somas: Record<string, Soma> = {}
   for (const p of ult) for (const [t, s] of Object.entries(p.details.somas ?? {})) { const a = somas[t] ?? (somas[t] = { q: 0, v: 0, n: 0 }); a.q += s.q; a.v += s.v; a.n += s.n }
   const [y, m] = mes.split('-').map(Number), prox = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7)
+  const totalMov = Object.values(somas).reduce((a, s) => a + s.v, 0)
   const ei = pronto?.details?.meses?.[mes]?.valor ?? null, ef = pronto?.details?.meses?.[prox]?.valor ?? null
+  const negEi = pronto?.details?.meses?.[mes]?.valor_negativo, negEf = pronto?.details?.meses?.[prox]?.valor_negativo
+  const difTotal = ei !== null && ef !== null ? ef - ei - totalMov : null
+  // Saldos negativos ficam fora do estoque; o que os movimentos zeraram (ou aprofundaram) aparece separado.
+  const difNeg = difTotal !== null && negEi !== undefined && negEf !== undefined ? -(negEf - negEi) : null
   const movs = Object.entries(somas).filter(([t]) => t !== 'Cancelamentos (entra e sai)')
     .map(([tipo, s]) => ({ tipo, entrada: s.v > 0, valor: s.v / 100, unidades: Math.round(s.q * 1000) / 1000, movimentos: s.n }))
     .sort((a, b) => { const ia = ORDEM.indexOf(a.tipo), ib = ORDEM.indexOf(b.tipo); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || b.valor - a.valor })
-  const totalMov = Object.values(somas).reduce((a, s) => a + s.v, 0)
   return {
     mes, completa: total > 0 && ult.length === total, calculado_em: ult[0]?.started_at ?? null,
     estoque_inicial: ei === null ? null : ei / 100, estoque_final: ef === null ? null : ef / 100,
     movimentos: movs, entradas: movs.filter(x => x.entrada).reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100, saidas: movs.filter(x => !x.entrada).reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100,
-    diferenca: ei !== null && ef !== null ? (ef - ei - totalMov) / 100 : null,
+    diferenca: difTotal === null ? null : difTotal / 100,
+    diferenca_negativos: difNeg === null ? null : difNeg / 100,
+    diferenca_custo: difTotal === null || difNeg === null ? null : (difTotal - difNeg) / 100,
   }
 }
