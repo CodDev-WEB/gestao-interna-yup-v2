@@ -4,6 +4,7 @@ import { ArrowLeftRight, BadgePercent, ChevronLeft, ChevronRight, Hourglass, Pac
 import { useApi } from '../api'
 import { brl, brlCurto, dataCurta, dec, int, mes as fmtMes, pct, variacao } from '../format'
 import { ItemLink } from '../ProdutoPainel'
+import CustosMes from '../CustosMes'
 import { ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type K = {
@@ -254,6 +255,8 @@ export default function Mes() {
             extra={x => <>{dec(x.qtd)} un. a {brl(x.custo_medio)} · {int(x.notas)} {x.notas === 1 ? 'nota' : 'notas'}</>} vazio="Nenhuma compra carregada neste mês." />
         </Painel>
       </div>
+
+      {atual && <CustosMes mes={atual} />}
 
       <div className="grid-2 section">
         <Painel titulo="Principais fornecedores nas compras" sub="De quem a Yup mais comprou para o estoque no mês.">

@@ -6,6 +6,7 @@ import { produtoDetalhe } from './produto'
 import { clienteDetalhe, vendasCarregadasAte } from './cliente'
 import { mixAno, mixFamilia } from './mix'
 import { carregarTributacao } from './tributacao'
+import { custosMes } from './custos'
 
 export class DashError extends Error {}
 
@@ -522,6 +523,13 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
         // [variação, produto, NCM, perfil na empresa, na variação, na mercadoria (null = ainda não lido), qtd, valor, nº de vendas]
         itens: vendas.linhas.map(l => { const id = Number(l.variacao), p = t.mapa.get(id); return [id, l.produto, ncmDe.get(id) ?? null, p?.pe ?? null, p?.pv ?? null, p?.pm ?? null, Number(l.qtd ?? 0), Number(l.liquido ?? 0), Number(l.documentos ?? 0)] }),
       }
+    }
+
+    // Custos do mês por setor comercial: CMV, CMA e CMC (farmácia pelo inventário periódico).
+    case 'custos-mes': {
+      const m = q.get('mes')
+      const mes = m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : hojeBelem().slice(0, 7)
+      return custosMes(db, mes)
     }
 
     case 'meses':

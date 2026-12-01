@@ -169,7 +169,7 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/dash/')) {
         const rota = url.pathname.slice('/api/dash/'.length)
         // Mix e demanda junta o ano inteiro (vários segundos): fica pronto por 30 min no cache do Worker.
-        const cacheavel = rota === 'mix' || rota === 'mix-familia'
+        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes'
         const chave = new Request(`https://cache.yup.internal/${rota}?${url.searchParams}`)
         if (cacheavel && url.searchParams.get('novo') !== '1') { const c = await caches.default.match(chave).catch(() => undefined); if (c) return c }
         try {

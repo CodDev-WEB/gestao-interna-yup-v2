@@ -1218,3 +1218,22 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 /* Prevenção de perdas: célula acima das colegas */
 .table-wrap tbody tr td.alerta, .table-wrap tbody tr:nth-child(even) td.alerta { background: var(--critical-soft); }
 .aviso-carga { display: flex; gap: 6px; align-items: center; background: #fff7e0; border: 1px solid #f0d78a; padding: 8px 12px; border-radius: 10px; color: #6b4e00; }
+
+/* Custos do mês (CMV, CMA, CMC) */
+.custos-mes h2 { margin: 0 0 2px; font-size: 17px; }
+.custos-topo { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
+.custos-formulas { margin: 0 0 14px; padding: 12px 14px; background: var(--paper, #f5f5f7); border-radius: 10px; font-size: 13px; display: grid; gap: 4px; }
+.custos-formulas dt { font-weight: 700; margin-top: 6px; }
+.custos-formulas dd { margin: 0; color: var(--ink-2); }
+.custos-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.custos-kpis > div { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.custos-kpis span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.custos-kpis b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.custos-kpis small { font-size: 12px; color: var(--muted); }
+.linha-fora td { color: var(--muted); }
+.custos-formulas { display: block; }
+.custos-formulas dt, .custos-formulas dd { text-align: left; display: block; width: auto; }
+.custos-formulas dd { margin: 2px 0 0; }
+.custos-formulas h4 { margin: 8px 0 2px; font-size: 13px; }
+.custos-formulas h4:first-child { margin-top: 0; }
+.custos-formulas p { margin: 0 0 4px; color: var(--ink-2); }
