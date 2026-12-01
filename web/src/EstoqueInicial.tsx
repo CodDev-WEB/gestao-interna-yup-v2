@@ -49,7 +49,7 @@ export default function EstoqueInicial({ mes, r, error, reload }: { mes: string;
         </div>
       )}
       {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={5} /> : !lista.length ? (
-        <p className="hint">{r.em_andamento ? `Calculando pela primeira vez (${r.lotes_feitos} de ~33 lotes de itens). Leva cerca de uma hora; os números aparecem aqui ao terminar.` : 'Ainda não calculado.'}</p>
+        <p className="hint">{r.em_andamento ? `Calculando pela primeira vez (${r.lotes_feitos} de ~165 lotes de itens). Leva umas 3 horas; os números aparecem aqui ao terminar.` : 'Ainda não calculado.'}</p>
       ) : (
         <>
           <div className="table-wrap" tabIndex={0} role="region" aria-label="Estoque inicial por mês"><table>

@@ -5,15 +5,16 @@
 //    do primeiro movimento do item depois do corte; sem movimento depois, o "novo saldo" do último antes; sem nenhum
 //    movimento, o saldo atual.
 //  Custo: custo médio gravado pelo ERP no último item de documento antes do corte (venda, compra, ajuste...); sem
-//    documento antes, o custo médio atual.
+//    documento antes, o custo médio atual. Só o custo médio, como no relatório de estoque do ERP (sem cair para o
+//    último custo quando o médio é zero).
 //  Saldo negativo não entra no valor (é contado à parte). Só a loja (empresa 1, local 1).
 //
 // Calculado de madrugada em lotes de itens (limite de requisições por rodada do Worker) e guardado em sync_runs:
-// 'ei_parte' (somas de cada lote) e 'ei_pronto' (ao terminar).
+// 'ei2_parte' (somas de cada lote) e 'ei2_pronto' (ao terminar).
 
 import type { Supabase } from './supabase/client'
 
-export const EI_LOTE = 500
+export const EI_LOTE = 100
 const c = (v: unknown) => Math.round(Number(v ?? 0) * 100)
 const SEM_SETOR = 'Sem categoria'
 
@@ -56,34 +57,52 @@ export async function cortes(db: Supabase, ate: string): Promise<Corte[]> {
 /** Somas de um lote de itens para todos os meses. */
 export async function calcularLote(db: Supabase, ids: number[], meses: Corte[]): Promise<Record<string, SomaMes>> {
   const lista = ids.join(',')
-  const [hist, custos, atual, custoAtual, setores] = await Promise.all([
+  const [hist, linhas, atual, custoAtual, setores] = await Promise.all([
     db.selectAll<{ _idhistorico: number; idmercadoriavariacao: number; qtdsaldoatual: number; qtdnovosaldo: number }>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=in.(${lista})&_idlocalestoque=eq.1&sync_deleted_at=is.null&select=_idhistorico,idmercadoriavariacao,qtdsaldoatual,qtdnovosaldo&order=_idhistorico.asc`),
-    db.selectAll<{ _iddocumento: number; idmercadoriavariacao: number; valcustomedio: number | null; valcusto: number | null }>('erp_documento_mercadoria_custo', `idmercadoriavariacao=in.(${lista})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,valcustomedio,valcusto&order=_iddocumento.asc,_idsequencia.asc`),
+    db.selectAll<{ _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number }>('erp_documento_mercadoria', `idmercadoriavariacao=in.(${lista})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao&order=_iddocumento.asc,_idsequencia.asc`),
     db.selectAll<{ _idmercadoriavariacao: number; qtdsaldo: number }>('erp_mercadoria_estoque', `_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${lista})&select=_idmercadoriavariacao,qtdsaldo&order=_idmercadoriavariacao.asc`),
-    db.selectAll<{ _idmercadoriavariacao: number; valcusto: number; valcustomedio: number }>('erp_mercadoria_custo', `_idempresa=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${lista})&select=_idmercadoriavariacao,valcusto,valcustomedio&order=_idmercadoriavariacao.asc`),
+    db.selectAll<{ _idmercadoriavariacao: number; valcustomedio: number }>('erp_mercadoria_custo', `_idempresa=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${lista})&select=_idmercadoriavariacao,valcustomedio&order=_idmercadoriavariacao.asc`),
     db.selectAll<{ idmercadoriavariacao: number; setor: string }>('cad_setor_comercial', `idmercadoriavariacao=in.(${lista})&select=idmercadoriavariacao,setor&order=idmercadoriavariacao.asc`).catch(() => []),
   ])
   const agrupar = <T extends { idmercadoriavariacao: number }>(rows: T[]) => { const m = new Map<number, T[]>(); for (const r of rows) { const id = Number(r.idmercadoriavariacao); const l = m.get(id); if (l) l.push(r); else m.set(id, [r]) } return m }
-  const hPor = agrupar(hist), cPor = agrupar(custos)
+  const hPor = agrupar(hist), lPor = agrupar(linhas)
+  // Custo de cada item de documento: documento_mercadoria_custo não traz a variação, então liga-se pelo documento e
+  // sequência. Só as 3 últimas linhas de cada item antes de cada corte interessam (vale a última com médio > 0).
+  const chave = (d: number, q: number) => `${d}|${q}`
+  const precisa = new Set<string>(), docs = new Set<number>()
+  for (const id of ids) {
+    const ls = lPor.get(id) ?? []
+    let i = 0
+    for (const k of meses) {
+      while (i < ls.length && ls[i]._iddocumento < k.doc) i++
+      for (let j = Math.max(0, i - 3); j < i; j++) { precisa.add(chave(ls[j]._iddocumento, ls[j]._idsequencia)); docs.add(Number(ls[j]._iddocumento)) }
+    }
+  }
+  const medioLinha = new Map<string, number>()
+  const listaDocs = [...docs]
+  for (let i = 0; i < listaDocs.length; i += 500) {
+    const rows = await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcustomedio: number | null }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${listaDocs.slice(i, i + 500).join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,valcustomedio&order=_iddocumento.asc,_idsequencia.asc`)
+    for (const r of rows) { const k = chave(r._iddocumento, r._idsequencia); if (precisa.has(k)) medioLinha.set(k, Number(r.valcustomedio ?? 0)) }
+  }
   const saldoAtual = new Map(atual.map(x => [Number(x._idmercadoriavariacao), Number(x.qtdsaldo ?? 0)]))
-  const medioAtual = new Map(custoAtual.map(x => [Number(x._idmercadoriavariacao), Number(x.valcustomedio) > 0 ? Number(x.valcustomedio) : Number(x.valcusto ?? 0)]))
+  const medioAtual = new Map(custoAtual.map(x => [Number(x._idmercadoriavariacao), Number(x.valcustomedio ?? 0)]))
   const setor = new Map(setores.map(s => [Number(s.idmercadoriavariacao), s.setor]))
 
   const out: Record<string, SomaMes> = {}
   for (const k of meses) out[k.mes] = { valor: 0, unidades: 0, itens: 0, negativos: 0, unidades_negativas: 0, sem_custo: 0, setores: {} }
   for (const id of ids) {
-    const hs = hPor.get(id) ?? [], cs = cPor.get(id) ?? []
-    let ih = 0, ic = 0, custo: number | null = null
+    const hs = hPor.get(id) ?? [], ls = lPor.get(id) ?? []
+    let ih = 0, il = 0, custo: number | null = null
     for (const k of meses) { // meses em ordem: os ponteiros só andam para frente
       while (ih < hs.length && hs[ih]._idhistorico < k.hist) ih++
-      while (ic < cs.length && cs[ic]._iddocumento < k.doc) { const v = Number(cs[ic].valcustomedio) > 0 ? Number(cs[ic].valcustomedio) : Number(cs[ic].valcusto) > 0 ? Number(cs[ic].valcusto) : null; if (v !== null) custo = v; ic++ }
+      while (il < ls.length && ls[il]._iddocumento < k.doc) { const v = medioLinha.get(chave(ls[il]._iddocumento, ls[il]._idsequencia)); if (v !== undefined && v > 0) custo = v; il++ }
       const q = ih < hs.length ? Number(hs[ih].qtdsaldoatual ?? 0) : ih > 0 ? Number(hs[ih - 1].qtdnovosaldo ?? 0) : (saldoAtual.get(id) ?? 0)
       const s = out[k.mes]
       if (q < 0) { s.negativos++; s.unidades_negativas += q; continue }
       if (q === 0) continue
-      const un = custo ?? medioAtual.get(id) ?? null
+      const un = custo ?? medioAtual.get(id) ?? 0
       s.itens++; s.unidades += q
-      if (un === null || un <= 0) { s.sem_custo++; continue }
+      if (un <= 0) { s.sem_custo++; continue }
       const v = c(q * un)
       s.valor += v
       const st = setor.get(id) ?? SEM_SETOR
@@ -109,15 +128,15 @@ type Parte = { cortes?: Corte[]; meses?: string[]; ate: number; somas: Record<st
 const CORTES_POR_RODADA = 8 // limite de requisições por execução do Worker
 
 async function estado(db: Supabase) {
-  const [pronto] = await db.select<Run>('sync_runs', 'dataset=eq.ei_pronto&select=id,started_at&order=started_at.desc&limit=1')
+  const [pronto] = await db.select<Run>('sync_runs', 'dataset=eq.ei2_pronto&select=id,started_at&order=started_at.desc&limit=1')
   const desde = pronto?.started_at ?? '1970-01-01T00:00:00Z'
-  const partes = await db.select<Run>('sync_runs', `dataset=eq.ei_parte&started_at=gt.${encodeURIComponent(desde)}&select=id,started_at,details&order=started_at.asc`)
+  const partes = await db.select<Run>('sync_runs', `dataset=eq.ei2_parte&started_at=gt.${encodeURIComponent(desde)}&select=id,started_at,details&order=started_at.asc`)
   return { pronto, partes }
 }
 
-/** Primeira vez: já (nos minutos pares, para não parar a sincronização). Depois: uma vez por dia, de madrugada. */
+/** Primeira vez: já; depois, uma vez por dia de madrugada. Roda em 4 de cada 5 minutos (o 5º fica para a sincronização). */
 export async function estoqueInicialDevido(db: Supabase, agora: Date) {
-  if (agora.getUTCMinutes() % 2 !== 0) return false
+  if (agora.getUTCMinutes() % 5 === 0) return false
   const { pronto, partes } = await estado(db)
   if (!pronto || partes.length) return true
   const idadeH = (agora.getTime() - new Date(pronto.started_at).getTime()) / 3600_000
@@ -134,35 +153,39 @@ export async function rodadaEstoqueInicial(db: Supabase) {
   const det = comCortes?.details as Parte | undefined
   const meses = det?.meses ?? await mesesDesdeInicio(db, hoje)
   const feitos = det?.cortes ?? []
+  if (!partes.length) await db.deleteWhere('sync_runs', 'dataset=in.(ei_parte,ei_pronto)').catch(() => undefined) // 1ª versão (custo atual)
   if (feitos.length < meses.length) {
     const novos = await cortesDe(db, meses.slice(feitos.length, feitos.length + CORTES_POR_RODADA))
-    await db.insertMinimal('sync_runs', { dataset: 'ei_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { meses, cortes: [...feitos, ...novos], ate: 0, somas: {} } })
+    await db.insertMinimal('sync_runs', { dataset: 'ei2_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { meses, cortes: [...feitos, ...novos], ate: 0, somas: {} } })
     return { lote: 0, fim: false }
   }
   const ks = feitos
   const cursor = partes.reduce((a, p) => Math.max(a, Number((p.details as Parte | null)?.ate ?? 0)), 0)
-  const ids = (await db.select<{ _idmercadoriavariacao: number }>('erp_mercadoria_estoque', `_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=gt.${cursor}&select=_idmercadoriavariacao&order=_idmercadoriavariacao.asc&limit=${EI_LOTE}`)).map(x => Number(x._idmercadoriavariacao))
+  // Lote travado (nada gravado há mais de 5 min, provavelmente passou do limite de requisições): tenta com menos itens.
+  const ultima = partes[partes.length - 1]?.started_at
+  const lote = ultima && Date.now() - new Date(ultima).getTime() > 5 * 60_000 ? 25 : EI_LOTE
+  const ids = (await db.select<{ _idmercadoriavariacao: number }>('erp_mercadoria_estoque', `_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=gt.${cursor}&select=_idmercadoriavariacao&order=_idmercadoriavariacao.asc&limit=${lote}`)).map(x => Number(x._idmercadoriavariacao))
   if (ids.length) {
     const somas = await calcularLote(db, ids, ks)
-    await db.insertMinimal('sync_runs', { dataset: 'ei_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: ids.length, rows_written: 0, erp_requests: 0, error: null, details: { ate: ids[ids.length - 1], somas } })
+    await db.insertMinimal('sync_runs', { dataset: 'ei2_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: ids.length, rows_written: 0, erp_requests: 0, error: null, details: { ate: ids[ids.length - 1], somas } })
   }
-  if (ids.length === EI_LOTE) return { lote: ids.length, fim: false }
+  if (ids.length === lote) return { lote: ids.length, fim: false }
   // Fim: soma os lotes (inclusive o desta rodada) e grava o pronto.
   const todas = (await estado(db)).partes
   const total: Record<string, SomaMes> = {}
   for (const p of todas) somar(total, (p.details as Parte | null)?.somas ?? {})
   const [ult] = await db.select<{ datahora: string }>('erp_mercadoria_estoque_historico', 'select=datahora&order=_idhistorico.desc&limit=1')
   const agora = new Date().toISOString()
-  await db.insertMinimal('sync_runs', { dataset: 'ei_pronto', mode: 'estoque_inicial', status: 'ok', started_at: agora, finished_at: agora, rows_read: 0, rows_written: 0, erp_requests: 0, error: null,
+  await db.insertMinimal('sync_runs', { dataset: 'ei2_pronto', mode: 'estoque_inicial', status: 'ok', started_at: agora, finished_at: agora, rows_read: 0, rows_written: 0, erp_requests: 0, error: null,
     details: { cortes: ks, meses: total, historico_ate: ult?.datahora ?? null, iniciado_em: todas[0]?.started_at ?? inicio } })
-  await db.deleteWhere('sync_runs', `dataset=eq.ei_parte&started_at=lte.${encodeURIComponent(agora)}`).catch(() => undefined)
-  await db.deleteWhere('sync_runs', `dataset=eq.ei_pronto&started_at=lt.${encodeURIComponent(agora)}`).catch(() => undefined)
+  await db.deleteWhere('sync_runs', `dataset=eq.ei2_parte&started_at=lte.${encodeURIComponent(agora)}`).catch(() => undefined)
+  await db.deleteWhere('sync_runs', `dataset=eq.ei2_pronto&started_at=lt.${encodeURIComponent(agora)}`).catch(() => undefined)
   return { lote: ids.length, fim: true }
 }
 
 /** Resultado pronto para as telas: um registro por mês, com o estoque final (= inicial do mês seguinte). */
 export async function lerEstoqueInicial(db: Supabase) {
-  const [pronto] = await db.select<Run>('sync_runs', 'dataset=eq.ei_pronto&select=started_at,details&order=started_at.desc&limit=1')
+  const [pronto] = await db.select<Run>('sync_runs', 'dataset=eq.ei2_pronto&select=started_at,details&order=started_at.desc&limit=1')
   const { partes } = await estado(db)
   const det = (pronto?.details ?? {}) as { meses?: Record<string, SomaMes>; historico_ate?: string | null }
   const meses = Object.entries(det.meses ?? {}).sort(([a], [b]) => a.localeCompare(b))
