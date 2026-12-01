@@ -20,26 +20,37 @@ const SEM_SETOR = 'Sem categoria'
 export type Corte = { mes: string; hist: number; doc: number } // primeiro _idhistorico e primeiro _iddocumento do mês
 export type SomaMes = { valor: number; unidades: number; itens: number; negativos: number; unidades_negativas: number; sem_custo: number; setores: Record<string, number> }
 
-/** Meses desde o início da linha do tempo do estoque até o mês atual, com o corte de cada um. */
-export async function cortes(db: Supabase, ate: string): Promise<Corte[]> {
+/** Meses desde o início da linha do tempo do estoque até o mês atual. */
+export async function mesesDesdeInicio(db: Supabase, ate: string): Promise<string[]> {
   const [prim] = await db.select<{ datahora: string }>('erp_mercadoria_estoque_historico', 'select=datahora&order=_idhistorico.asc&limit=1')
   if (!prim) return []
-  const out: Corte[] = []
+  const out: string[] = []
   const d0 = new Date(new Date(prim.datahora).getTime() - 3 * 3600_000)
   let y = d0.getUTCFullYear(), m = d0.getUTCMonth() + 2 // primeiro mês inteiro depois do início
   for (;;) {
     if (m > 12) { y++; m = 1 }
     const mes = `${y}-${String(m).padStart(2, '0')}`
     if (mes > ate) break
+    out.push(mes); m++
+  }
+  return out
+}
+
+/** Corte de cada mês: primeiro _idhistorico e primeiro _iddocumento a partir do dia 1º (Belém). 2 consultas por mês. */
+export async function cortesDe(db: Supabase, meses: string[]): Promise<Corte[]> {
+  return Promise.all(meses.map(async mes => {
+    const [y, m] = mes.split('-').map(Number)
     const ts = encodeURIComponent(new Date(Date.UTC(y, m - 1, 1, 3)).toISOString())
     const [[h], [d]] = await Promise.all([
       db.select<{ _idhistorico: number }>('erp_mercadoria_estoque_historico', `datahora=gte.${ts}&select=_idhistorico&order=_idhistorico.asc&limit=1`),
       db.select<{ _iddocumento: number }>('erp_documento', `datahora=gte.${ts}&select=_iddocumento&order=_iddocumento.asc&limit=1`),
     ])
-    out.push({ mes, hist: h?._idhistorico ?? Number.MAX_SAFE_INTEGER, doc: d?._iddocumento ?? Number.MAX_SAFE_INTEGER })
-    m++
-  }
-  return out
+    return { mes, hist: h?._idhistorico ?? Number.MAX_SAFE_INTEGER, doc: d?._iddocumento ?? Number.MAX_SAFE_INTEGER }
+  }))
+}
+
+export async function cortes(db: Supabase, ate: string): Promise<Corte[]> {
+  return cortesDe(db, await mesesDesdeInicio(db, ate))
 }
 
 /** Somas de um lote de itens para todos os meses. */
@@ -94,7 +105,8 @@ export function somar(a: Record<string, SomaMes>, b: Record<string, SomaMes>) {
 // ---------- Cálculo em rodadas do cron e leitura pronta ----------
 
 type Run = { id: number; started_at: string; details: Record<string, unknown> | null }
-type Parte = { cortes?: Corte[]; ate: number; somas: Record<string, SomaMes> }
+type Parte = { cortes?: Corte[]; meses?: string[]; ate: number; somas: Record<string, SomaMes> }
+const CORTES_POR_RODADA = 8 // limite de requisições por execução do Worker
 
 async function estado(db: Supabase) {
   const [pronto] = await db.select<Run>('sync_runs', 'dataset=eq.ei_pronto&select=id,started_at&order=started_at.desc&limit=1')
@@ -117,11 +129,17 @@ export async function rodadaEstoqueInicial(db: Supabase) {
   const { partes } = await estado(db)
   const inicio = new Date().toISOString()
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7)
-  const ks = (partes[0]?.details as Parte | null)?.cortes ?? await cortes(db, hoje)
-  if (!partes.length) { // primeira rodada do ciclo: só os cortes (são ~2 consultas por mês)
-    await db.insertMinimal('sync_runs', { dataset: 'ei_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { cortes: ks, ate: 0, somas: {} } })
+  // Começo do ciclo: os cortes dos meses, 8 por rodada (cada rodada grava a lista acumulada).
+  const comCortes = [...partes].reverse().find(p => (p.details as Parte | null)?.cortes)
+  const det = comCortes?.details as Parte | undefined
+  const meses = det?.meses ?? await mesesDesdeInicio(db, hoje)
+  const feitos = det?.cortes ?? []
+  if (feitos.length < meses.length) {
+    const novos = await cortesDe(db, meses.slice(feitos.length, feitos.length + CORTES_POR_RODADA))
+    await db.insertMinimal('sync_runs', { dataset: 'ei_parte', mode: 'estoque_inicial', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { meses, cortes: [...feitos, ...novos], ate: 0, somas: {} } })
     return { lote: 0, fim: false }
   }
+  const ks = feitos
   const cursor = partes.reduce((a, p) => Math.max(a, Number((p.details as Parte | null)?.ate ?? 0)), 0)
   const ids = (await db.select<{ _idmercadoriavariacao: number }>('erp_mercadoria_estoque', `_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=gt.${cursor}&select=_idmercadoriavariacao&order=_idmercadoriavariacao.asc&limit=${EI_LOTE}`)).map(x => Number(x._idmercadoriavariacao))
   if (ids.length) {
