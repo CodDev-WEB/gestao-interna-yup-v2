@@ -243,7 +243,11 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     case 'lotes': {
       const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
       const faixa = pick(q.get('faixa'), FAIXAS), s = busca(q.get('busca'))
-      const filtro = (faixa ? `&faixa=eq.${faixa}` : '&faixa=neq.normal') + (q.get('risco') === '1' ? '&risco_perda=is.true' : '') + (s ? ilike('descricao', s) : '')
+      // Período de vencimento (diário, semanal, mensal): de/ate sobre a data de validade. Com período, vale qualquer faixa.
+      const dia = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
+      const pde = dia(q.get('de')), pate = dia(q.get('ate'))
+      const periodo = pde && pate ? `&dtvalidade=gte.${pde}&dtvalidade=lte.${pate}` : ''
+      const filtro = (faixa ? `&faixa=eq.${faixa}` : periodo ? '' : '&faixa=neq.normal') + periodo + (q.get('risco') === '1' ? '&risco_perda=is.true' : '') + (s ? ilike('descricao', s) : '')
       // Ordem: o que vence primeiro no topo e os vencidos juntos no fim; empate fica agrupado por produto e lote.
       // Ordenando por valor ou unidades, o desempate continua sendo a validade.
       const col = pick(q.get('ordem'), ['dias_para_vencer', 'valor_em_risco', 'qtdsaldo']) ?? 'dias_para_vencer'
@@ -251,8 +255,24 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const ordem = col === 'dias_para_vencer'
         ? `&order=vencido.${sentido === 'asc' ? 'asc' : 'desc'},dias_para_vencer.${sentido},descricao.asc,lote.asc`
         : `&order=${col}.${q.get('dir') === 'asc' ? 'asc' : 'desc'}.nullslast,vencido.asc,dias_para_vencer.asc,descricao.asc`
-      return db.selectPage('vw_lote_disponivel', `select=*${filtro}${ordem}`, limit, offset)
-        .catch(e => { if (e instanceof SupabaseError && /vencido/.test(e.message)) return db.selectPage('vw_lote_disponivel', `select=*${filtro}&order=dias_para_vencer.asc,descricao.asc`, limit, offset); throw e })
+      const pagina = await db.selectPage<Record<string, unknown>>('vw_lote_disponivel', `select=*${filtro}${ordem}`, limit, offset)
+        .catch(e => { if (e instanceof SupabaseError && /vencido/.test(e.message)) return db.selectPage<Record<string, unknown>>('vw_lote_disponivel', `select=*${filtro}&order=dias_para_vencer.asc,descricao.asc`, limit, offset); throw e })
+      if (!periodo) return pagina
+      // Totais do período e quanto vence em cada dia (para o semanal e o mensal).
+      const todos = await db.selectAll<{ idmercadoriavariacao: number; dtvalidade: string; qtdsaldo: number | string; valor_em_risco: number | string | null; risco_perda: boolean }>('vw_lote_disponivel', `select=idmercadoriavariacao,dtvalidade,qtdsaldo,valor_em_risco,risco_perda${filtro}`)
+      const porDia = new Map<string, { dia: string; lotes: number; unidades: number; valor: number; produtos: Set<number> }>()
+      const prods = new Set<number>(), prodsRisco = new Set<number>()
+      let unidades = 0, valor = 0, unidadesRisco = 0, valorRisco = 0
+      for (const l of todos) {
+        const d = String(l.dtvalidade).slice(0, 10), u = Number(l.qtdsaldo ?? 0), v = Math.round(Number(l.valor_em_risco ?? 0) * 100)
+        const x = porDia.get(d) ?? { dia: d, lotes: 0, unidades: 0, valor: 0, produtos: new Set<number>() }
+        x.lotes++; x.unidades += u; x.valor += v; x.produtos.add(Number(l.idmercadoriavariacao)); porDia.set(d, x)
+        prods.add(Number(l.idmercadoriavariacao)); unidades += u; valor += v
+        if (l.risco_perda) { prodsRisco.add(Number(l.idmercadoriavariacao)); unidadesRisco += u; valorRisco += v }
+      }
+      return { ...pagina, resumo: { de: pde, ate: pate, lotes: todos.length, produtos: prods.size, unidades: Math.round(unidades * 1000) / 1000, valor: valor / 100,
+        produtos_em_risco: prodsRisco.size, unidades_em_risco: Math.round(unidadesRisco * 1000) / 1000, valor_em_risco: valorRisco / 100,
+        por_dia: [...porDia.values()].sort((a, b) => a.dia.localeCompare(b.dia)).map(x => ({ dia: x.dia, lotes: x.lotes, produtos: x.produtos.size, unidades: Math.round(x.unidades * 1000) / 1000, valor: x.valor / 100 })) } }
     }
 
     case 'lotes-resumo':
