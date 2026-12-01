@@ -31,6 +31,8 @@ export default function CustosMes({ mes }: { mes: string }) {
           <h4>CMV — Custo da Mercadoria Vendida</h4>
           <p>Demais setores: soma do custo médio do ERP de cada item vendido no mês, menos o custo do que voltou em devolução (inventário permanente).</p>
           <p><b>Farmácia / Medicamentos:</b> quantidade vendida × custo da última compra do item (até o fim do mês), menos as devoluções pelo mesmo custo. O custo da compra é o valor por unidade da nota de entrada, já com frete, IPI e ICMS-ST. Item sem compra registrada usa o custo médio do ERP. O CMA da farmácia também é avaliado pela última compra. O CMV pelo custo médio aparece ao lado, para comparar.</p>
+          <h4>CMV ÷ Receita</h4>
+          <p>CMV do mês ÷ receita líquida do mês (vendas − devoluções) × 100. Mostra quanto de cada R$ 100 vendidos foi custo da mercadoria; quanto menor, mais sobra. O que falta para 100% é a margem bruta. Calculado para a loja toda e para cada setor.</p>
           <h4>CMA — Custo do Material Aplicado</h4>
           <p>Mercadoria que saiu do estoque sem venda: uso e consumo, aplicação em serviço (banho e tosa, clínica), perda e ajuste de saída, pelo custo médio. Ajustes de entrada (sobras de inventário) aparecem à parte.</p>
           <h4>CMC / CGM — Custo da Mercadoria Comprada</h4>
@@ -41,13 +43,13 @@ export default function CustosMes({ mes }: { mes: string }) {
         <div aria-busy={loading || undefined}>
           <div className="custos-kpis">
             <div><span>Receita líquida</span><b>{brl(t.receita_liquida)}</b><small>vendas − devoluções ({brl(t.devolucoes)})</small></div>
-            <div><span>CMV</span><b>{brl(t.cmv)}</b><small>{t.receita_liquida ? pct(t.cmv / t.receita_liquida * 100) : '—'} da receita · margem {pct(t.margem_pct)}</small></div>
+            <div><span>CMV ÷ Receita</span><b>{t.receita_liquida ? pct(t.cmv / t.receita_liquida * 100) : '—'}</b><small>{brl(t.cmv)} de CMV ÷ {brl(t.receita_liquida)} de receita · margem {pct(t.margem_pct)}</small></div>
             <div><span>CMA</span><b>{brl(t.cma)}</b><small>saídas sem venda · ajustes de entrada {brl(t.ajuste_entrada)}</small></div>
             <div><span>CMC / CGM</span><b>{brl(t.cmc)}</b><small>{t.notas} notas · frete {brl(t.cmc_frete)} · ICMS-ST {brl(t.cmc_st)}</small></div>
           </div>
           <div className="table-wrap" tabIndex={0} role="region" aria-label="Custos por setor"><table>
             <caption className="sr-only">Custos do mês por setor</caption>
-            <thead><tr><th>Setor</th><th className="r">Receita líquida</th><th className="r">CMV</th><th className="r">CMV / receita</th><th className="r">Lucro bruto</th><th className="r">Margem</th><th className="r">CMA</th><th className="r">CMC / CGM</th></tr></thead>
+            <thead><tr><th>Setor</th><th className="r">Receita líquida</th><th className="r">CMV</th><th className="r">CMV ÷ Receita</th><th className="r">Lucro bruto</th><th className="r">Margem</th><th className="r">CMA</th><th className="r">CMC / CGM</th></tr></thead>
             <tbody>{r.setores.map(l => (
               <tr key={l.setor} className={l.mercadoria ? undefined : 'linha-fora'}>
                 <td className="wrap"><b>{l.setor}</b>

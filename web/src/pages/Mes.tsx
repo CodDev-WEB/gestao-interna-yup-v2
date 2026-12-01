@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ArrowLeftRight, BadgePercent, ChevronLeft, ChevronRight, Hourglass, PackagePlus, Receipt, ShoppingBag, TrendingUp, Undo2, Users, Wallet } from 'lucide-react'
+import { ArrowLeftRight, Calculator, BadgePercent, ChevronLeft, ChevronRight, Hourglass, PackagePlus, Receipt, ShoppingBag, TrendingUp, Undo2, Users, Wallet } from 'lucide-react'
 import { useApi } from '../api'
 import { brl, brlCurto, dataCurta, dec, int, mes as fmtMes, pct, variacao } from '../format'
 import { ItemLink } from '../ProdutoPainel'
@@ -42,6 +42,20 @@ function Var({ atual, base, pontos, inverter }: { atual: number | null; base: nu
   if (v === null || !isFinite(v)) return <span className="muted">—</span>
   const bom = inverter ? v < 0 : v > 0
   return <span className={v === 0 ? 'muted' : bom ? 'up' : 'down'}>{v > 0 ? '▲' : v < 0 ? '▼' : '•'} {pontos ? `${v > 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')} p.p.` : pct(Math.abs(v))}</span>
+}
+
+type CmvTot = { total: { receita_liquida: number; cmv: number } }
+const indiceCmv = (t?: CmvTot['total']) => (t && t.receita_liquida ? Math.round(t.cmv / t.receita_liquida * 10000) / 100 : null)
+/** Índice CMV ÷ Receita: quanto da receita líquida foi custo da mercadoria vendida (mesmo cálculo do painel de custos). */
+function CmvReceita({ mes, anterior }: { mes: string; anterior: string }) {
+  const { data: r } = useApi<CmvTot>(`dash/custos-mes?mes=${mes}`)
+  const { data: p } = useApi<CmvTot>(`dash/custos-mes?mes=${anterior}`)
+  const v = indiceCmv(r?.total), b = indiceCmv(p?.total)
+  return (
+    <Metric icon={<Calculator size={18} />} tone={v !== null && b !== null && v > b ? 'red' : 'green'} label="CMV ÷ Receita" value={r ? pct(v) : '…'}
+      detail={!r ? 'calculando…' : <>{brl(r.total.cmv)} ÷ {brl(r.total.receita_liquida)} · <Var atual={v} base={b} pontos inverter /></>}
+      onClick={() => document.getElementById('custos-h')?.scrollIntoView({ behavior: 'smooth' })} />
+  )
 }
 
 /** Lista ranqueada com barra de participação. */
@@ -171,7 +185,8 @@ export default function Mes() {
         <Metric icon={<Receipt size={18} />} tone="purple" label="Vendas" value={int(k.vendas)} detail={<>ticket médio {brl(k.ticket_medio)} · {dec(k.itens_por_venda)} itens/venda</>} />
         <Metric icon={<Users size={18} />} tone="blue" label="Clientes atendidos" value={int(k.clientes)} detail={<>{int(r.clientes_novos)} novos · {pct(k.pct_vendas_identificadas)} das vendas com cliente</>} />
       </div>
-      <div className="metrics" style={{ marginTop: 12 }}>
+      <div className="metrics metrics-5" style={{ marginTop: 12 }}>
+        {atual && <CmvReceita mes={atual} anterior={somaMes(atual, -1)} />}
         <Metric icon={<PackagePlus size={18} />} tone="turquoise" label="Entrou no estoque" value={brl(k.compras)} detail={<>{int(k.notas_compra)} notas · {int(k.fornecedores)} fornecedores · <Var atual={k.compras} base={a.compras} /></>} />
         <Metric icon={<ArrowLeftRight size={18} />} tone="blue" label="Reposição" value={pct(k.compras_sobre_custo_pct)}
           detail={k.compras_sobre_custo_pct === null ? 'sem custo vendido para comparar' : k.compras_sobre_custo_pct > 110 ? 'comprou mais do que vendeu: estoque crescendo' : k.compras_sobre_custo_pct < 90 ? 'comprou menos do que vendeu: estoque diminuindo' : 'comprou perto do que vendeu'} />
