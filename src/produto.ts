@@ -44,7 +44,7 @@ export async function produtoDetalhe(id: number, db: Supabase) {
     db.select<Row>('erp_mercadoria_custo', `_idmercadoriavariacao=eq.${id}&sync_deleted_at=is.null&select=_idempresa,valcusto,valcustomedio,datahora`),
     db.select<Row>('erp_mercadoria_estoque_lote', `_idmercadoriavariacao=eq.${id}&sync_deleted_at=is.null&select=_idempresa,_idlocalestoque,_lote,_dtvalidade,_dtentrada,dtfabricacao,qtdsaldo,datahora&order=_dtvalidade.asc&limit=200`),
     db.select<Row>('vw_compra_item', `idmercadoriavariacao=eq.${id}&select=iddocumento,datahora,data,idfornecedor,idnaturezaoperacao,qtd,qtdestoque,valunitarioliquido,valtotalliquido,custo_unitario,lote,dtvalidade&order=datahora.desc&limit=200`),
-    db.selectAll<Row>('vw_venda_item', `idmercadoriavariacao=eq.${id}&data=gte.${desde12m}&select=data,iddocumento,qtd,valtotalliquido,lucro_bruto,custo_unitario`),
+    db.selectAll<Row>('vw_venda_item', `idmercadoriavariacao=eq.${id}&data=gte.${desde12m}&select=data,iddocumento,qtd,valtotalliquido,lucro_bruto,custo_unitario&order=iddocumento.asc,idsequencia.asc`),
     db.select<Row>('vw_devolucao_item', `idmercadoriavariacao=eq.${id}&select=data,iddocumento,qtd,valtotalliquido&order=data.desc&limit=100`),
     db.select<Row>('erp_mercadoria_tabela_preco_historico', `_idmercadoriavariacao=eq.${id}&select=_idhistorico,_idtabela,datahora,valprecotual,valpreconovo&order=datahora.desc&limit=200`),
     db.select<Row>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=eq.${id}&select=_idhistorico,_iddocumento,_idlocalestoque,datahora,qtdsaldoatual,qtdnovosaldo&order=datahora.desc&limit=300`),

@@ -15,14 +15,14 @@ type Item = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: 
 export async function devolucoesMes(db: Supabase, mes: string) {
   const [y, m] = mes.split('-').map(Number)
   const de = `${mes}-01`, ate = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
-  const linhasView = await db.selectAll<{ iddocumento: number }>('vw_devolucao_item', `idempresa=eq.1&data=gte.${de}&data=lte.${ate}&select=iddocumento`)
+  const linhasView = await db.selectAll<{ iddocumento: number }>('vw_devolucao_item', `idempresa=eq.1&data=gte.${de}&data=lte.${ate}&select=iddocumento&order=iddocumento.asc,idsequencia.asc`)
   const ids = [...new Set(linhasView.map(l => Number(l.iddocumento)))]
 
   const docs: Doc[] = [], itens: Item[] = []
   for (const b of emBlocos(ids, 200)) {
     const [d, i] = await Promise.all([
       db.selectAll<Doc>('erp_documento', `_iddocumento=in.(${b.join(',')})&select=_iddocumento,datahora,idusuario,idpessoa,numero,serie,modelo`),
-      db.selectAll<Item>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,valunitarioliquido,valtotalbruto,valdesconto,valtotalliquido,idpessoafuncionario,iddocumentoorigem`),
+      db.selectAll<Item>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,valunitarioliquido,valtotalbruto,valdesconto,valtotalliquido,idpessoafuncionario,iddocumentoorigem&order=_iddocumento.asc,_idsequencia.asc`),
     ])
     docs.push(...d); itens.push(...i)
   }
@@ -33,7 +33,7 @@ export async function devolucoesMes(db: Supabase, mes: string) {
   for (const b of emBlocos(origensIds, 200)) {
     const [d, i] = await Promise.all([
       db.selectAll<Doc>('erp_documento', `_iddocumento=in.(${b.join(',')})&select=_iddocumento,datahora,idusuario,idpessoa,numero,serie,modelo`),
-      db.selectAll<{ _iddocumento: number; valtotalliquido: number }>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,valtotalliquido`),
+      db.selectAll<{ _iddocumento: number; valtotalliquido: number }>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,valtotalliquido&order=_iddocumento.asc,_idsequencia.asc`),
     ])
     for (const x of d) origens.set(Number(x._iddocumento), x)
     for (const x of i) totalOrigem.set(Number(x._iddocumento), (totalOrigem.get(Number(x._iddocumento)) ?? 0) + c(x.valtotalliquido))

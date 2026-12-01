@@ -260,7 +260,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
         .catch(e => { if (e instanceof SupabaseError && /vencido/.test(e.message)) return db.selectPage<Record<string, unknown>>('vw_lote_disponivel', `select=*${filtro}&order=dias_para_vencer.asc,descricao.asc`, limit, offset); throw e })
       if (!periodo) return pagina
       // Totais do período e quanto vence em cada dia (para o semanal e o mensal).
-      const todos = await db.selectAll<{ idmercadoriavariacao: number; dtvalidade: string; qtdsaldo: number | string; valor_em_risco: number | string | null; risco_perda: boolean }>('vw_lote_disponivel', `select=idmercadoriavariacao,dtvalidade,qtdsaldo,valor_em_risco,risco_perda${filtro}`)
+      const todos = await db.selectAll<{ idmercadoriavariacao: number; dtvalidade: string; qtdsaldo: number | string; valor_em_risco: number | string | null; risco_perda: boolean }>('vw_lote_disponivel', `select=idmercadoriavariacao,dtvalidade,qtdsaldo,valor_em_risco,risco_perda${filtro}&order=idlocalestoque.asc,idmercadoriavariacao.asc,lote.asc,dtvalidade.asc,dtentrada.asc`)
       const porDia = new Map<string, { dia: string; lotes: number; unidades: number; valor: number; produtos: Set<number> }>()
       const prods = new Set<number>(), prodsRisco = new Set<number>()
       let unidades = 0, valor = 0, unidadesRisco = 0, valorRisco = 0
@@ -536,7 +536,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const [t, vendas, ncm] = await Promise.all([
         carregarTributacao(db),
         db.rpc<{ linhas: Record<string, unknown>[]; limitado?: boolean }>('relatorio', { p: { fonte: 'vendas', de, ate, grupos: ['item'], metricas: ['qtd', 'liquido', 'documentos'], limite: 5000, ordem: 'liquido' } }),
-        db.selectAll<{ idmercadoriavariacao: number; ncm: string | null }>('vw_produto_classe', 'select=idmercadoriavariacao,ncm').catch(() => []),
+        db.selectAll<{ idmercadoriavariacao: number; ncm: string | null }>('vw_produto_classe', 'select=idmercadoriavariacao,ncm&order=idmercadoriavariacao.asc').catch(() => []),
       ])
       const ncmDe = new Map(ncm.map(x => [Number(x.idmercadoriavariacao), x.ncm]))
       return {

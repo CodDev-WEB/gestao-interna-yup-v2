@@ -30,11 +30,11 @@ export async function custosMes(db: Supabase, mes: string) {
   const rel = (p: Record<string, unknown>) => db.rpc<Rel>('relatorio', { p: { de, ate, limite: 5000, ...p } })
 
   const [setores, lista, vendas, devol, compras] = await Promise.all([
-    db.selectAll<{ idmercadoriavariacao: number; setor: string }>('cad_setor_comercial', 'select=idmercadoriavariacao,setor'),
+    db.selectAll<{ idmercadoriavariacao: number; setor: string }>('cad_setor_comercial', 'select=idmercadoriavariacao,setor&order=idmercadoriavariacao.asc'),
     db.select<{ nome: string; ordem: number; mercadoria: boolean }>('cad_setor_comercial_lista', 'select=nome,ordem,mercadoria&order=ordem'),
     rel({ fonte: 'vendas', grupos: ['item'], metricas: ['qtd', 'liquido', 'custo'] }),
     rel({ fonte: 'devolucoes', grupos: ['item'], metricas: ['qtd', 'liquido'] }),
-    db.selectAll<{ iddocumento: number; idsequencia: number; idmercadoriavariacao: number; qtdestoque: number | null; qtd: number; valtotalliquido: number }>('vw_compra_item', `data=gte.${de}&data=lte.${ate}&select=iddocumento,idsequencia,idmercadoriavariacao,qtd,qtdestoque,valtotalliquido`),
+    db.selectAll<{ iddocumento: number; idsequencia: number; idmercadoriavariacao: number; qtdestoque: number | null; qtd: number; valtotalliquido: number }>('vw_compra_item', `data=gte.${de}&data=lte.${ate}&select=iddocumento,idsequencia,idmercadoriavariacao,qtd,qtdestoque,valtotalliquido&order=iddocumento.asc,idsequencia.asc`),
   ])
   const setorDe = new Map(setores.map(s => [Number(s.idmercadoriavariacao), s.setor]))
   const sDe = (id: number) => setorDe.get(id) ?? SEM_SETOR
@@ -44,7 +44,7 @@ export async function custosMes(db: Supabase, mes: string) {
   const docs = [...new Set(compras.map(x => Number(x.iddocumento)))]
   const custosNota = new Map<string, { valcusto: number; valfrete: number; valipi: number; valicmsst: number; valoutroscustos: number }>()
   for (const bloco of emBlocos(docs, 300)) {
-    const rows = await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: number; valfrete: number; valipi: number; valicmsst: number; valoutroscustos: number }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${bloco.join(',')})&select=_iddocumento,_idsequencia,valcusto,valfrete,valipi,valicmsst,valoutroscustos`)
+    const rows = await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: number; valfrete: number; valipi: number; valicmsst: number; valoutroscustos: number }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${bloco.join(',')})&select=_iddocumento,_idsequencia,valcusto,valfrete,valipi,valicmsst,valoutroscustos&order=_iddocumento.asc,_idsequencia.asc`)
     for (const x of rows) custosNota.set(`${x._iddocumento}|${x._idsequencia}`, x)
   }
 
