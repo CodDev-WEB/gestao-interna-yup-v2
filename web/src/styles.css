@@ -1268,3 +1268,4 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .fech-sub { font-size: 15px; margin: 16px 0 8px; }
 .meta-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .meta-form .input { width: 130px; min-height: 34px; }
+.custos-mes tr.ponte-total > td { background: var(--panel); }

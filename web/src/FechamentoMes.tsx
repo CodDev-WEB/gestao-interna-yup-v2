@@ -15,6 +15,21 @@ type Resp = {
   ano_anterior: Per & { mes: string }
 }
 type Custos = { total: { cmc_produtos: number; cmc: number } }
+type Mov = { tipo: string; entrada: boolean; valor: number; unidades: number; movimentos: number }
+type Ponte = { mes: string; completa: boolean; calculado_em: string | null; estoque_inicial: number | null; estoque_final: number | null; movimentos: Mov[]; entradas: number; saidas: number; diferenca: number | null }
+const EXPLICA: Record<string, string> = {
+  'Compras NF-e': 'notas de fornecedor, a custo de compra (com frete e ST)',
+  'Compras avulsas (1A)': 'notas lançadas à mão',
+  'Bonificação': 'mercadoria recebida sem custo na nota',
+  'Devolução de cliente': 'mercadoria que voltou ao estoque',
+  'Acerto de estoque (entrada)': 'inventário/acerto que aumentou o saldo',
+  'Lançamento de estoque (entrada)': 'lançamento manual de entrada',
+  'Lançamento de entrada (entrada)': 'entrada sem financeiro',
+  'Vendas': 'custo médio do que foi vendido',
+  'Lançamento de estoque (saída)': 'uso e consumo, serviço, perda, troca',
+  'Acerto de estoque (saída)': 'inventário/acerto que baixou o saldo',
+  'Devolução a fornecedor': 'NF-e de devolução',
+}
 
 const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const varPct = (a: number | null, b: number | null) => (a === null || b === null || !b ? null : (a / b - 1) * 100)
@@ -24,12 +39,15 @@ export default function FechamentoMes({ mes, ei }: { mes: string; ei: RespEI | n
   const [novo, setNovo] = useState(0)
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/fechamento?mes=${mes}${novo ? `&novo=1&v=${novo}` : ''}`)
   const { data: cu } = useApi<Custos>(`dash/custos-mes?mes=${mes}`)
+  const { data: po } = useApi<Ponte>(`dash/ponte?mes=${mes}`)
   const [editando, setEditando] = useState(false), [meta, setMeta] = useState(''), [erroMeta, setErroMeta] = useState<string | null>(null)
   const [ver, setVer] = useState(false)
 
   const prox = (() => { const [y, m] = mes.split('-').map(Number); const d = new Date(Date.UTC(y, m, 1)); return d.toISOString().slice(0, 7) })()
   const eiMes = ei?.meses.find(x => x.mes === mes), efMes = ei?.meses.find(x => x.mes === prox)
-  const compras = cu?.total.cmc_produtos ?? null
+  // Compras do CMV fiscal: as da ponte do estoque (mesma avaliação das entradas), senão o CMC do mês.
+  const comprasPonte = po?.completa ? po.movimentos.find(m => m.tipo === 'Compras NF-e')?.valor ?? 0 : null
+  const compras = comprasPonte ?? cu?.total.cmc_produtos ?? null
   const cmvFiscal = eiMes && efMes && compras !== null ? eiMes.valor + compras - efMes.valor : null
 
   async function salvar() {
@@ -58,7 +76,9 @@ export default function FechamentoMes({ mes, ei }: { mes: string; ei: RespEI | n
           <h4>CMV custo efetivo e lucro</h4>
           <p>CMV = Σ quantidade vendida × último custo (o custo de compra que o ERP grava em cada venda), sobre a receita total (líquido dos itens, antes das devoluções). Lucro = receita total − CMV.</p>
           <h4>CMV fiscal (inventário)</h4>
-          <p>(Estoque inicial + Compras − Estoque final) ÷ faturamento líquido. Estoque pelo custo médio do ERP; compras = produtos das NF-e de fornecedor, sem bonificação.</p>
+          <p>(Estoque inicial + Compras − Estoque final) ÷ faturamento líquido. Estoque pelo custo médio do ERP; compras = NF-e de fornecedor (sem bonificação) a custo de compra, as mesmas da ponte do estoque.</p>
+          <h4>Ponte do estoque</h4>
+          <p>Estoque inicial + entradas − saídas = estoque final. Cada movimento da linha do tempo do estoque do ERP, classificado pelo documento que o gerou. Entradas de compra pelo custo de compra da nota; o resto pelo custo médio do item naquele documento (senão o custo médio do item no mês, senão o atual). Documentos cancelados entram e saem e não contam.</p>
         </div>
       )}
       {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={6} /> : (
@@ -101,6 +121,38 @@ export default function FechamentoMes({ mes, ei }: { mes: string; ei: RespEI | n
               <tr><td className="wrap"><b>Custo médio do ERP</b><small>Σ quantidade × custo médio, sobre a receita total</small></td><td className="r money">{brl(r.cmv.custo_medio)}</td><td className="r money">{brl(r.cmv.receita)}</td><td className="r">{r.cmv.receita ? pct(r.cmv.custo_medio / r.cmv.receita * 100) : '—'}</td><td className="r money">{brl(r.cmv.receita - r.cmv.custo_medio)}</td></tr>
             </tbody>
           </table></div>
+          <h3 className="fech-sub">Ponte do estoque: o que entrou e o que saiu</h3>
+          {!po ? <Loading rows={4} /> : !po.completa || po.estoque_inicial === null ? (
+            <p className="hint">{po.completa ? 'Aguardando o estoque inicial do mês.' : 'Calculando as entradas e saídas do mês (roda depois do estoque inicial, meio mês por minuto).'}</p>
+          ) : (
+            <>
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Ponte do estoque"><table>
+                <caption className="sr-only">Estoque inicial, entradas, saídas e estoque final do mês</caption>
+                <thead><tr><th>Movimento</th><th className="r">Unidades</th><th className="r">Valor a custo</th></tr></thead>
+                <tbody>
+                  <tr className="ponte-total"><td><b>Estoque inicial</b><small>dia 1º</small></td><td /><td className="r money"><b>{brl(po.estoque_inicial)}</b></td></tr>
+                  {po.movimentos.map(m => (
+                    <tr key={m.tipo}><td className="wrap">{m.entrada ? '+ ' : '− '}{m.tipo}<small>{EXPLICA[m.tipo] ?? ''}{EXPLICA[m.tipo] ? ' · ' : ''}{int(m.movimentos)} movimentos</small></td>
+                      <td className="r">{dec(Math.abs(m.unidades))}</td><td className={`r money ${m.entrada ? '' : 'down'}`}>{m.entrada ? '' : '−'}{brl(Math.abs(m.valor))}</td></tr>))}
+                  {po.diferenca !== null && <tr><td className="wrap">± Diferença de custo<small>reavaliação do custo médio a cada compra e saldos negativos (ficam fora do estoque)</small></td><td /><td className="r money">{brl(po.diferenca)}</td></tr>}
+                  <tr className="ponte-total"><td><b>Estoque final</b><small>dia 1º do mês seguinte</small></td><td /><td className="r money"><b>{po.estoque_final === null ? 'mês em andamento' : brl(po.estoque_final)}</b></td></tr>
+                </tbody>
+              </table></div>
+              {cmvFiscal !== null && (() => {
+                const v = (t: string) => Math.abs(po.movimentos.find(m => m.tipo === t)?.valor ?? 0)
+                const vendas = v('Vendas'), outrasSaidas = po.movimentos.filter(m => !m.entrada && m.tipo !== 'Vendas').reduce((a, m) => a + Math.abs(m.valor), 0)
+                const outrasEntradas = po.movimentos.filter(m => m.entrada && m.tipo !== 'Compras NF-e').reduce((a, m) => a + m.valor, 0)
+                return (
+                  <div className="custos-formulas">
+                    <h4>Por que o CMV fiscal é {brl(cmvFiscal)}</h4>
+                    <p>EI {brl(po.estoque_inicial)} + compras NF-e {brl(compras)} − EF {brl(po.estoque_final)} = {brl(cmvFiscal)}. Pela ponte, esse valor é: custo das vendas {brl(vendas)} + saídas sem venda {brl(outrasSaidas)} (uso e consumo, perdas, acertos, devolução a fornecedor) − entradas que não são compra de NF-e {brl(outrasEntradas)} (avulsas, bonificação, acertos, devoluções de clientes){po.diferenca ? ` − diferença de custo ${brl(po.diferenca)}` : ''}.</p>
+                    <p>Por isso o CMV fiscal fica abaixo do custo das vendas: as entradas sem nota de fornecedor (acertos, lançamentos, avulsas e bonificação) aumentam o estoque sem passar pelas compras.</p>
+                  </div>
+                )
+              })()}
+            </>
+          )}
+
           {r.cmv.itens_sem_custo > 0 && <p className="hint">{int(r.cmv.itens_sem_custo)} itens vendidos sem último custo no ERP entram com custo zero no custo efetivo.</p>}
 
           <h3 className="fech-sub">Comparação com {r.ano_anterior.mes.slice(5, 7)}/{r.ano_anterior.mes.slice(0, 4)}</h3>

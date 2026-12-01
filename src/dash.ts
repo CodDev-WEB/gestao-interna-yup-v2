@@ -10,6 +10,7 @@ import { custosMes } from './custos'
 import { devolucoesMes } from './devolucoes'
 import { lerEstoqueInicial } from './estoqueInicial'
 import { fechamentoMes } from './fechamento'
+import { lerPonte } from './ponte'
 
 export class DashError extends Error {}
 
@@ -569,6 +570,12 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     case 'fechamento': {
       const m = q.get('mes')
       return fechamentoMes(db, m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : hojeBelem().slice(0, 7))
+    }
+
+    // Ponte do estoque do mês (EI + entradas − saídas = EF), calculada pelo cron.
+    case 'ponte': {
+      const m = q.get('mes')
+      return lerPonte(db, m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : hojeBelem().slice(0, 7))
     }
 
     case 'meses':
