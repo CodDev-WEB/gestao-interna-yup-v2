@@ -1265,3 +1265,6 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .dev-itens > td { background: var(--panel); }
 .dev-itens table { width: 100%; font-size: 13px; }
 .custos-mes tr.linha-atual > td { background: var(--turquoise-soft); }
+.fech-sub { font-size: 15px; margin: 16px 0 8px; }
+.meta-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.meta-form .input { width: 130px; min-height: 34px; }

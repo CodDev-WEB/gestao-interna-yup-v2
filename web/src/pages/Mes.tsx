@@ -7,6 +7,7 @@ import { ItemLink } from '../ProdutoPainel'
 import CustosMes from '../CustosMes'
 import DevolucoesMes from '../DevolucoesMes'
 import EstoqueInicial, { CartaoEstoqueInicial, useEstoqueInicial } from '../EstoqueInicial'
+import FechamentoMes from '../FechamentoMes'
 import { ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type K = {
@@ -275,6 +276,7 @@ export default function Mes() {
         </Painel>
       </div>
 
+      {atual && <FechamentoMes mes={atual} ei={ei.data} />}
       {atual && <CustosMes mes={atual} />}
       {atual && <EstoqueInicial mes={atual} r={ei.data} error={ei.error} reload={ei.reload} />}
       {atual && <DevolucoesMes mes={atual} />}

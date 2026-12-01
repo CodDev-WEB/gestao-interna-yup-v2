@@ -17,6 +17,7 @@ import { auditarEGravar } from './auditoria'
 import { limparOutrasEmpresas } from './limpeza'
 import { lerTributacao, tributacaoDevida } from './tributacao'
 import { estoqueInicialDevido, rodadaEstoqueInicial } from './estoqueInicial'
+import { salvarMeta } from './fechamento'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
@@ -170,7 +171,7 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/dash/')) {
         const rota = url.pathname.slice('/api/dash/'.length)
         // Mix e demanda junta o ano inteiro (vários segundos): fica pronto por 30 min no cache do Worker.
-        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes'
+        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes' || rota === 'fechamento'
         const chave = new Request(`https://cache.yup.internal/${rota}?${url.searchParams}`)
         if (cacheavel && url.searchParams.get('novo') !== '1') { const c = await caches.default.match(chave).catch(() => undefined); if (c) return c }
         try {
@@ -191,6 +192,10 @@ export default {
       if (route === 'POST /api/dash/setor-comercial') {
         try { return json(await salvarSetorComercial(new Supabase(env), await body(req), auth.who)) }
         catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+      }
+      if (route === 'POST /api/dash/meta-mensal') {
+        try { return json(await salvarMeta(new Supabase(env), await body(req), String(auth.who ?? ''))) }
+        catch (e) { if (e instanceof Error && /inválid/.test(e.message)) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/secoes') {
         try { return json(await salvarSecao(new Supabase(env), await body(req))) }
@@ -253,7 +258,7 @@ export default {
         case 'GET /api/supabase/test': {
           const db = new Supabase(env)
           const [settings] = await db.select('sync_settings', 'id=eq.1&select=auto_enabled,recent_days')
-          const runs = await db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto)&select=id,started_at,status&order=started_at.desc&limit=1')
+          const runs = await db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal)&select=id,started_at,status&order=started_at.desc&limit=1')
           return json({ ok: true, settings: settings ?? null, last_run: runs[0] ?? null })
         }
 
@@ -263,7 +268,7 @@ export default {
           const [settings, states, runs] = await Promise.all([
             db.select('sync_settings', 'id=eq.1&select=auto_enabled,recent_days,updated_at'),
             db.select<{ dataset: string }>('sync_state', 'select=*'),
-            db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto)&select=id,mode,status,started_at,finished_at,rows_written,erp_requests,error&order=started_at.desc&limit=10'),
+            db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal)&select=id,mode,status,started_at,finished_at,rows_written,erp_requests,error&order=started_at.desc&limit=10'),
           ])
           const byName = new Map(states.map(s => [s.dataset, s as { dataset: string; last_error?: string | null }]))
           // Erro de registro: separa a mensagem do detalhe e monta o "o que corrigir" com item, lote e documento.
@@ -281,7 +286,7 @@ export default {
             abertos = pg.rows; totalAvisos = pg.total
           } catch {
             tabelaAvisos = false
-            const det = await db.select<{ details: { jobs?: { avisos_nao_gravados?: AvisoRow[] }[] } | null }>('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto)&select=details&order=started_at.desc&limit=30').catch(() => [])
+            const det = await db.select<{ details: { jobs?: { avisos_nao_gravados?: AvisoRow[] }[] } | null }>('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal)&select=details&order=started_at.desc&limit=30').catch(() => [])
             abertos = [...new Map(det.flatMap(r => (r.details?.jobs ?? []).flatMap(j => j.avisos_nao_gravados ?? [])).map(a => [a.chave, a])).values()].slice(0, 30)
             totalAvisos = abertos.length
           }
