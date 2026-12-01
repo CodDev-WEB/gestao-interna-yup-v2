@@ -8,6 +8,7 @@ import { mixAno, mixFamilia } from './mix'
 import { carregarTributacao } from './tributacao'
 import { custosMes } from './custos'
 import { devolucoesMes } from './devolucoes'
+import { lerEstoqueInicial } from './estoqueInicial'
 
 export class DashError extends Error {}
 
@@ -558,6 +559,10 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const m = q.get('mes')
       return devolucoesMes(db, m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : hojeBelem().slice(0, 7))
     }
+
+    // Estoque inicial de cada mês (calculado de madrugada pelo cron).
+    case 'estoque-inicial':
+      return lerEstoqueInicial(db)
 
     case 'meses':
       return db.select('vw_meses_movimento', 'select=mes,documentos&order=mes.desc').catch(() => [])

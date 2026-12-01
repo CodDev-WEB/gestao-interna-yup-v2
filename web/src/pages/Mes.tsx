@@ -6,6 +6,7 @@ import { brl, brlCurto, dataCurta, dec, int, mes as fmtMes, pct, variacao } from
 import { ItemLink } from '../ProdutoPainel'
 import CustosMes from '../CustosMes'
 import DevolucoesMes from '../DevolucoesMes'
+import EstoqueInicial, { CartaoEstoqueInicial, useEstoqueInicial } from '../EstoqueInicial'
 import { ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type K = {
@@ -129,6 +130,7 @@ export default function Mes() {
   const [rank, setRank] = useParam('ranking', 'faturamento')
   const { data: meses } = useApi<{ mes: string; documentos: number }[]>('dash/meses')
   const { data: r, error, loading, reload } = useApi<Resumo>(`dash/mes${mesSel ? `?mes=${mesSel}` : ''}`)
+  const ei = useEstoqueInicial()
 
   const atual = r?.mes ?? mesSel
   const seletor = (
@@ -179,7 +181,8 @@ export default function Mes() {
         <div className="notice" role="status"><Hourglass size={18} aria-hidden /><div>Nenhuma venda ou compra deste mês foi carregada ainda. Se a carga do ERP está em andamento, os números aparecem conforme os documentos chegam. <a href="/sincronizacao">Ver andamento</a></div></div>
       )}
 
-      <div className="metrics">
+      <div className="metrics metrics-5">
+        {atual && <CartaoEstoqueInicial mes={atual} r={ei.data} />}
         <Metric icon={<Wallet size={18} />} tone="gold" label="Faturamento líquido" value={brl(k.faturamento_liquido)} detail={<><Var atual={k.faturamento_liquido} base={a.faturamento_liquido} /> vs. mês anterior</>} />
         <Metric icon={<TrendingUp size={18} />} tone="green" label="Lucro bruto" value={brl(k.lucro)} detail={<>margem {pct(k.margem_pct)} · <Var atual={k.margem_pct} base={a.margem_pct} pontos /></>} />
         <Metric icon={<Receipt size={18} />} tone="purple" label="Vendas" value={int(k.vendas)} detail={<>ticket médio {brl(k.ticket_medio)} · {dec(k.itens_por_venda)} itens/venda</>} />
@@ -273,6 +276,7 @@ export default function Mes() {
       </div>
 
       {atual && <CustosMes mes={atual} />}
+      {atual && <EstoqueInicial mes={atual} r={ei.data} error={ei.error} reload={ei.reload} />}
       {atual && <DevolucoesMes mes={atual} />}
 
       <div className="grid-2 section">

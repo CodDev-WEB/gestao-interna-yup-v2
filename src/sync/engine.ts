@@ -184,7 +184,10 @@ export async function runSync(deps: { erp: ErpLike; store: Store }, opts: SyncOp
     const states = new Map((await deps.store.getStates()).map(s => [s.dataset, s]))
     budget.take(2) // reserva: registro da execução + liberação da trava
 
-    const list = opts.only?.length ? DATASETS.filter(d => opts.only!.includes(d.name)) : DATASETS
+    // Incrementais (append, por cursor) primeiro: são baratos quando em dia. Os snapshots longos consumiam o
+    // orçamento de toda rodada e os históricos do fim da lista ficavam sem vez (parados de 29/11 em diante).
+    const base_ = opts.only?.length ? DATASETS.filter(d => opts.only!.includes(d.name)) : DATASETS
+    const list = [...base_.filter(d => d.kind === 'append'), ...base_.filter(d => d.kind !== 'append')]
     for (const d of list) {
       if (budget.remaining < 3) break
       const s = { ...emptyState(d), ...states.get(d.name), kind: d.kind }

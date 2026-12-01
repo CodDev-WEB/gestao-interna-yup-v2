@@ -1264,3 +1264,4 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .dev-linha { cursor: pointer; }
 .dev-itens > td { background: var(--panel); }
 .dev-itens table { width: 100%; font-size: 13px; }
+.custos-mes tr.linha-atual > td { background: var(--turquoise-soft); }
