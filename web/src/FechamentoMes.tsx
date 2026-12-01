@@ -123,7 +123,7 @@ export default function FechamentoMes({ mes, ei }: { mes: string; ei: RespEI | n
           </table></div>
           <h3 className="fech-sub">Ponte do estoque: o que entrou e o que saiu</h3>
           {!po ? <Loading rows={4} /> : !po.completa || po.estoque_inicial === null ? (
-            <p className="hint">{po.completa ? 'Aguardando o estoque inicial do mês.' : 'Calculando as entradas e saídas do mês (roda depois do estoque inicial, meio mês por minuto).'}</p>
+            <p className="hint">{po.completa ? 'Aguardando o estoque inicial do mês.' : 'Calculando as entradas e saídas do mês (roda depois do estoque inicial, cerca de 3 mil movimentos por minuto).'}</p>
           ) : (
             <>
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Ponte do estoque"><table>

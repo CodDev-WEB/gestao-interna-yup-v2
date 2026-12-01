@@ -259,7 +259,7 @@ export default {
         case 'GET /api/supabase/test': {
           const db = new Supabase(env)
           const [settings] = await db.select('sync_settings', 'id=eq.1&select=auto_enabled,recent_days')
-          const runs = await db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte)&select=id,started_at,status&order=started_at.desc&limit=1')
+          const runs = await db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte,ponte2_parte)&select=id,started_at,status&order=started_at.desc&limit=1')
           return json({ ok: true, settings: settings ?? null, last_run: runs[0] ?? null })
         }
 
@@ -269,7 +269,7 @@ export default {
           const [settings, states, runs] = await Promise.all([
             db.select('sync_settings', 'id=eq.1&select=auto_enabled,recent_days,updated_at'),
             db.select<{ dataset: string }>('sync_state', 'select=*'),
-            db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte)&select=id,mode,status,started_at,finished_at,rows_written,erp_requests,error&order=started_at.desc&limit=10'),
+            db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte,ponte2_parte)&select=id,mode,status,started_at,finished_at,rows_written,erp_requests,error&order=started_at.desc&limit=10'),
           ])
           const byName = new Map(states.map(s => [s.dataset, s as { dataset: string; last_error?: string | null }]))
           // Erro de registro: separa a mensagem do detalhe e monta o "o que corrigir" com item, lote e documento.
@@ -287,7 +287,7 @@ export default {
             abertos = pg.rows; totalAvisos = pg.total
           } catch {
             tabelaAvisos = false
-            const det = await db.select<{ details: { jobs?: { avisos_nao_gravados?: AvisoRow[] }[] } | null }>('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte)&select=details&order=started_at.desc&limit=30').catch(() => [])
+            const det = await db.select<{ details: { jobs?: { avisos_nao_gravados?: AvisoRow[] }[] } | null }>('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte,ponte2_parte)&select=details&order=started_at.desc&limit=30').catch(() => [])
             abertos = [...new Map(det.flatMap(r => (r.details?.jobs ?? []).flatMap(j => j.avisos_nao_gravados ?? [])).map(a => [a.chave, a])).values()].slice(0, 30)
             totalAvisos = abertos.length
           }
@@ -452,9 +452,10 @@ export default {
       ctx.waitUntil(rodadaEstoqueInicial(db).then(r => console.log('estoque inicial', r)).catch(e => console.error('estoque inicial falhou', e)))
       return
     }
-    // Ponte do estoque (entradas e saídas do mês avaliadas a custo): meia-rodada de mês por vez, depois do estoque inicial.
-    if (await ponteDevida(db, quando).catch(() => false)) {
-      ctx.waitUntil(rodadaPonte(db).then(r => console.log('ponte do estoque', r)).catch(e => console.error('ponte do estoque falhou', e)))
+    // Ponte do estoque (entradas e saídas do mês avaliadas a custo): ~3.000 movimentos por rodada, depois do estoque inicial.
+    const tarefaPonte = await ponteDevida(db, quando).catch(() => null)
+    if (tarefaPonte) {
+      ctx.waitUntil(rodadaPonte(db, tarefaPonte).then(r => console.log('ponte do estoque', r)).catch(e => console.error('ponte do estoque falhou', e)))
       return
     }
     // Enquanto houver dados de outra empresa no espelho, apaga um pouco a cada rodada (antes da sincronização).

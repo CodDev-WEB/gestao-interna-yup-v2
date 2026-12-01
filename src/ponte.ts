@@ -1,9 +1,9 @@
 // Ponte do estoque do mês: estoque inicial + tudo o que entrou − tudo o que saiu = estoque final.
 // Cada movimento da linha do tempo do estoque do ERP (mercadoria_estoque_historico) é classificado pelo documento
 // que o gerou e avaliado: entradas de compra pelo custo de compra da nota (valcusto, com frete e ST por unidade);
-// o resto pelo custo médio gravado no próprio item do documento, senão o custo médio corrente do item no mês, senão
-// o custo médio atual. A diferença que sobra (reavaliação do custo médio e saldos negativos) aparece à parte.
-// Calculada pelo cron em duas metades por mês (limite de requisições do Worker); guardada em sync_runs 'ponte_parte'.
+// o resto pelo custo médio gravado no próprio item do documento, senão o custo médio atual do item (assim o resultado
+// não depende de como o mês é dividido). A diferença que sobra (reavaliação do custo médio e saldos negativos) aparece à parte.
+// Calculada pelo cron em partes de ~3.000 movimentos (limite de requisições do Worker); guardada em sync_runs 'ponte2_parte'.
 
 import type { Supabase } from './supabase/client'
 
@@ -27,15 +27,28 @@ export async function calcularPonte(db: Supabase, de: number, ate: number): Prom
   const h = await db.selectAll<{ _idhistorico: number; _iddocumento: number; idmercadoriavariacao: number; qtdsaldoatual: number; qtdnovosaldo: number }>('erp_mercadoria_estoque_historico', `_idhistorico=gte.${de}&_idhistorico=lt.${ate}&_idlocalestoque=eq.1&sync_deleted_at=is.null&select=_idhistorico,_iddocumento,idmercadoriavariacao,qtdsaldoatual,qtdnovosaldo&order=_idhistorico.asc`)
   const out: Record<string, Soma> = {}
   if (!h.length) return out
-  const docIds = h.map(x => Number(x._iddocumento)).filter(x => x > 0)
-  const mn = Math.min(...docIds), mx = Math.max(...docIds)
+  // Documentos dos movimentos: faixas densas lidas por intervalo; documentos soltos (ex.: cancelamento de um documento
+  // antigo) por lista. Ler do menor ao maior número de uma vez podia trazer dezenas de milhares de documentos.
+  const docIds = [...new Set(h.map(x => Number(x._iddocumento)).filter(x => x > 0))].sort((a, b) => a - b)
+  const faixas: [number, number][] = [], soltos: number[] = []
+  for (let i = 0; i < docIds.length;) {
+    let j = i
+    while (j + 1 < docIds.length && docIds[j + 1] - docIds[j] <= 200) j++
+    if (j - i + 1 >= 20) faixas.push([docIds[i], docIds[j]]); else soltos.push(...docIds.slice(i, j + 1))
+    i = j + 1
+  }
   const itens = [...new Set(h.map(x => Number(x.idmercadoriavariacao)))]
-  const [docs, dm, cu, ...atuais] = await Promise.all([
-    db.selectAll<Record<string, unknown> & { _iddocumento: number }>('erp_documento', `_iddocumento=gte.${mn}&_iddocumento=lte.${mx}&select=_iddocumento,modelo,tipomovimento,tipomovimentofinanceiro,status&order=_iddocumento.asc`),
-    db.selectAll<{ _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number; flagbonificacao: string | null }>('erp_documento_mercadoria', `_iddocumento=gte.${mn}&_iddocumento=lte.${mx}&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,flagbonificacao&order=_iddocumento.asc,_idsequencia.asc`),
-    db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: number | null; valcustomedio: number | null }>('erp_documento_mercadoria_custo', `_iddocumento=gte.${mn}&_iddocumento=lte.${mx}&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,valcusto,valcustomedio&order=_iddocumento.asc,_idsequencia.asc`),
-    ...Array.from({ length: Math.ceil(itens.length / 500) }, (_, i) => db.selectAll<{ _idmercadoriavariacao: number; valcustomedio: number }>('erp_mercadoria_custo', `_idempresa=eq.1&_idmercadoriavariacao=in.(${itens.slice(i * 500, i * 500 + 500).join(',')})&select=_idmercadoriavariacao,valcustomedio&order=_idmercadoriavariacao.asc`)),
+  type Doc = Record<string, unknown> & { _iddocumento: number }
+  type Lin = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number; flagbonificacao: string | null }
+  type Cus = { _iddocumento: number; _idsequencia: number; valcusto: number | null; valcustomedio: number | null }
+  const filtros = [...faixas.map(([a, b]) => `_iddocumento=gte.${a}&_iddocumento=lte.${b}`), ...Array.from({ length: Math.ceil(soltos.length / 300) }, (_, i) => `_iddocumento=in.(${soltos.slice(i * 300, i * 300 + 300).join(',')})`)]
+  const [docsL, dmL, cuL, atuais] = await Promise.all([
+    Promise.all(filtros.map(f => db.selectAll<Doc>('erp_documento', `${f}&select=_iddocumento,modelo,tipomovimento,tipomovimentofinanceiro,status&order=_iddocumento.asc`))),
+    Promise.all(filtros.map(f => db.selectAll<Lin>('erp_documento_mercadoria', `${f}&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,flagbonificacao&order=_iddocumento.asc,_idsequencia.asc`))),
+    Promise.all(filtros.map(f => db.selectAll<Cus>('erp_documento_mercadoria_custo', `${f}&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,valcusto,valcustomedio&order=_iddocumento.asc,_idsequencia.asc`))),
+    Promise.all(Array.from({ length: Math.ceil(itens.length / 800) }, (_, i) => db.selectAll<{ _idmercadoriavariacao: number; valcustomedio: number }>('erp_mercadoria_custo', `_idempresa=eq.1&_idmercadoriavariacao=in.(${itens.slice(i * 800, i * 800 + 800).join(',')})&select=_idmercadoriavariacao,valcustomedio&order=_idmercadoriavariacao.asc`))),
   ])
+  const docs = docsL.flat(), dm = dmL.flat(), cu = cuL.flat()
   const D = new Map(docs.map(d => [Number(d._iddocumento), d]))
   const C = new Map(cu.map(x => [`${x._iddocumento}|${x._idsequencia}`, x]))
   const L = new Map<string, { bon: boolean; valcusto: number; medio: number }>()
@@ -46,75 +59,72 @@ export async function calcularPonte(db: Supabase, de: number, ate: number): Prom
     L.set(k, { bon: l.flagbonificacao === 'T', valcusto: Number(c?.valcusto ?? 0), medio: Number(c?.valcustomedio ?? 0) })
   }
   const atual = new Map(atuais.flat().map(x => [Number(x._idmercadoriavariacao), Number(x.valcustomedio ?? 0)]))
-  const corrente = new Map<number, number>()
   for (const r of h) {
     const id = Number(r.idmercadoriavariacao), l = L.get(`${r._iddocumento}|${id}`)
-    if (l && l.medio > 0) corrente.set(id, l.medio)
     const dq = Number(r.qtdnovosaldo ?? 0) - Number(r.qtdsaldoatual ?? 0)
     if (!dq) continue
     const t = tipo(D.get(Number(r._iddocumento)), !!l?.bon)
     const compra = t.startsWith('Compras') || t === 'Bonificação'
-    const un = compra ? (l?.valcusto || l?.medio || corrente.get(id) || atual.get(id) || 0) : ((l && l.medio > 0 ? l.medio : 0) || corrente.get(id) || atual.get(id) || 0)
+    const un = compra ? (l?.valcusto || l?.medio || atual.get(id) || 0) : ((l && l.medio > 0 ? l.medio : 0) || atual.get(id) || 0)
     const s = out[t] ?? (out[t] = { q: 0, v: 0, n: 0 })
     s.q += dq; s.v += Math.round(dq * un * 100); s.n++
   }
   return out
 }
 
-// ---------- Cron: uma metade de mês por rodada ----------
+// ---------- Cron: uma parte (~3.000 movimentos) por rodada ----------
+const TAM_PARTE = 3000
 
-type Parte = { mes: string; parte: number; de: number; ate: number; somas: Record<string, Soma> }
+type Parte = { mes: string; parte: number; partes: number; de: number; ate: number; somas: Record<string, Soma> }
 type Linha = { id: number; started_at: string; details: Parte }
 type Corte = { mes: string; hist: number; doc: number }
+export type Tarefa = { mes: string; parte: number; partes: number; de: number; ate: number }
 
-async function cortesProntos(db: Supabase): Promise<Corte[]> {
-  const [p] = await db.select<{ details: { cortes?: Corte[] } | null }>('sync_runs', 'dataset=eq.ei2_pronto&select=details&order=started_at.desc&limit=1')
-  return (p?.details?.cortes ?? []).filter(k => k.mes >= '2025-09') // antes disso, acertos da implantação do ERP
-}
-
-/** Próxima metade de mês a calcular, ou null. Meses fechados: uma vez; mês atual e anterior: de novo a cada 20 h. */
-async function proxima(db: Supabase, agora: Date) {
-  const ks = await cortesProntos(db)
+/** Próxima parte a calcular, ou null. Meses fechados: uma vez; mês atual e anterior: de novo a cada 20 h. */
+export async function ponteDevida(db: Supabase, agora: Date): Promise<Tarefa | null> {
+  if (agora.getUTCMinutes() % 5 === 0) return null
+  const [pr] = await db.select<{ details: { cortes?: Corte[] } | null }>('sync_runs', 'dataset=eq.ei2_pronto&select=details&order=started_at.desc&limit=1')
+  const ks = (pr?.details?.cortes ?? []).filter(k => k.mes >= '2025-09') // antes disso, acertos da implantação do ERP
   if (!ks.length) return null
-  const feitas = await db.select<{ started_at: string; mes: string; parte: string }>('sync_runs', 'dataset=eq.ponte_parte&select=started_at,mes:details->>mes,parte:details->>parte&order=started_at.desc&limit=500')
+  const feitas = await db.select<{ started_at: string; mes: string; parte: string }>('sync_runs', 'dataset=eq.ponte2_parte&select=started_at,mes:details->>mes,parte:details->>parte&order=started_at.desc&limit=1000')
   const hoje = new Date(agora.getTime() - 3 * 3600_000).toISOString().slice(0, 7)
   const [y, m] = hoje.split('-').map(Number), anterior = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)
+  let ultimoHist: number | null = null
   for (let i = 0; i < ks.length; i++) {
-    for (const parte of [0, 1]) {
+    let fim = ks[i + 1]?.hist ?? Number.MAX_SAFE_INTEGER
+    if (fim === Number.MAX_SAFE_INTEGER) {
+      if (ultimoHist === null) { const [u] = await db.select<{ _idhistorico: number }>('erp_mercadoria_estoque_historico', 'select=_idhistorico&order=_idhistorico.desc&limit=1'); ultimoHist = u?._idhistorico ?? ks[i].hist }
+      fim = ultimoHist + 1
+    }
+    const partes = Math.max(1, Math.ceil((fim - ks[i].hist) / TAM_PARTE))
+    const recente = ks[i].mes >= anterior
+    for (let parte = 0; parte < partes; parte++) {
       const f = feitas.find(x => x.mes === ks[i].mes && Number(x.parte) === parte)
-      const recente = ks[i].mes >= anterior
-      if (!f || (recente && agora.getTime() - new Date(f.started_at).getTime() > 20 * 3600_000)) return { k: ks[i], prox: ks[i + 1] ?? null, parte }
+      if (!f || (recente && agora.getTime() - new Date(f.started_at).getTime() > 20 * 3600_000)) {
+        const de = ks[i].hist + parte * TAM_PARTE
+        return { mes: ks[i].mes, parte, partes, de, ate: Math.min(fim, de + TAM_PARTE) }
+      }
     }
   }
   return null
 }
 
-export async function ponteDevida(db: Supabase, agora: Date) {
-  if (agora.getUTCMinutes() % 5 === 0) return false
-  return !!(await proxima(db, agora).catch(() => null))
-}
-
-export async function rodadaPonte(db: Supabase) {
-  const p = await proxima(db, new Date())
-  if (!p) return null
-  let fim = p.prox?.hist ?? Number.MAX_SAFE_INTEGER
-  if (fim === Number.MAX_SAFE_INTEGER) { const [u] = await db.select<{ _idhistorico: number }>('erp_mercadoria_estoque_historico', 'select=_idhistorico&order=_idhistorico.desc&limit=1'); fim = (u?._idhistorico ?? p.k.hist) + 1 }
-  const meio = Math.floor((p.k.hist + fim) / 2)
-  const [de, ate] = p.parte === 0 ? [p.k.hist, meio] : [meio, fim]
-  const somas = await calcularPonte(db, de, ate)
+export async function rodadaPonte(db: Supabase, t: Tarefa) {
+  const somas = await calcularPonte(db, t.de, t.ate)
   const agora = new Date().toISOString()
-  await db.insertMinimal('sync_runs', { dataset: 'ponte_parte', mode: 'ponte', status: 'ok', started_at: agora, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { mes: p.k.mes, parte: p.parte, de, ate, somas } })
-  await db.deleteWhere('sync_runs', `dataset=eq.ponte_parte&details->>mes=eq.${p.k.mes}&details->>parte=eq.${p.parte}&started_at=lt.${encodeURIComponent(agora)}`).catch(() => undefined)
-  return { mes: p.k.mes, parte: p.parte }
+  await db.insertMinimal('sync_runs', { dataset: 'ponte2_parte', mode: 'ponte', status: 'ok', started_at: agora, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: 0, error: null, details: { ...t, somas } })
+  await db.deleteWhere('sync_runs', `dataset=eq.ponte2_parte&details->>mes=eq.${t.mes}&details->>parte=eq.${t.parte}&started_at=lt.${encodeURIComponent(agora)}`).catch(() => undefined)
+  return t
 }
 
 /** Ponte pronta de um mês, com o estoque inicial e final e a diferença que sobra. */
 export async function lerPonte(db: Supabase, mes: string) {
   const [partes, [pronto]] = await Promise.all([
-    db.select<Linha>('sync_runs', `dataset=eq.ponte_parte&details->>mes=eq.${mes}&select=id,started_at,details&order=started_at.desc`),
+    db.select<Linha>('sync_runs', `dataset=eq.ponte2_parte&details->>mes=eq.${mes}&select=id,started_at,details&order=started_at.desc`),
     db.select<{ details: { meses?: Record<string, { valor: number }> } | null }>('sync_runs', 'dataset=eq.ei2_pronto&select=details&order=started_at.desc&limit=1'),
   ])
-  const ult = [0, 1].map(p => partes.find(x => Number(x.details?.parte) === p)).filter((x): x is Linha => !!x)
+  const total = Math.max(0, ...partes.map(x => Number(x.details?.partes ?? 0)))
+  const ult = Array.from({ length: total }, (_, p) => partes.find(x => Number(x.details?.parte) === p)).filter((x): x is Linha => !!x)
   const somas: Record<string, Soma> = {}
   for (const p of ult) for (const [t, s] of Object.entries(p.details.somas ?? {})) { const a = somas[t] ?? (somas[t] = { q: 0, v: 0, n: 0 }); a.q += s.q; a.v += s.v; a.n += s.n }
   const [y, m] = mes.split('-').map(Number), prox = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7)
@@ -124,7 +134,7 @@ export async function lerPonte(db: Supabase, mes: string) {
     .sort((a, b) => { const ia = ORDEM.indexOf(a.tipo), ib = ORDEM.indexOf(b.tipo); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || b.valor - a.valor })
   const totalMov = Object.values(somas).reduce((a, s) => a + s.v, 0)
   return {
-    mes, completa: ult.length === 2, calculado_em: ult[0]?.started_at ?? null,
+    mes, completa: total > 0 && ult.length === total, calculado_em: ult[0]?.started_at ?? null,
     estoque_inicial: ei === null ? null : ei / 100, estoque_final: ef === null ? null : ef / 100,
     movimentos: movs, entradas: movs.filter(x => x.entrada).reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100, saidas: movs.filter(x => !x.entrada).reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100,
     diferenca: ei !== null && ef !== null ? (ef - ei - totalMov) / 100 : null,
