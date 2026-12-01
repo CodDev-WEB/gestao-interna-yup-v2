@@ -1,13 +1,13 @@
-// Custos do mês por setor: CMV, CMA e CMC (CGM). Farmácia pelo inventário periódico.
+// Custos do mês por setor: CMV, CMA e CMC (CGM). Farmácia pelo custo da última compra.
 import { useState } from 'react'
 import { useApi } from './api'
 import { brl, pct } from './format'
 import { ErrorState, Loading } from './ui'
 
 type Linha = {
-  setor: string; mercadoria: boolean; metodo: 'periodico' | 'permanente'
-  receita: number; devolucoes: number; receita_liquida: number; cmv: number; cmv_permanente: number; cmv_periodico: number | null
-  estoque_inicial: number | null; estoque_final: number | null; lucro_bruto: number; margem_pct: number | null; cmv_sobre_receita_pct: number | null
+  setor: string; mercadoria: boolean; metodo: 'ultima_compra' | 'custo_medio'
+  receita: number; devolucoes: number; receita_liquida: number; cmv: number; cmv_custo_medio: number; itens_sem_compra: number
+  lucro_bruto: number; margem_pct: number | null; cmv_sobre_receita_pct: number | null
   cma: number; cma_movimentos: number; ajuste_entrada: number
   cmc: number; cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; notas: number; itens_sem_custo: number
 }
@@ -22,7 +22,7 @@ export default function CustosMes({ mes }: { mes: string }) {
       <div className="custos-topo">
         <div>
           <h2 id="custos-h">Custos do mês por setor</h2>
-          <p className="hint">CMV, CMA e CMC (CGM) de cada setor comercial. Farmácia pelo inventário periódico; os demais pelo custo médio de cada venda. Serviços e taxas ficam fora dos totais.</p>
+          <p className="hint">CMV, CMA e CMC (CGM) de cada setor comercial. Farmácia pelo custo da última compra; os demais pelo custo médio de cada venda. Serviços e taxas ficam fora dos totais.</p>
         </div>
         <button type="button" className="ver-mais" onClick={() => setVer(v => !v)} aria-expanded={ver}>{ver ? 'esconder fórmulas' : 'como é calculado'}</button>
       </div>
@@ -30,7 +30,7 @@ export default function CustosMes({ mes }: { mes: string }) {
         <div className="custos-formulas">
           <h4>CMV — Custo da Mercadoria Vendida</h4>
           <p>Demais setores: soma do custo médio do ERP de cada item vendido no mês, menos o custo do que voltou em devolução (inventário permanente).</p>
-          <p><b>Farmácia / Medicamentos:</b> Estoque inicial + Compras do mês (CMC) + Ajustes de entrada − Estoque final − CMA (inventário periódico). Medicamento é vendido fracionado e tem amostra, troca e vencimento; pela fórmula do inventário, tudo o que saiu do estoque vira custo. Estoques avaliados pelo custo médio atual. O valor pelo método permanente aparece ao lado, para comparar.</p>
+          <p><b>Farmácia / Medicamentos:</b> quantidade vendida × custo da última compra do item (até o fim do mês), menos as devoluções pelo mesmo custo. O custo da compra é o valor por unidade da nota de entrada, já com frete, IPI e ICMS-ST. Item sem compra registrada usa o custo médio do ERP. O CMA da farmácia também é avaliado pela última compra. O CMV pelo custo médio aparece ao lado, para comparar.</p>
           <h4>CMA — Custo do Material Aplicado</h4>
           <p>Mercadoria que saiu do estoque sem venda: uso e consumo, aplicação em serviço (banho e tosa, clínica), perda e ajuste de saída, pelo custo médio. Ajustes de entrada (sobras de inventário) aparecem à parte.</p>
           <h4>CMC / CGM — Custo da Mercadoria Comprada</h4>
@@ -51,7 +51,7 @@ export default function CustosMes({ mes }: { mes: string }) {
             <tbody>{r.setores.map(l => (
               <tr key={l.setor} className={l.mercadoria ? undefined : 'linha-fora'}>
                 <td className="wrap"><b>{l.setor}</b>
-                  {l.metodo === 'periodico' && <small>Inventário periódico: EI {brl(l.estoque_inicial)} + compras {brl(l.cmc)} + ajustes {brl(l.ajuste_entrada)} − EF {brl(l.estoque_final)} − CMA {brl(l.cma)}. Pelo custo de cada venda: {brl(l.cmv_permanente)}.</small>}
+                  {l.metodo === 'ultima_compra' && <small>Pelo custo da última compra (com frete, IPI e ICMS-ST). Pelo custo médio do ERP: {brl(l.cmv_custo_medio)}.{l.itens_sem_compra > 0 ? ` ${l.itens_sem_compra} ${l.itens_sem_compra === 1 ? 'item sem compra registrada usou' : 'itens sem compra registrada usaram'} o custo do ERP.` : ''}</small>}
                   {!l.mercadoria && <small>Serviço/taxa: fora dos totais de mercadoria.</small>}
                   {l.itens_sem_custo > 0 && <small>{l.itens_sem_custo} itens vendidos sem custo no ERP</small>}</td>
                 <td className="r money">{brl(l.receita_liquida)}</td>

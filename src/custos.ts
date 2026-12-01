@@ -3,11 +3,9 @@
 //  CMV (Custo da Mercadoria Vendida)
 //    Demais setores: custo das vendas pelo custo médio do ERP no momento da venda (inventário permanente),
 //      menos o custo do que voltou em devolução.
-//    Farmácia / Medicamentos: inventário periódico — Estoque inicial + Compras (CMC) + Ajustes de entrada
-//      − Estoque final − CMA.
-//      Medicamento é vendido fracionado (comprimido, ampola, ml), tem amostra, troca e vencimento, então o custo
-//      lançado venda a venda não fecha com o estoque; pela fórmula do inventário tudo o que saiu é custo.
-//      O custo pelo método permanente também aparece, para comparar.
+//    Farmácia / Medicamentos: quantidade vendida × custo da última compra do item até o fim do mês (custo por
+//      unidade da nota de entrada, já com frete, IPI e ICMS-ST rateados, como o ERP grava). Sem compra registrada,
+//      usa o custo médio do ERP na venda. O CMV pelo custo médio aparece ao lado, para comparar.
 //  CMA (Custo do Material Aplicado): mercadoria que saiu do estoque sem ser vendida — uso e consumo, aplicação
 //    em serviço (banho e tosa, clínica), perda e ajuste de saída — pelo custo médio.
 //  CMC / CGM (Custo da Mercadoria Comprada / Custo Global): tudo o que se pagou para trazer a mercadoria —
@@ -29,7 +27,6 @@ function emBlocos<T>(lista: T[], tam: number) { const out: T[][] = []; for (let 
 export async function custosMes(db: Supabase, mes: string) {
   const [y, m] = mes.split('-').map(Number)
   const de = `${mes}-01`, ate = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
-  const inicioTs = `${de}T00:00:00-03:00`, fimTs = new Date(Date.UTC(y, m, 1, 3)).toISOString() // primeiro instante do mês seguinte em Belém
   const rel = (p: Record<string, unknown>) => db.rpc<Rel>('relatorio', { p: { de, ate, limite: 5000, ...p } })
 
   const [setores, lista, vendas, devol, compras] = await Promise.all([
@@ -61,23 +58,23 @@ export async function custosMes(db: Supabase, mes: string) {
     }
   }
 
-  // Farmácia: estoque inicial e final do mês (saldo de hoje desfazendo os movimentos depois de cada data).
-  const farmacia = setores.filter(s => s.setor === FARMACIA).map(s => Number(s.idmercadoriavariacao))
-  const saldo = new Map<number, number>(), depoisFim = new Map<number, number>(), noMes = new Map<number, number>()
-  for (const bloco of emBlocos(farmacia, 400)) {
-    const [est, hist] = await Promise.all([
-      db.selectAll<{ _idmercadoriavariacao: number; qtdsaldo: number }>('erp_mercadoria_estoque', `_idempresa=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${bloco.join(',')})&select=_idmercadoriavariacao,qtdsaldo`),
-      db.selectAll<{ idmercadoriavariacao: number; qtdsaldoatual: number; qtdnovosaldo: number; datahora: string }>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=in.(${bloco.join(',')})&datahora=gte.${encodeURIComponent(inicioTs)}&select=idmercadoriavariacao,qtdsaldoatual,qtdnovosaldo,datahora`),
-    ])
-    for (const e of est) saldo.set(Number(e._idmercadoriavariacao), (saldo.get(Number(e._idmercadoriavariacao)) ?? 0) + Number(e.qtdsaldo ?? 0))
-    for (const h of hist) {
-      const id = Number(h.idmercadoriavariacao), d = Number(h.qtdnovosaldo ?? 0) - Number(h.qtdsaldoatual ?? 0)
-      if (new Date(h.datahora) >= new Date(fimTs)) depoisFim.set(id, (depoisFim.get(id) ?? 0) + d); else noMes.set(id, (noMes.get(id) ?? 0) + d)
+  // Farmácia: custo da última compra (até o fim do mês) de cada item vendido, devolvido ou aplicado.
+  const farmacia = new Set(setores.filter(x => x.setor === FARMACIA).map(x => Number(x.idmercadoriavariacao)))
+  const idsFarm = [...new Set([...vendas.linhas.map(l => Number(l.variacao)), ...devol.linhas.map(l => Number(l.variacao)), ...movs.map(x => x.id)])].filter(id => farmacia.has(id))
+  const ultimaCompra = new Map<number, { custo: number; data: string }>()
+  for (const bloco of emBlocos(idsFarm, 300)) {
+    const rows = await db.selectAll<{ idmercadoriavariacao: number; data: string; datahora: string; custo_unitario: number | null; valtotalliquido: number; qtdestoque: number | null; qtd: number }>('vw_compra_item', `idmercadoriavariacao=in.(${bloco.join(',')})&data=lte.${ate}&select=idmercadoriavariacao,data,datahora,custo_unitario,valtotalliquido,qtdestoque,qtd&order=datahora.desc`)
+    for (const x of rows) {
+      const id = Number(x.idmercadoriavariacao)
+      if (ultimaCompra.has(id)) continue
+      const un = Number(x.qtdestoque ?? x.qtd ?? 0)
+      const custo = Number(x.custo_unitario) > 0 ? Number(x.custo_unitario) : un > 0 ? Number(x.valtotalliquido) / un : 0
+      if (custo > 0) ultimaCompra.set(id, { custo, data: String(x.data) })
     }
   }
 
-  // Custo médio atual (para CMA, devoluções sem venda no mês e estoque da farmácia).
-  const precisaCusto = [...new Set([...movs.map(x => x.id), ...devol.linhas.map(l => Number(l.variacao)), ...farmacia])]
+  // Custo médio atual (para CMA e devoluções sem venda no mês).
+  const precisaCusto = [...new Set([...movs.map(x => x.id), ...devol.linhas.map(l => Number(l.variacao))])]
   const custoMedio = new Map<number, number>()
   for (const bloco of emBlocos(precisaCusto, 400)) {
     const rows = await db.selectAll<{ _idmercadoriavariacao: number; valcusto: number; valcustomedio: number }>('erp_mercadoria_custo', `_idempresa=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${bloco.join(',')})&select=_idmercadoriavariacao,valcusto,valcustomedio`)
@@ -86,8 +83,8 @@ export async function custosMes(db: Supabase, mes: string) {
 
   // ---------- Somas por setor (em centavos) ----------
   type S = { receita: number; devolucoes: number; cmv_vendas: number; cmv_devol: number; itens_sem_custo: number; cma: number; cma_itens: number; ajuste_entrada: number
-    cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; cmc_total: number; notas: Set<number>; ei: number; ef: number }
-  const novo = (): S => ({ receita: 0, devolucoes: 0, cmv_vendas: 0, cmv_devol: 0, itens_sem_custo: 0, cma: 0, cma_itens: 0, ajuste_entrada: 0, cmc_produtos: 0, cmc_frete: 0, cmc_ipi: 0, cmc_st: 0, cmc_outros: 0, cmc_total: 0, notas: new Set(), ei: 0, ef: 0 })
+    cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; cmc_total: number; notas: Set<number>; cmv_ultima: number; sem_compra: number }
+  const novo = (): S => ({ receita: 0, devolucoes: 0, cmv_vendas: 0, cmv_devol: 0, itens_sem_custo: 0, cma: 0, cma_itens: 0, ajuste_entrada: 0, cmc_produtos: 0, cmc_frete: 0, cmc_ipi: 0, cmc_st: 0, cmc_outros: 0, cmc_total: 0, notas: new Set(), cmv_ultima: 0, sem_compra: 0 })
   const por = new Map<string, S>()
   const de_ = (setor: string) => { if (!por.has(setor)) por.set(setor, novo()); return por.get(setor)! }
 
@@ -97,11 +94,16 @@ export async function custosMes(db: Supabase, mes: string) {
     s.receita += c(l.liquido); s.cmv_vendas += c(l.custo)
     if (l.custo === null || l.custo === undefined) s.itens_sem_custo++
     if (Number(l.qtd) > 0 && l.custo != null) custoUnitVenda.set(id, Number(l.custo) / Number(l.qtd))
+    if (farmacia.has(id)) {
+      const u = ultimaCompra.get(id)
+      if (u) s.cmv_ultima += c(Number(l.qtd) * u.custo); else { s.cmv_ultima += c(l.custo); s.sem_compra++ }
+    }
   }
   for (const l of devol.linhas) {
     const id = Number(l.variacao), s = de_(sDe(id))
     s.devolucoes += c(l.liquido)
     s.cmv_devol += c(Number(l.qtd) * (custoUnitVenda.get(id) ?? custoMedio.get(id) ?? 0))
+    if (farmacia.has(id)) s.cmv_ultima -= c(Number(l.qtd) * (ultimaCompra.get(id)?.custo ?? custoUnitVenda.get(id) ?? custoMedio.get(id) ?? 0))
   }
   for (const x of compras) {
     const id = Number(x.idmercadoriavariacao), s = de_(sDe(id)), k = custosNota.get(`${x.iddocumento}|${x.idsequencia}`)
@@ -111,29 +113,19 @@ export async function custosMes(db: Supabase, mes: string) {
   }
   for (const s of por.values()) s.cmc_total = s.cmc_produtos + s.cmc_frete + s.cmc_ipi + s.cmc_st + s.cmc_outros
   for (const mv of movs) {
-    const s = de_(sDe(mv.id)), valor = c(Math.abs(mv.q) * (custoMedio.get(mv.id) ?? 0))
+    const unit = farmacia.has(mv.id) ? (ultimaCompra.get(mv.id)?.custo ?? custoMedio.get(mv.id) ?? 0) : (custoMedio.get(mv.id) ?? 0)
+    const s = de_(sDe(mv.id)), valor = c(Math.abs(mv.q) * unit)
     if (mv.q < 0) { s.cma += valor; s.cma_itens++ } else if (mv.q > 0) s.ajuste_entrada += valor
   }
-  const f = de_(FARMACIA)
-  for (const id of farmacia) {
-    const cm = custoMedio.get(id) ?? 0
-    const ef = (saldo.get(id) ?? 0) - (depoisFim.get(id) ?? 0)
-    const ei = ef - (noMes.get(id) ?? 0)
-    if (ef > 0) f.ef += c(ef * cm)
-    if (ei > 0) f.ei += c(ei * cm)
-  }
-
   const linhas = [...por.entries()].map(([setor, s]) => {
     const permanente = s.cmv_vendas - s.cmv_devol
-    // Inventário periódico: tudo que entrou (estoque inicial + compras + ajustes de entrada) menos o que ficou e o aplicado.
-    const periodico = setor === FARMACIA ? s.ei + s.cmc_total + s.ajuste_entrada - s.ef - s.cma : null
-    const cmv = periodico ?? permanente
+    // Farmácia: custo da última compra; demais: custo médio de cada venda.
+    const cmv = setor === FARMACIA ? s.cmv_ultima : permanente
     const receitaLiquida = s.receita - s.devolucoes
     return {
-      setor, mercadoria: ehMercadoria.get(setor) ?? true, metodo: setor === FARMACIA ? 'periodico' : 'permanente',
+      setor, mercadoria: ehMercadoria.get(setor) ?? true, metodo: setor === FARMACIA ? 'ultima_compra' : 'custo_medio',
       receita: r$(s.receita), devolucoes: r$(s.devolucoes), receita_liquida: r$(receitaLiquida),
-      cmv: r$(cmv), cmv_permanente: r$(permanente), cmv_periodico: periodico === null ? null : r$(periodico),
-      estoque_inicial: setor === FARMACIA ? r$(s.ei) : null, estoque_final: setor === FARMACIA ? r$(s.ef) : null,
+      cmv: r$(cmv), cmv_custo_medio: r$(permanente), itens_sem_compra: setor === FARMACIA ? s.sem_compra : 0,
       lucro_bruto: r$(receitaLiquida - cmv), margem_pct: receitaLiquida ? Math.round((receitaLiquida - cmv) * 10000 / receitaLiquida) / 100 : null,
       cmv_sobre_receita_pct: receitaLiquida ? Math.round(cmv * 10000 / receitaLiquida) / 100 : null,
       cma: r$(s.cma), cma_movimentos: s.cma_itens, ajuste_entrada: r$(s.ajuste_entrada),
