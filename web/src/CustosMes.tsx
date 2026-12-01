@@ -11,7 +11,7 @@ type Linha = {
   cma: number; cma_movimentos: number; ajuste_entrada: number
   cmc: number; cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; notas: number; itens_sem_custo: number
 }
-type Resp = { mes: string; limitado: boolean; setores: Linha[]; total: { receita_liquida: number; cmv: number; lucro_bruto: number; margem_pct: number | null; cma: number; ajuste_entrada: number; cmc: number; cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; notas: number; devolucoes: number } }
+type Resp = { mes: string; limitado: boolean; setores: Linha[]; total: { receita_liquida: number; cmv: number; lucro_bruto: number; margem_pct: number | null; cma: number; ajuste_entrada: number; cmc: number; cmc_produtos: number; cmc_frete: number; cmc_ipi: number; cmc_st: number; cmc_outros: number; notas: number; devolucoes: number; cmc_fora_avulsas?: number; notas_avulsas?: number; cmc_fora_bonificacao?: number; notas_bonificacao?: number } }
 
 export default function CustosMes({ mes }: { mes: string }) {
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/custos-mes?mes=${mes}`)
@@ -36,7 +36,7 @@ export default function CustosMes({ mes }: { mes: string }) {
           <h4>CMA — Custo do Material Aplicado</h4>
           <p>Mercadoria que saiu do estoque sem venda: uso e consumo, aplicação em serviço (banho e tosa, clínica), perda e ajuste de saída, pelo custo médio. Ajustes de entrada (sobras de inventário) aparecem à parte.</p>
           <h4>CMC / CGM — Custo da Mercadoria Comprada</h4>
-          <p>Valor dos produtos nas notas de entrada do mês + frete + IPI + ICMS-ST + outros custos lançados em cada nota.</p>
+          <p>Valor dos produtos nas NF-e de fornecedor (modelo 55) do mês + frete + IPI + ICMS-ST + outros custos lançados em cada nota. Ficam de fora, mostradas à parte: as notas avulsas (modelo 1A, lançadas à mão, muitas sem ser de fornecedor) e os itens de bonificação (mercadoria recebida sem custo).</p>
         </div>
       )}
       {error ? <ErrorState message={error} onRetry={reload} /> : !r || !t ? <Loading rows={5} /> : (
@@ -45,7 +45,7 @@ export default function CustosMes({ mes }: { mes: string }) {
             <div><span>Receita líquida</span><b>{brl(t.receita_liquida)}</b><small>vendas − devoluções ({brl(t.devolucoes)})</small></div>
             <div><span>CMV ÷ Receita</span><b>{t.receita_liquida ? pct(t.cmv / t.receita_liquida * 100) : '—'}</b><small>{brl(t.cmv)} de CMV ÷ {brl(t.receita_liquida)} de receita · margem {pct(t.margem_pct)}</small></div>
             <div><span>CMA</span><b>{brl(t.cma)}</b><small>saídas sem venda · ajustes de entrada {brl(t.ajuste_entrada)}</small></div>
-            <div><span>CMC / CGM</span><b>{brl(t.cmc)}</b><small>{t.notas} notas · frete {brl(t.cmc_frete)} · ICMS-ST {brl(t.cmc_st)}</small></div>
+            <div><span>CMC / CGM</span><b>{brl(t.cmc)}</b><small>{t.notas} NF-e · frete {brl(t.cmc_frete)} · ICMS-ST {brl(t.cmc_st)}{(t.cmc_fora_avulsas || t.cmc_fora_bonificacao) ? <> · fora: avulsas {brl(t.cmc_fora_avulsas)} ({t.notas_avulsas}), bonificação {brl(t.cmc_fora_bonificacao)}</> : null}</small></div>
           </div>
           <div className="table-wrap" tabIndex={0} role="region" aria-label="Custos por setor"><table>
             <caption className="sr-only">Custos do mês por setor</caption>

@@ -9,7 +9,8 @@
 //  CMA (Custo do Material Aplicado): mercadoria que saiu do estoque sem ser vendida — uso e consumo, aplicação
 //    em serviço (banho e tosa, clínica), perda e ajuste de saída — pelo custo médio.
 //  CMC / CGM (Custo da Mercadoria Comprada / Custo Global): tudo o que se pagou para trazer a mercadoria —
-//    valor dos produtos na nota + frete + IPI + ICMS-ST + outros custos, de cada nota de entrada do mês.
+//    valor dos produtos na nota + frete + IPI + ICMS-ST + outros custos. Só NF-e de fornecedor (modelo 55) e sem
+//    os itens de bonificação; as notas avulsas (modelo 1A) e a bonificação aparecem à parte.
 //
 // Valores ao centavo (somas em centavos inteiros). Lê só dados já sincronizados (sem acesso ao ERP).
 
@@ -46,6 +47,16 @@ export async function custosMes(db: Supabase, mes: string) {
   for (const bloco of emBlocos(docs, 300)) {
     const rows = await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: number; valfrete: number; valipi: number; valicmsst: number; valoutroscustos: number }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${bloco.join(',')})&select=_iddocumento,_idsequencia,valcusto,valfrete,valipi,valicmsst,valoutroscustos&order=_iddocumento.asc,_idsequencia.asc`)
     for (const x of rows) custosNota.set(`${x._iddocumento}|${x._idsequencia}`, x)
+  }
+  // Modelo de cada nota (55 = NF-e de fornecedor; 1A = nota avulsa) e itens de bonificação.
+  const modelo = new Map<number, string>(), bonificado = new Set<string>()
+  for (const bloco of emBlocos(docs, 300)) {
+    const [ds, its] = await Promise.all([
+      db.selectAll<{ _iddocumento: number; modelo: string | null }>('erp_documento', `_iddocumento=in.(${bloco.join(',')})&select=_iddocumento,modelo&order=_iddocumento.asc`),
+      db.selectAll<{ _iddocumento: number; _idsequencia: number; flagbonificacao: string | null }>('erp_documento_mercadoria', `_iddocumento=in.(${bloco.join(',')})&flagbonificacao=eq.T&select=_iddocumento,_idsequencia,flagbonificacao&order=_iddocumento.asc,_idsequencia.asc`),
+    ])
+    for (const d of ds) modelo.set(Number(d._iddocumento), String(d.modelo ?? ''))
+    for (const i of its) bonificado.add(`${i._iddocumento}|${i._idsequencia}`)
   }
 
   // Saídas sem venda (CMA) e entradas de ajuste: pelo log de movimentos (já junta cada bipe num documento só).
@@ -105,8 +116,11 @@ export async function custosMes(db: Supabase, mes: string) {
     s.cmv_devol += c(Number(l.qtd) * (custoUnitVenda.get(id) ?? custoMedio.get(id) ?? 0))
     if (farmacia.has(id)) s.cmv_ultima -= c(Number(l.qtd) * (ultimaCompra.get(id)?.custo ?? custoUnitVenda.get(id) ?? custoMedio.get(id) ?? 0))
   }
+  const fora = { avulsas: 0, notas_avulsas: new Set<number>(), bonificacao: 0, notas_bonificacao: new Set<number>() }
   for (const x of compras) {
     const id = Number(x.idmercadoriavariacao), s = de_(sDe(id)), k = custosNota.get(`${x.iddocumento}|${x.idsequencia}`)
+    if (modelo.get(Number(x.iddocumento)) !== '55') { fora.avulsas += c(x.valtotalliquido); fora.notas_avulsas.add(Number(x.iddocumento)); continue }
+    if (bonificado.has(`${x.iddocumento}|${x.idsequencia}`)) { fora.bonificacao += c(x.valtotalliquido); fora.notas_bonificacao.add(Number(x.iddocumento)); continue }
     s.cmc_produtos += c(x.valtotalliquido)
     s.cmc_frete += c(k?.valfrete); s.cmc_ipi += c(k?.valipi); s.cmc_st += c(k?.valicmsst); s.cmc_outros += c(k?.valoutroscustos)
     s.notas.add(Number(x.iddocumento))
@@ -142,6 +156,7 @@ export async function custosMes(db: Supabase, mes: string) {
     total: { receita: soma('receita'), devolucoes: soma('devolucoes'), receita_liquida: totRec, cmv: totCmv, lucro_bruto: r$(c(totRec) - c(totCmv)),
       margem_pct: totRec ? Math.round((totRec - totCmv) * 10000 / totRec) / 100 : null, cma: soma('cma'), ajuste_entrada: soma('ajuste_entrada'),
       cmc: soma('cmc'), cmc_produtos: soma('cmc_produtos'), cmc_frete: soma('cmc_frete'), cmc_ipi: soma('cmc_ipi'), cmc_st: soma('cmc_st'), cmc_outros: soma('cmc_outros'),
-      notas: new Set(compras.map(x => Number(x.iddocumento))).size },
+      notas: new Set(compras.filter(x => modelo.get(Number(x.iddocumento)) === '55' && !bonificado.has(`${x.iddocumento}|${x.idsequencia}`)).map(x => Number(x.iddocumento))).size,
+      cmc_fora_avulsas: r$(fora.avulsas), notas_avulsas: fora.notas_avulsas.size, cmc_fora_bonificacao: r$(fora.bonificacao), notas_bonificacao: fora.notas_bonificacao.size },
   }
 }
