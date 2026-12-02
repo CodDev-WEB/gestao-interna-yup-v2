@@ -57,13 +57,13 @@ export default function Validades() {
   const r = (id: string) => res?.find(x => x.faixa === id)
 
   const cols: Col<Lote>[] = [
-    { key: 'descricao', label: 'Produto', wrap: true, render: l => <><ItemLink id={l.idmercadoriavariacao}>{l.descricao || `Variação ${l.idmercadoriavariacao}`}</ItemLink><small>Lote {l.lote} · entrada {data(l.dtentrada)}{l.estoque_item !== undefined ? ` · ${dec(l.estoque_item)} un. em estoque no total` : ''}</small></> },
-    { key: 'dias_para_vencer', label: 'Validade', sort: true, render: l => { const f = faixa(l.faixa); return <><span className={f.classe}>{data(l.dtvalidade)}</span><small>{l.dias_para_vencer < 0 ? `venceu há ${-l.dias_para_vencer} dias` : `em ${l.dias_para_vencer} dias`}</small></> } },
+    { key: 'descricao', label: 'Produto', wrap: true, sort: true, tipo: 'texto', render: l => <><ItemLink id={l.idmercadoriavariacao}>{l.descricao || `Variação ${l.idmercadoriavariacao}`}</ItemLink><small>Lote {l.lote} · entrada {data(l.dtentrada)}{l.estoque_item !== undefined ? ` · ${dec(l.estoque_item)} un. em estoque no total` : ''}</small></> },
+    { key: 'dias_para_vencer', label: 'Validade', sort: true, tipo: 'numero', render: l => { const f = faixa(l.faixa); return <><span className={f.classe}>{data(l.dtvalidade)}</span><small>{l.dias_para_vencer < 0 ? `venceu há ${-l.dias_para_vencer} dias` : `em ${l.dias_para_vencer} dias`}</small></> } },
     { key: 'qtdsaldo', label: 'Unidades disponíveis', right: true, sort: true, render: l => <>{dec(l.qtdsaldo)}{Number(l.qtd_ja_saiu ?? 0) > 0 && <small>lote tinha {dec(l.qtd_lote)}</small>}</> },
     { key: 'valor_em_risco', label: 'Valor (custo)', right: true, sort: true, className: 'money', render: l => brl(l.valor_em_risco) },
-    { key: 'vmd', label: 'Venda por dia', right: true, sm: false, render: l => dec(l.venda_media_diaria) },
-    { key: 'dpv', label: 'Dias para vender', right: true, render: l => l.dias_para_vender === null ? 'sem venda' : int(l.dias_para_vender) },
-    { key: 'risco', label: 'Risco de perda', render: l => l.risco_perda ? <span className="pill bad">Não vende a tempo</span> : <span className="pill good">Vende antes</span> },
+    { key: 'vmd', label: 'Venda por dia', right: true, sort: true, ordem: 'venda_media_diaria', tipo: 'numero', sm: false, render: l => dec(l.venda_media_diaria) },
+    { key: 'dpv', label: 'Dias para vender', right: true, sort: true, ordem: 'dias_para_vender', tipo: 'numero', render: l => l.dias_para_vender === null ? 'sem venda' : int(l.dias_para_vender) },
+    { key: 'risco', label: 'Risco de perda', sort: true, ordem: 'risco_perda', tipo: 'texto', render: l => l.risco_perda ? <span className="pill bad">Não vende a tempo</span> : <span className="pill good">Vende antes</span> },
   ]
 
   return (

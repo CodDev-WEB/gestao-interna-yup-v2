@@ -27,12 +27,12 @@ export default function Compras() {
 
   const cols: Col<Item>[] = [
     { key: 'descricao', label: 'Produto', wrap: true, sort: true, render: r => <><ItemLink id={r.idmercadoriavariacao}>{r.descricao || `Variação ${r.idmercadoriavariacao}`}</ItemLink><small>{r.codigobarras || 'sem código de barras'} · {r.secao || 'sem seção'}</small></> },
-    { key: 'classe', label: 'Classe', render: r => <ClasseTag classe={r.classe} /> },
+    { key: 'classe', label: 'Classe', sort: true, tipo: 'texto', render: r => <ClasseTag classe={r.classe} /> },
     { key: 'estoque', label: 'Estoque', right: true, sort: true, render: r => <>{r.em_ruptura ? <span className="status-bad">{dec(r.estoque)}</span> : dec(r.estoque)}{r.em_ruptura && <small>em falta</small>}</> },
     { key: 'venda_media_diaria', label: 'Venda por dia', right: true, sort: true, render: r => <>{dec(r.venda_media_diaria)}{r.demanda_erratica && <small>demanda irregular</small>}</> },
-    { key: 'ponto_pedido', label: 'Ponto de pedido', right: true, render: r => <>{int(r.ponto_pedido)}<small>segurança {int(r.estoque_seguranca)}</small></> },
-    { key: 'estoque_maximo', label: 'Máximo', right: true, sm: false, render: r => int(r.estoque_maximo) },
-    { key: 'sugestao_compra', label: 'Comprar', right: true, sort: true, className: 'money', render: r => int(r.sugestao_compra) },
+    { key: 'ponto_pedido', label: 'Ponto de pedido', right: true, sort: true, tipo: 'numero', render: r => <>{int(r.ponto_pedido)}<small>segurança {int(r.estoque_seguranca)}</small></> },
+    { key: 'estoque_maximo', label: 'Máximo', right: true, sort: true, tipo: 'numero', sm: false, render: r => int(r.estoque_maximo) },
+    { key: 'sugestao_compra', label: 'Comprar', right: true, sort: true, tipo: 'numero', className: 'money', render: r => int(r.sugestao_compra) },
     { key: 'valor_sugestao', label: 'Valor (custo)', right: true, sort: true, render: r => r.valor_sugestao === null ? <span className="muted">sem custo</span> : brl(r.valor_sugestao) },
     { key: 'compra', label: 'Última compra', right: true, sm: false, render: r => r.ultimo_preco_compra === null ? <span className="muted">—</span> : <>{brl(r.ultimo_preco_compra)}<small>{r.ultimo_fornecedor ?? '—'} · {data(r.ultima_compra)}</small></> },
   ]

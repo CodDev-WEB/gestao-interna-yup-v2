@@ -230,7 +230,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const filtroNcm = ncm === 'sem' ? '&ncm=is.null' : ncm && /^\d{2,8}$/.test(ncm) ? `&ncm=like.${ncm}*` : ''
       const sc = setorc(q.get('setorc'))
       const filtro = (sit ? `&situacao=eq.${sit}` : '') + (setor ? `&setor=eq.${encodeURIComponent(setor)}` : '') + (sc ? `&setor_comercial=eq.${encodeURIComponent(sc)}` : '') + (s ? (/^\d{1,14}$/.test(s) ? `&or=(idmercadoriavariacao.eq.${s.length <= 9 ? s : -1},codigobarras.eq.${s})` : ilike('descricao', s)) : '') + filtroNcm
-      const cols = ['valor_estoque', 'estoque_atual', 'dias_sem_venda', 'qtd_90d', 'faturamento_90d', 'lucro_90d', 'margem_90d_pct', 'cobertura_dias', 'descricao', 'ultima_venda']
+      const cols = ['valor_estoque', 'estoque_atual', 'dias_sem_venda', 'qtd_90d', 'faturamento_90d', 'lucro_90d', 'margem_90d_pct', 'cobertura_dias', 'descricao', 'ultima_venda', 'situacao', 'custo_unitario', 'ultima_entrada']
       const consulta = `select=*${filtro}${order(q.get('ordem'), cols, 'valor_estoque', q.get('dir'))}`
       // Sem a migração do NCM instalada, cai para a view antiga (o filtro por NCM exige a nova).
       // Com os setores comerciais instalados, lê a lista com o setor; sem eles, a view do NCM; sem ela, a antiga.
@@ -254,7 +254,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const filtro = (faixa ? `&faixa=eq.${faixa}` : periodo ? '' : '&faixa=neq.normal') + periodo + (q.get('risco') === '1' ? '&risco_perda=is.true' : '') + (s ? ilike('descricao', s) : '')
       // Ordem: o que vence primeiro no topo e os vencidos juntos no fim; empate fica agrupado por produto e lote.
       // Ordenando por valor ou unidades, o desempate continua sendo a validade.
-      const col = pick(q.get('ordem'), ['dias_para_vencer', 'valor_em_risco', 'qtdsaldo']) ?? 'dias_para_vencer'
+      const col = pick(q.get('ordem'), ['dias_para_vencer', 'valor_em_risco', 'qtdsaldo', 'descricao', 'venda_media_diaria', 'dias_para_vender', 'risco_perda']) ?? 'dias_para_vencer'
       const sentido = q.get('dir') === 'desc' ? 'desc' : 'asc'
       const ordem = col === 'dias_para_vencer'
         ? `&order=vencido.${sentido === 'asc' ? 'asc' : 'desc'},dias_para_vencer.${sentido},descricao.asc,lote.asc`
@@ -284,14 +284,14 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
 
     case 'fornecedores': {
       const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000), s = busca(q.get('busca'))
-      return db.selectPage('vw_fornecedor_resumo', `select=*${s ? ilike('nome', s) : ''}${order(q.get('ordem'), ['total_comprado', 'compras', 'ticket_medio', 'skus', 'ultima_compra', 'participacao_pct'], 'total_comprado', q.get('dir'))}`, limit, offset)
+      return db.selectPage('vw_fornecedor_resumo', `select=*${s ? ilike('nome', s) : ''}${order(q.get('ordem'), ['total_comprado', 'compras', 'ticket_medio', 'skus', 'ultima_compra', 'participacao_pct', 'nome', 'primeira_compra'], 'total_comprado', q.get('dir'))}`, limit, offset)
     }
 
     case 'precos': {
       const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
       const forn = q.get('fornecedor') && /^\d{1,12}$/.test(q.get('fornecedor')!) ? `&idfornecedor=eq.${q.get('fornecedor')}` : ''
       const min = q.get('min') && /^-?\d{1,3}$/.test(q.get('min')!) ? `&variacao_ultima_pct=gte.${q.get('min')}` : ''
-      return db.selectPage('vw_fornecedor_preco_item', `select=*${forn}${min}${order(q.get('ordem'), ['variacao_ultima_pct', 'ultimo_preco', 'ultima_compra', 'compras'], 'variacao_ultima_pct', q.get('dir'))}`, limit, offset)
+      return db.selectPage('vw_fornecedor_preco_item', `select=*${forn}${min}${order(q.get('ordem'), ['variacao_ultima_pct', 'ultimo_preco', 'ultima_compra', 'compras', 'descricao', 'penultimo_preco', 'menor_preco', 'maior_preco', 'preco_medio_ponderado'], 'variacao_ultima_pct', q.get('dir'))}`, limit, offset)
     }
 
     case 'setores': {
@@ -314,7 +314,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const filtro = (seg ? `&segmento=eq.${seg}` : '') + (s ? ilike('nome', s) : '') + faixa
         + (minValor ? `&valor_total=gte.${minValor}` : '') + (minCompras ? `&compras=gte.${minCompras}` : '')
         + (recompra === 'atrasada' ? `&proxima_compra_prevista=lt.${limite}&recencia_dias=lte.180` : recompra === 'em_dia' ? `&proxima_compra_prevista=gte.${limite}` : '')
-      return db.selectPage('vw_cliente_rfm', `select=*${filtro}${order(q.get('ordem'), ['valor_total', 'compras', 'recencia_dias', 'ticket_medio', 'ultima_compra', 'proxima_compra_prevista'], 'valor_total', q.get('dir'))}`, limit, offset)
+      return db.selectPage('vw_cliente_rfm', `select=*${filtro}${order(q.get('ordem'), ['valor_total', 'compras', 'recencia_dias', 'ticket_medio', 'ultima_compra', 'proxima_compra_prevista', 'nome', 'segmento', 'intervalo_medio_dias', 'primeira_compra'], 'valor_total', q.get('dir'))}`, limit, offset)
     }
 
     // Ficha do cliente (painel que abre ao clicar no nome).
@@ -616,7 +616,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
       const cls = pick(q.get('classe'), CLASSES), s = busca(q.get('busca'))
       const filtro = (q.get('todos') === '1' ? '' : '&sugestao_compra=gt.0') + (cls ? `&classe=eq.${cls}` : '') + (q.get('ruptura') === '1' ? '&em_ruptura=is.true' : '') + (s ? ilike('descricao', s) : '')
-      const ord = pick(q.get('ordem'), ['valor_sugestao', 'sugestao_compra', 'venda_media_diaria', 'cobertura_dias', 'estoque', 'descricao'])
+      const ord = pick(q.get('ordem'), ['valor_sugestao', 'sugestao_compra', 'venda_media_diaria', 'cobertura_dias', 'estoque', 'descricao', 'classe', 'ponto_pedido', 'estoque_maximo'])
       const ordem = ord ? `&order=${ord}.${q.get('dir') === 'asc' ? 'asc' : 'desc'}.nullslast` : '&order=classe.asc,em_ruptura.desc,venda_media_diaria.desc'
       const [page, carga, cfg] = await Promise.all([
         db.selectPage<Record<string, unknown>>('vw_reposicao', `select=*${filtro}${ordem}`, limit, offset).catch(e => { throw faltaGestao(e) }),

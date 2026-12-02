@@ -25,15 +25,15 @@ export default function Clientes() {
   const atual = SEGMENTOS.find(s => s.id === seg)
 
   const cols: Col<Cliente>[] = [
-    { key: 'nome', label: 'Cliente', wrap: true, render: c => <ClienteLink id={c.idcliente}>{c.nome || `Cliente ${c.idcliente}`}</ClienteLink> },
-    { key: 'segmento', label: 'Segmento', render: c => <span className={`pill ${c.segmento === 'em_risco' ? 'bad' : c.segmento === 'vip' ? 'good' : c.segmento === 'inativo' ? 'warn' : 'neutral'}`}>{nomeSeg(c.segmento)}</span> },
+    { key: 'nome', label: 'Cliente', wrap: true, sort: true, tipo: 'texto', render: c => <ClienteLink id={c.idcliente}>{c.nome || `Cliente ${c.idcliente}`}</ClienteLink> },
+    { key: 'segmento', label: 'Segmento', sort: true, tipo: 'texto', render: c => <span className={`pill ${c.segmento === 'em_risco' ? 'bad' : c.segmento === 'vip' ? 'good' : c.segmento === 'inativo' ? 'warn' : 'neutral'}`}>{nomeSeg(c.segmento)}</span> },
     { key: 'valor_total', label: 'Total comprado', right: true, sort: true, className: 'money', render: c => brl(c.valor_total) },
     { key: 'compras', label: 'Compras', right: true, sort: true, render: c => int(c.compras) },
     { key: 'ticket_medio', label: 'Ticket médio', right: true, sort: true, sm: false, render: c => brl(c.ticket_medio) },
-    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, render: c => data(c.ultima_compra) },
+    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, tipo: 'data', render: c => data(c.ultima_compra) },
     { key: 'recencia_dias', label: 'Dias sem comprar', right: true, sort: true, render: c => int(c.recencia_dias) },
-    { key: 'intervalo', label: 'Compra a cada', right: true, sm: false, render: c => c.intervalo_medio_dias === null ? '—' : `${int(c.intervalo_medio_dias)} dias` },
-    { key: 'proxima_compra_prevista', label: 'Próxima compra prevista', right: true, sort: true, render: c => data(c.proxima_compra_prevista) },
+    { key: 'intervalo', label: 'Compra a cada', right: true, sort: true, ordem: 'intervalo_medio_dias', tipo: 'numero', sm: false, render: c => c.intervalo_medio_dias === null ? '—' : `${int(c.intervalo_medio_dias)} dias` },
+    { key: 'proxima_compra_prevista', label: 'Próxima compra prevista', right: true, sort: true, tipo: 'data', render: c => data(c.proxima_compra_prevista) },
   ]
 
   return (

@@ -79,7 +79,16 @@ export function useParam(name: string, def = ''): [string, (v: string) => void] 
 
 /** sm: false esconde a coluna nos cartões do celular (dado secundário). */
 /** extra: coluna secundária; aparece por padrão e some quando a pessoa pede "Ocultar colunas". */
-export type Col<T> = { key: string; label: string; right?: boolean; wrap?: boolean; sort?: boolean; sm?: false; extra?: boolean; className?: string; render: (r: T) => ReactNode }
+/** sort: a coluna ordena ao clicar. ordem: nome da coluna no servidor, quando difere de key. tipo: define o 1º clique
+ *  (texto A→Z, número do menor para o maior, data da mais nova para a mais antiga); sem tipo, deduz pelo nome. */
+export type Col<T> = { key: string; label: string; right?: boolean; wrap?: boolean; sort?: boolean; ordem?: string; tipo?: 'texto' | 'numero' | 'data'; sm?: false; extra?: boolean; className?: string; render: (r: T) => ReactNode }
+
+const DATA = /(^|_)(data|dt|ultima|ultimo_|primeira|prevista|quando|datahora|entrada|compra$)/
+/** Sentido do primeiro clique num cabeçalho. */
+export function primeiraOrdem(c: { key: string; ordem?: string; tipo?: 'texto' | 'numero' | 'data'; right?: boolean }): 'asc' | 'desc' {
+  const t = c.tipo ?? (DATA.test(c.ordem ?? c.key) && !/preco|valor/.test(c.ordem ?? c.key) ? 'data' : c.right ? 'numero' : 'texto')
+  return t === 'data' ? 'desc' : 'asc'
+}
 
 /** Quantas linhas por página a pessoa pode escolher (a API aceita até 200). */
 export const PAGE_SIZES = [50, 100, 200]
@@ -89,7 +98,7 @@ export function DataTable<T>({ cols, rows, total, page, pageSize, onPage, onPage
   cols: Col<T>[]; rows: T[]; total: number; page: number; pageSize: number; onPage: (p: number) => void
   /** Troca quantas linhas vêm por página (50/100/200). */
   onPageSize?: (n: number) => void
-  sort?: string; dir?: string; onSort?: (key: string) => void; rowKey: (r: T) => string; caption: string
+  sort?: string; dir?: string; onSort?: (key: string, primeira?: 'asc' | 'desc') => void; rowKey: (r: T) => string; caption: string
   /** true enquanto uma nova página/filtro carrega: a tabela atual fica esmaecida. */
   busy?: boolean
 }) {
@@ -106,8 +115,8 @@ export function DataTable<T>({ cols, rows, total, page, pageSize, onPage, onPage
     <>
       {onSort && sortable.length > 0 && (
         <label className="sort-sm">Ordenar por
-          <select className="select" value={sort} onChange={e => onSort(e.target.value)}>
-            {sortable.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+          <select className="select" value={sort} onChange={e => { const c = sortable.find(x => (x.ordem ?? x.key) === e.target.value); onSort(e.target.value, c ? primeiraOrdem(c) : undefined) }}>
+            {sortable.map(c => <option key={c.key} value={c.ordem ?? c.key}>{c.label}</option>)}
           </select>
           <button type="button" className="btn secondary" onClick={() => sort && onSort(sort)} aria-label={dir === 'asc' ? 'Crescente; inverter' : 'Decrescente; inverter'}><Arrow size={16} aria-hidden /></button>
         </label>
@@ -133,8 +142,8 @@ export function DataTable<T>({ cols, rows, total, page, pageSize, onPage, onPage
           <caption className="sr-only">{caption}</caption>
           <thead>
             <tr>{cols.map(c => (
-              <th key={c.key} className={c.right ? 'r' : ''} aria-sort={sort === c.key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
-                {c.sort && onSort ? <button onClick={() => onSort(c.key)}>{c.label}{sort === c.key && <Arrow size={13} aria-hidden />}</button> : c.label}
+              <th key={c.key} className={c.right ? 'r' : ''} aria-sort={sort === (c.ordem ?? c.key) ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                {c.sort && onSort ? <button onClick={() => onSort(c.ordem ?? c.key, primeiraOrdem(c))}>{c.label}{sort === (c.ordem ?? c.key) && <Arrow size={13} aria-hidden />}</button> : c.label}
               </th>
             ))}</tr>
           </thead>
@@ -157,14 +166,23 @@ export function DataTable<T>({ cols, rows, total, page, pageSize, onPage, onPage
 
 /** Ordenação + paginação guardadas na URL. */
 export function useTableState(defSort: string, defDir: 'asc' | 'desc' = 'desc') {
-  const [sort, setSort] = useParam('ordem', defSort)
-  const [dir, setDir] = useParam('dir', defDir)
-  const [pagina, setPagina] = useParam('pagina', '1')
-  const [linhas, setLinhas] = useParam('linhas', '50')
-  const page = Math.max(1, Number(pagina) || 1)
-  const pageSize = PAGE_SIZES.includes(Number(linhas)) ? Number(linhas) : 50
-  const onSort = (k: string) => { if (k === sort) setDir(dir === 'asc' ? 'desc' : 'asc'); else { setSort(k); setDir('desc') } }
-  return { sort, dir, page, pageSize, onSort, onPage: (p: number) => setPagina(String(p)), onPageSize: (n: number) => setLinhas(String(n)) }
+  const [sp, setSp] = useSearchParams()
+  const sort = sp.get('ordem') ?? defSort, dir = sp.get('dir') ?? defDir
+  const page = Math.max(1, Number(sp.get('pagina') ?? '1') || 1)
+  const pageSize = PAGE_SIZES.includes(Number(sp.get('linhas') ?? '50')) ? Number(sp.get('linhas') ?? '50') : 50
+  // Várias chaves numa mudança só: duas chamadas seguidas ao setSearchParams fariam a segunda desfazer a primeira.
+  const mudar = (vals: Record<string, string | null>) => setSp(prev => {
+    const n = new URLSearchParams(prev)
+    for (const [k, v] of Object.entries(vals)) {
+      const padrao = k === 'ordem' ? defSort : k === 'dir' ? defDir : k === 'pagina' ? '1' : k === 'linhas' ? '50' : ''
+      if (v === null || v === padrao) n.delete(k); else n.set(k, v)
+    }
+    return n
+  }, { replace: true })
+  // Mesmo cabeçalho: inverte. Outro: começa pelo sentido natural da coluna (texto A→Z, número crescente, data mais nova).
+  const onSort = (k: string, primeira: 'asc' | 'desc' = 'desc') =>
+    mudar(k === sort ? { dir: dir === 'asc' ? 'desc' : 'asc', pagina: null } : { ordem: k, dir: primeira, pagina: null })
+  return { sort, dir, page, pageSize, onSort, onPage: (p: number) => mudar({ pagina: String(p) }), onPageSize: (n: number) => mudar({ linhas: String(n), pagina: null }) }
 }
 
 /** Busca que filtra sozinha enquanto a pessoa digita (Enter aplica na hora). */

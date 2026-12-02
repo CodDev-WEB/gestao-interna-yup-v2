@@ -16,13 +16,13 @@ function Resumo() {
   if (busca) qs.set('busca', busca)
   const { data: p, error, loading, reload } = useApi<Page<Forn>>(`dash/fornecedores?${qs}`)
   const cols: Col<Forn>[] = [
-    { key: 'nome', label: 'Fornecedor', wrap: true, render: f => <Link to={`/fornecedores?aba=precos&fornecedor=${f.idfornecedor}`} title="Ver preços de compra deste fornecedor" className="title">{f.nome || `Pessoa ${f.idfornecedor}`}</Link> },
+    { key: 'nome', label: 'Fornecedor', wrap: true, sort: true, tipo: 'texto', render: f => <Link to={`/fornecedores?aba=precos&fornecedor=${f.idfornecedor}`} title="Ver preços de compra deste fornecedor" className="title">{f.nome || `Pessoa ${f.idfornecedor}`}</Link> },
     { key: 'total_comprado', label: 'Total comprado', right: true, sort: true, className: 'money', render: f => brl(f.total_comprado) },
     { key: 'participacao_pct', label: 'Participação', right: true, sort: true, render: f => pct(f.participacao_pct) },
     { key: 'compras', label: 'Compras', right: true, sort: true, render: f => int(f.compras) },
     { key: 'ticket_medio', label: 'Ticket médio', right: true, sort: true, sm: false, render: f => brl(f.ticket_medio) },
     { key: 'skus', label: 'Itens', right: true, sort: true, sm: false, render: f => int(f.skus) },
-    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, render: f => data(f.ultima_compra) },
+    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, tipo: 'data', render: f => data(f.ultima_compra) },
   ]
   return (
     <>
@@ -42,13 +42,13 @@ function Precos() {
   if (min) qs.set('min', min); if (forn) qs.set('fornecedor', forn)
   const { data: p, error, loading, reload } = useApi<Page<Preco>>(`dash/precos?${qs}`)
   const cols: Col<Preco>[] = [
-    { key: 'descricao', label: 'Item', wrap: true, render: x => <><ItemLink id={x.idmercadoriavariacao}>{x.descricao || `Variação ${x.idmercadoriavariacao}`}</ItemLink><small>Fornecedor {x.idfornecedor} · {int(x.compras)} compras</small></> },
-    { key: 'penultimo', label: 'Penúltimo preço', right: true, render: x => brl(x.penultimo_preco) },
-    { key: 'ultimo_preco', label: 'Último preço', right: true, sort: true, render: x => brl(x.ultimo_preco) },
-    { key: 'variacao_ultima_pct', label: 'Variação', right: true, sort: true, render: x => { const v = Number(x.variacao_ultima_pct); return x.variacao_ultima_pct === null ? '—' : <span className={v > 0 ? 'down' : v < 0 ? 'up' : ''}>{v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}{pct(v)}</span> } },
-    { key: 'faixa', label: 'Menor / maior', right: true, sm: false, render: x => `${brl(x.menor_preco)} / ${brl(x.maior_preco)}` },
-    { key: 'medio', label: 'Médio ponderado', right: true, sm: false, render: x => brl(x.preco_medio_ponderado) },
-    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, render: x => data(x.ultima_compra) },
+    { key: 'descricao', label: 'Item', wrap: true, sort: true, tipo: 'texto', render: x => <><ItemLink id={x.idmercadoriavariacao}>{x.descricao || `Variação ${x.idmercadoriavariacao}`}</ItemLink><small>Fornecedor {x.idfornecedor} · {int(x.compras)} compras</small></> },
+    { key: 'penultimo', label: 'Penúltimo preço', right: true, sort: true, ordem: 'penultimo_preco', tipo: 'numero', render: x => brl(x.penultimo_preco) },
+    { key: 'ultimo_preco', label: 'Último preço', right: true, sort: true, tipo: 'numero', render: x => brl(x.ultimo_preco) },
+    { key: 'variacao_ultima_pct', label: 'Variação', right: true, sort: true, tipo: 'numero', render: x => { const v = Number(x.variacao_ultima_pct); return x.variacao_ultima_pct === null ? '—' : <span className={v > 0 ? 'down' : v < 0 ? 'up' : ''}>{v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}{pct(v)}</span> } },
+    { key: 'faixa', label: 'Menor / maior', right: true, sort: true, ordem: 'menor_preco', tipo: 'numero', sm: false, render: x => `${brl(x.menor_preco)} / ${brl(x.maior_preco)}` },
+    { key: 'medio', label: 'Médio ponderado', right: true, sort: true, ordem: 'preco_medio_ponderado', tipo: 'numero', sm: false, render: x => brl(x.preco_medio_ponderado) },
+    { key: 'ultima_compra', label: 'Última compra', right: true, sort: true, tipo: 'data', render: x => data(x.ultima_compra) },
   ]
   return (
     <>
