@@ -54,7 +54,7 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
     const el = ref.current!; const W = el.clientWidth, H = el.clientHeight
     const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio)); renderer.setSize(W, H); el.appendChild(renderer.domElement)
     const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9ecee')
-    const cam = new THREE.PerspectiveCamera(45, W / H, 0.1, 200); cam.position.set(0, 22, 20)
+    const cam = new THREE.PerspectiveCamera(45, W / H, 0.1, 200); const k0 = Math.max(1, 1.5 / (W / H)); cam.position.set(0, 22 * k0, 20 * k0)
     const ctl = new OrbitControls(cam, renderer.domElement); ctl.target.set(0, 0, 1); ctl.maxPolarAngle = Math.PI / 2.1; ctl.minDistance = 5; ctl.maxDistance = 60; ctl.enableDamping = true
     scene.add(new THREE.HemisphereLight('#ffffff', '#8d8a84', 1.6)); const sol = new THREE.DirectionalLight('#ffffff', 1.4); sol.position.set(-8, 20, 10); scene.add(sol); const sol2 = new THREE.DirectionalLight('#ffffff', 0.5); sol2.position.set(10, 12, -8); scene.add(sol2)
     const forma = (pts: [number, number][]) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(cx(x), cz(y)) : s.moveTo(cx(x), cz(y)))); return s }
@@ -106,7 +106,8 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
   // Vista
   useEffect(() => {
     const s = estado.current; if (!s) return
-    if (vista === 'cima') { s.cam.position.set(0, 32, 2.5); s.ctl.target.set(0, 0, 2) } else { s.cam.position.set(0, 22, 20); s.ctl.target.set(0, 0, 1) }
+    const k = Math.max(1, 1.5 / s.cam.aspect) // tela estreita (celular): afasta para caber a loja inteira
+    if (vista === 'cima') { s.cam.position.set(0, 32 * k, 2.5); s.ctl.target.set(0, 0, 2) } else { s.cam.position.set(0, 22 * k, 20 * k); s.ctl.target.set(0, 0, 1) }
   }, [vista])
 
   return <div ref={ref} className="mapa-cena" role="img" aria-label="Mapa 3D da loja. Arraste para girar, use a roda do mouse ou dois dedos para aproximar e clique numa gôndola para ver os números dela. A mesma informação está na tabela abaixo." />
@@ -183,7 +184,8 @@ export default function MapaLoja() {
             {m.id === 'prateleiras' ? <div className="mapa-legenda" aria-hidden><b style={{ color: '#e04848' }}>■</b> produto zerado <b style={{ color: '#f2c230' }}>■</b> abaixo da metade <b style={{ color: '#3fb950' }}>■</b> ok <em>cinza: sem produtos</em></div>
               : m.id !== 'mapa' && <div className="mapa-legenda" aria-hidden><span>{m.bom === 'alto' ? 'mais' : 'menos'}</span><i /><span>{m.bom === 'alto' ? 'menos' : 'mais'}</span><em>cinza: sem dado</em></div>}
           </div>
-          <aside className="aud-card mapa-painel" aria-live="polite">
+          <aside className={`aud-card mapa-painel${sel ? ' aberto' : ''}`} aria-live="polite">
+            {sel && <button type="button" className="mapa-fechar" onClick={() => setSel('')} aria-label="Fechar e voltar ao mapa">✕</button>}
             {!r ? <Loading rows={4} /> : !z ? (
               <>
                 <h2>Clique numa gôndola</h2>
@@ -193,7 +195,7 @@ export default function MapaLoja() {
             ) : (
               <>
                 <h2><span className="mapa-letra" style={{ background: ZONAS[z.letra].cor }}>{modulo ?? z.letra}</span> {ZONAS[z.letra].nome}</h2>
-                {modulo && <><h3 className="fech-sub">Prateleiras do módulo {modulo}</h3><PainelPrateleiras gondola={modulo} onGerou={resumo.reload} /><h3 className="fech-sub">Setor {z.letra} na loja toda</h3></>}
+                {modulo && <><h3 className="fech-sub">Prateleiras do módulo {modulo}</h3><Link className="btn" to={`/coletor?modulo=${modulo}`}>Contar no Coletor (leitor de código)</Link><PainelPrateleiras gondola={modulo} onGerou={resumo.reload} /><h3 className="fech-sub">Setor {z.letra} na loja toda</h3></>}
                 {!ZONAS[z.letra].setores.length ? <p className="hint">Esta área não tem setor comercial ligado no sistema.</p> : (
                   <>
                     <dl className="mapa-kpis">
