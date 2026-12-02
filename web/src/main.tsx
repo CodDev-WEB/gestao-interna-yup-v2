@@ -1,11 +1,11 @@
-import { StrictMode, useEffect, useRef, useState } from 'react'
+import { StrictMode, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowUp, LoaderCircle, PanelLeftClose, PanelLeftOpen, Search, BadgeCheck, FileBarChart, Menu as MenuIcon, X, CalendarClock, CalendarRange, ChevronRight, ClipboardCheck, IdCard, LayoutDashboard, LogOut, Package, RefreshCw, Shapes, ShieldAlert, ShoppingCart, Truck, Users } from 'lucide-react'
 import './styles.css'
 import { currentUser, logout, onAuthChange, useApi, useCarregando } from './api'
 import { haQuanto } from './format'
-import { Brand } from './ui'
+import { Brand, Loading } from './ui'
 import ProdutoPainel from './ProdutoPainel'
 import ClientePainel from './ClientePainel'
 import Login from './pages/Login'
@@ -31,6 +31,7 @@ import Tributacao from './pages/Tributacao'
 import Perdas from './pages/Perdas'
 
 import { GRUPOS, dentroDe, paginaAtual, type ItemNav } from './nav'
+const MapaLoja = lazy(() => import('./pages/MapaLoja'))
 
 /** Atalhos da barra de baixo no celular. */
 const ATALHOS = [
@@ -212,6 +213,7 @@ function App() {
           <Route path="/tributacao" element={<Tributacao />} />
           <Route path="/produtos" element={<Produtos />} />
           <Route path="/validades" element={<Validades />} />
+          <Route path="/loja" element={<Suspense fallback={<Loading rows={6} />}><MapaLoja /></Suspense>} />
           <Route path="/fornecedores" element={<Fornecedores />} />
           <Route path="/clientes" element={<Clientes />} />
           <Route path="/setores" element={<Setores />} />

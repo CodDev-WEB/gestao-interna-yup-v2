@@ -12,6 +12,7 @@ import { lerEstoqueInicial } from './estoqueInicial'
 import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
+import { mapaLoja } from './mapaLoja'
 
 export class DashError extends Error {}
 
@@ -585,6 +586,13 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       if (!f || !/^\d{1,12}$/.test(f)) throw new DashError('Escolha um fornecedor.')
       const meses = [3, 6, 12].includes(Number(q.get('meses'))) ? Number(q.get('meses')) : 12
       return giroFornecedor(db, Number(f), meses, hojeBelem())
+    }
+
+    // Números por setor comercial para o mapa 3D da loja (venda, margem, estoque, parado, falta, validade).
+    case 'mapa-loja': {
+      const dias = [7, 30, 90, 365].includes(Number(q.get('dias'))) ? Number(q.get('dias')) : 30
+      const ate = hojeBelem()
+      return mapaLoja(db, addDays(ate, -(dias - 1)), ate, dias)
     }
 
     case 'meses':
