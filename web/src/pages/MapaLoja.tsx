@@ -9,6 +9,7 @@ import { useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
 import { ALA, AREAS_FIXAS, BLOCOS, CODIGOS, ESCALA, PISO, ZONAS } from '../mapaLayout'
 import { MovPrateleiras, PainelPrateleiras } from '../Prateleiras'
+import { montarMovel } from '../mobiliario'
 import { ErrorState, Loading, PageHead, useParam } from '../ui'
 
 type Setor = { setor: string; receita: number; lucro: number; margem_pct: number | null; unidades: number; estoque: number; itens_estoque: number; parado: number; itens_parados: number; parado_pct: number | null; em_falta: number; validade: number; vencido: number; lotes_validade: number; cobertura_dias: number | null }
@@ -46,44 +47,40 @@ function rotulo(texto: string, cor = '#17283b', fundo = 'rgba(255,255,255,0.92)'
 
 function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>; sel: string | null; onSel: (l: string | null) => void; vista: '3d' | 'cima' }) {
   const ref = useRef<HTMLDivElement>(null)
-  const estado = useRef<{ meshes: THREE.Mesh[]; cam: THREE.PerspectiveCamera; ctl: OrbitControls } | null>(null)
+  const estado = useRef<{ moveis: THREE.Group[]; contorno: THREE.Box3Helper; cam: THREE.PerspectiveCamera; ctl: OrbitControls } | null>(null)
   const onSelRef = useRef(onSel); onSelRef.current = onSel
 
   useEffect(() => {
     const el = ref.current!; const W = el.clientWidth, H = el.clientHeight
     const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio)); renderer.setSize(W, H); el.appendChild(renderer.domElement)
-    const scene = new THREE.Scene(); scene.background = new THREE.Color('#eef2f5')
+    const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9ecee')
     const cam = new THREE.PerspectiveCamera(45, W / H, 0.1, 200); cam.position.set(0, 22, 20)
     const ctl = new OrbitControls(cam, renderer.domElement); ctl.target.set(0, 0, 1); ctl.maxPolarAngle = Math.PI / 2.1; ctl.minDistance = 5; ctl.maxDistance = 60; ctl.enableDamping = true
-    scene.add(new THREE.HemisphereLight('#ffffff', '#9aa6b2', 1.1)); const sol = new THREE.DirectionalLight('#ffffff', 1.1); sol.position.set(-8, 20, 10); scene.add(sol)
+    scene.add(new THREE.HemisphereLight('#ffffff', '#8d8a84', 1.6)); const sol = new THREE.DirectionalLight('#ffffff', 1.4); sol.position.set(-8, 20, 10); scene.add(sol); const sol2 = new THREE.DirectionalLight('#ffffff', 0.5); sol2.position.set(10, 12, -8); scene.add(sol2)
     const forma = (pts: [number, number][]) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(cx(x), cz(y)) : s.moveTo(cx(x), cz(y)))); return s }
-    const piso = new THREE.Mesh(new THREE.ShapeGeometry(forma(PISO)), new THREE.MeshLambertMaterial({ color: '#f7f3ea' })); piso.rotation.x = Math.PI / 2; scene.add(piso)
+    const piso = new THREE.Mesh(new THREE.ShapeGeometry(forma(PISO)), new THREE.MeshStandardMaterial({ color: '#b3aa9c', roughness: 0.55 })); piso.rotation.x = Math.PI / 2; scene.add(piso)
     const ala = new THREE.Mesh(new THREE.ShapeGeometry(forma(ALA)), new THREE.MeshLambertMaterial({ color: '#e3ecd9' })); ala.rotation.x = Math.PI / 2; ala.position.y = 0.001; scene.add(ala)
     // Paredes (com a porta à esquerda)
     // Paredes do fundo e da direita altas; frente, esquerda e ala baixas, para não tapar as gôndolas.
-    const parede = (x1: number, y1: number, x2: number, y2: number, alt = 2.6) => { const dx = cx(x2) - cx(x1), dz = cz(y2) - cz(y1), len = Math.hypot(dx, dz); const m = new THREE.Mesh(new THREE.BoxGeometry(len, alt, 0.15), new THREE.MeshLambertMaterial({ color: '#2b3a42', transparent: true, opacity: 0.85 })); m.position.set((cx(x1) + cx(x2)) / 2, alt / 2, (cz(y1) + cz(y2)) / 2); m.rotation.y = -Math.atan2(dz, dx); scene.add(m) }
-    parede(190, 15, 1390, 15); parede(1390, 15, 1390, 410); parede(190, 15, 190, 222, 0.3); parede(190, 275, 190, 410, 0.3); parede(190, 410, 1115, 410, 0.3)
+    const parede = (x1: number, y1: number, x2: number, y2: number, alt = 2.6) => { const dx = cx(x2) - cx(x1), dz = cz(y2) - cz(y1), len = Math.hypot(dx, dz); const m = new THREE.Mesh(new THREE.BoxGeometry(len, alt, 0.15), new THREE.MeshStandardMaterial({ color: '#8e979b', roughness: 0.9 })); m.position.set((cx(x1) + cx(x2)) / 2, alt / 2, (cz(y1) + cz(y2)) / 2); m.rotation.y = -Math.atan2(dz, dx); scene.add(m) }
+    parede(190, 15, 1390, 15, 3.2); parede(1390, 15, 1390, 410, 3.2); parede(190, 15, 190, 222, 0.3); parede(190, 275, 190, 410, 0.3); parede(190, 410, 1115, 410, 0.3)
     for (let i = 0; i < ALA.length; i++) { const [a, b] = [ALA[i], ALA[(i + 1) % ALA.length]]; if (i !== 0) parede(a[0], a[1], b[0], b[1], 0.3) }
     for (const a of AREAS_FIXAS) { const r = rotulo(a.nome, '#2b3a42', 'rgba(255,255,255,0.75)', 40); r.position.set(cx(a.x), 0.4, cz(a.y)); scene.add(r) }
-    // Gôndolas
-    const meshes: THREE.Mesh[] = []
-    BLOCOS.forEach((b, bi) => {
-      let geo: THREE.BufferGeometry
-      if (b.poligono) { geo = new THREE.ExtrudeGeometry(forma(b.poligono), { depth: b.alt, bevelEnabled: false }); geo.rotateX(Math.PI / 2); geo.translate(0, b.alt, 0) }
-      else { geo = new THREE.BoxGeometry(b.w * ESCALA, b.alt, b.h * ESCALA); geo.translate(cx(b.x + b.w / 2), b.alt / 2, cz(b.y + b.h / 2)) }
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: ZONAS[b.letra].cor })); m.userData.letra = b.letra; m.userData.gondola = CODIGOS[bi]; scene.add(m); meshes.push(m)
-      const borda = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: '#1b2730', transparent: true, opacity: 0.35 })); scene.add(borda)
-      const r = rotulo(b.letra); const c = b.poligono ? [cx(b.x + b.w / 2), cz(b.y + b.h / 2)] : [cx(b.x + b.w / 2), cz(b.y + b.h / 2)]; r.position.set(c[0], b.alt + 0.35, c[1]); scene.add(r)
-    })
-    const r = rotulo('Farmácia', '#ffffff', 'rgba(226,24,122,0.95)', 44); r.position.set(cx(1016), 1.95, cz(368)); scene.add(r)
-    estado.current = { meshes, cam, ctl }
+    // Móveis (gôndolas, paredes com nichos, pallets e balcões), cada um com o código do módulo
+    const moveis = BLOCOS.map((b, bi) => { const g = montarMovel(b, CODIGOS[bi], ZONAS[b.letra].cor, cx, cz, bi * 7919 + 13); scene.add(g); return g })
+    BLOCOS.forEach((b, bi) => { const r = rotulo(CODIGOS[bi], '#17283b', 'rgba(255,255,255,0.92)', 48); r.position.set(cx(b.x + b.w / 2), b.alt + 0.55, cz(b.y + b.h / 2)); scene.add(r) })
+    const r = rotulo('Farmácia', '#ffffff', 'rgba(226,24,122,0.95)', 44); r.position.set(cx(1016), 2.0, cz(368)); scene.add(r)
+    const contorno = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff8a00')); contorno.visible = false; scene.add(contorno)
+    estado.current = { moveis, contorno, cam, ctl }
     // Clique
     const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let baixo = { x: 0, y: 0 }
     const pd = (e: PointerEvent) => { baixo = { x: e.clientX, y: e.clientY } }
     const pu = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - baixo.x, e.clientY - baixo.y) > 5) return // arrastou: era giro, não clique
       const rc = renderer.domElement.getBoundingClientRect(); mouse.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1)
-      ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(meshes)[0]; onSelRef.current(hit ? hit.object.userData.gondola : null)
+      ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(moveis, true)[0]
+      let o: THREE.Object3D | null = hit?.object ?? null; while (o && !o.userData.gondola) o = o.parent
+      onSelRef.current(o ? o.userData.gondola : null)
     }
     renderer.domElement.addEventListener('pointerdown', pd); renderer.domElement.addEventListener('pointerup', pu)
     let raf = 0; const loop = () => { ctl.update(); renderer.render(scene, cam); raf = requestAnimationFrame(loop) }; loop()
@@ -93,14 +90,18 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
       renderer.dispose(); el.removeChild(renderer.domElement); estado.current = null }
   }, [])
 
-  // Cores e seleção
+  // Cores (placas e faixas) e seleção (contorno amarelo)
   useEffect(() => {
-    for (const m of estado.current?.meshes ?? []) {
-      const l = m.userData.letra as string, g = m.userData.gondola as string, mat = m.material as THREE.MeshLambertMaterial
-      const ativo = !sel || sel === g || (sel.length === 1 && sel === l)
-      mat.color.copy(cores[g] ?? cores[l] ?? new THREE.Color(ZONAS[l].cor)); mat.emissive.set(sel && ativo ? '#444444' : '#000000')
-      mat.transparent = !ativo; mat.opacity = ativo ? 1 : 0.55
+    const s = estado.current; if (!s) return
+    let selec: THREE.Group | null = null
+    for (const g of s.moveis) {
+      const l = g.userData.letra as string, cod = g.userData.gondola as string
+      ;(g.userData.placa as THREE.MeshStandardMaterial).color.copy(cores[cod] ?? cores[l] ?? new THREE.Color(ZONAS[l].cor))
+      if (sel && (sel === cod || (sel.length === 1 && sel === l && !selec))) selec = g
     }
+    if (selec && sel && sel.length === 1) { const box = new THREE.Box3(); for (const g of s.moveis) if (g.userData.letra === sel) box.expandByObject(g.children[0]); s.contorno.box.copy(box) }
+    else if (selec) s.contorno.box.setFromObject(selec.children[0])
+    s.contorno.box.expandByScalar(0.12); s.contorno.visible = !!selec
   }, [cores, sel])
   // Vista
   useEffect(() => {
