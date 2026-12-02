@@ -13,6 +13,7 @@ import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { mapaLoja } from './mapaLoja'
+import { prateleirasGondola, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 
 export class DashError extends Error {}
 
@@ -593,6 +594,20 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const dias = [7, 30, 90, 365].includes(Number(q.get('dias'))) ? Number(q.get('dias')) : 30
       const ate = hojeBelem()
       return mapaLoja(db, addDays(ate, -(dias - 1)), ate, dias)
+    }
+
+    // Prateleiras do mapa da loja: de uma gôndola, resumo por gôndola e entradas/saídas no período.
+    case 'prateleiras': {
+      const g = q.get('gondola') ?? ''
+      if (!/^[A-Z][0-9]{1,2}$/.test(g)) throw new DashError('Gôndola inválida.')
+      return prateleirasGondola(db, g)
+    }
+    case 'prateleiras-resumo':
+      return prateleirasResumo(db)
+    case 'prateleiras-mov': {
+      const de = ISO.test(q.get('de') ?? '') ? q.get('de')! : hojeBelem(), ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : de
+      const g = q.get('gondola')
+      return prateleirasMovimento(db, de, ate, g && /^[A-Z][0-9]{1,2}$/.test(g) ? g : null)
     }
 
     case 'meses':

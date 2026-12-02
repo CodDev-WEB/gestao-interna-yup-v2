@@ -7,16 +7,19 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
-import { ALA, AREAS_FIXAS, BLOCOS, ESCALA, PISO, ZONAS } from '../mapaLayout'
+import { ALA, AREAS_FIXAS, BLOCOS, CODIGOS, ESCALA, PISO, ZONAS } from '../mapaLayout'
+import { MovPrateleiras, PainelPrateleiras } from '../Prateleiras'
 import { ErrorState, Loading, PageHead, useParam } from '../ui'
 
 type Setor = { setor: string; receita: number; lucro: number; margem_pct: number | null; unidades: number; estoque: number; itens_estoque: number; parado: number; itens_parados: number; parado_pct: number | null; em_falta: number; validade: number; vencido: number; lotes_validade: number; cobertura_dias: number | null }
 type Resp = { de: string; ate: string; dias: number; setores: Setor[] }
-type Modo = 'mapa' | 'venda' | 'margem' | 'parado' | 'validade' | 'falta' | 'cobertura'
+type Modo = 'mapa' | 'prateleiras' | 'venda' | 'margem' | 'parado' | 'validade' | 'falta' | 'cobertura'
+type Resumo = { gondolas: { gondola: string; prateleiras: number; produtos: number; unidades: number; valor: number; zerados: number; baixos: number }[]; total_prateleiras: number }
 type Zn = { letra: string; receita: number; lucro: number; custo: number; estoque: number; parado: number; validade: number; falta: number; margem: number | null; cobertura: number | null; setores: Setor[] }
 
 const MODOS: { id: Modo; nome: string; bom: 'alto' | 'baixo'; fmt: (z: Zn) => string; val: (z: Zn) => number | null }[] = [
   { id: 'mapa', nome: 'Cores do mapa', bom: 'alto', fmt: () => '', val: () => null },
+  { id: 'prateleiras', nome: 'Prateleiras (reposição)', bom: 'alto', fmt: () => '', val: () => null },
   { id: 'venda', nome: 'Venda', bom: 'alto', fmt: z => brl(z.receita), val: z => z.receita },
   { id: 'margem', nome: 'Margem', bom: 'alto', fmt: z => pct(z.margem), val: z => z.margem },
   { id: 'parado', nome: 'Estoque parado', bom: 'baixo', fmt: z => brl(z.parado), val: z => z.parado },
@@ -64,14 +67,14 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
     for (const a of AREAS_FIXAS) { const r = rotulo(a.nome, '#2b3a42', 'rgba(255,255,255,0.75)', 40); r.position.set(cx(a.x), 0.4, cz(a.y)); scene.add(r) }
     // Gôndolas
     const meshes: THREE.Mesh[] = []
-    for (const b of BLOCOS) {
+    BLOCOS.forEach((b, bi) => {
       let geo: THREE.BufferGeometry
       if (b.poligono) { geo = new THREE.ExtrudeGeometry(forma(b.poligono), { depth: b.alt, bevelEnabled: false }); geo.rotateX(Math.PI / 2); geo.translate(0, b.alt, 0) }
       else { geo = new THREE.BoxGeometry(b.w * ESCALA, b.alt, b.h * ESCALA); geo.translate(cx(b.x + b.w / 2), b.alt / 2, cz(b.y + b.h / 2)) }
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: ZONAS[b.letra].cor })); m.userData.letra = b.letra; scene.add(m); meshes.push(m)
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: ZONAS[b.letra].cor })); m.userData.letra = b.letra; m.userData.gondola = CODIGOS[bi]; scene.add(m); meshes.push(m)
       const borda = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: '#1b2730', transparent: true, opacity: 0.35 })); scene.add(borda)
       const r = rotulo(b.letra); const c = b.poligono ? [cx(b.x + b.w / 2), cz(b.y + b.h / 2)] : [cx(b.x + b.w / 2), cz(b.y + b.h / 2)]; r.position.set(c[0], b.alt + 0.35, c[1]); scene.add(r)
-    }
+    })
     const r = rotulo('Farmácia', '#ffffff', 'rgba(226,24,122,0.95)', 44); r.position.set(cx(1016), 1.95, cz(368)); scene.add(r)
     estado.current = { meshes, cam, ctl }
     // Clique
@@ -80,7 +83,7 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
     const pu = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - baixo.x, e.clientY - baixo.y) > 5) return // arrastou: era giro, não clique
       const rc = renderer.domElement.getBoundingClientRect(); mouse.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1)
-      ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(meshes)[0]; onSelRef.current(hit ? hit.object.userData.letra : null)
+      ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(meshes)[0]; onSelRef.current(hit ? hit.object.userData.gondola : null)
     }
     renderer.domElement.addEventListener('pointerdown', pd); renderer.domElement.addEventListener('pointerup', pu)
     let raf = 0; const loop = () => { ctl.update(); renderer.render(scene, cam); raf = requestAnimationFrame(loop) }; loop()
@@ -93,9 +96,10 @@ function Cena({ cores, sel, onSel, vista }: { cores: Record<string, THREE.Color>
   // Cores e seleção
   useEffect(() => {
     for (const m of estado.current?.meshes ?? []) {
-      const l = m.userData.letra as string, mat = m.material as THREE.MeshLambertMaterial
-      mat.color.copy(cores[l] ?? new THREE.Color(ZONAS[l].cor)); mat.emissive.set(sel === l ? '#444444' : '#000000')
-      mat.transparent = !!sel && sel !== l; mat.opacity = sel && sel !== l ? 0.55 : 1
+      const l = m.userData.letra as string, g = m.userData.gondola as string, mat = m.material as THREE.MeshLambertMaterial
+      const ativo = !sel || sel === g || (sel.length === 1 && sel === l)
+      mat.color.copy(cores[g] ?? cores[l] ?? new THREE.Color(ZONAS[l].cor)); mat.emissive.set(sel && ativo ? '#444444' : '#000000')
+      mat.transparent = !ativo; mat.opacity = ativo ? 1 : 0.55
     }
   }, [cores, sel])
   // Vista
@@ -113,6 +117,9 @@ export default function MapaLoja() {
   const [sel, setSel] = useParam('gondola')
   const [vista, setVista] = useState<'3d' | 'cima'>('3d')
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/mapa-loja?dias=${dias}`)
+  const resumo = useApi<Resumo>('dash/prateleiras-resumo')
+  const [mper, setMper] = useParam('mper', 'dia'), [mref, setMref] = useParam('mref')
+  const letraSel = sel ? sel.charAt(0) : '', modulo = sel && sel.length > 1 ? sel : null
   const m = MODOS.find(x => x.id === modo) ?? MODOS[1]
 
   // Cada setor é dividido em partes iguais entre as gôndolas que o vendem.
@@ -132,6 +139,11 @@ export default function MapaLoja() {
   }, [r])
   const cores = useMemo(() => {
     const out: Record<string, THREE.Color> = {}
+    if (m.id === 'prateleiras') {
+      const g = new Map((resumo.data?.gondolas ?? []).map(x => [x.gondola, x]))
+      for (const c of CODIGOS) { const x = g.get(c); out[c] = !x || !x.produtos ? SEM_DADO : x.zerados ? new THREE.Color('#e04848') : x.baixos ? new THREE.Color('#f2c230') : new THREE.Color('#3fb950') }
+      return out
+    }
     if (m.id === 'mapa' || !r) return out
     const vs = Object.entries(zonas).filter(([l]) => ZONAS[l].setores.length).map(([, z]) => m.val(z)).filter((v): v is number => v !== null)
     const lim = m.id === 'cobertura' ? 180 : Math.max(...vs, 0), base = m.id === 'cobertura' ? 15 : 0
@@ -142,14 +154,14 @@ export default function MapaLoja() {
       out[l] = corEscala(m.bom === 'alto' ? 1 - t : t)
     }
     return out
-  }, [zonas, m, r])
-  const z = sel ? zonas[sel] : null
+  }, [zonas, m, r, resumo.data])
+  const z = letraSel ? zonas[letraSel] : null
   const semSetor = r?.setores.find(s => s.setor === 'Sem categoria')
 
   return (
     <>
       <PageHead section="LOJA" title="Mapa da loja">
-        A loja em 3D, com cada gôndola pintada pelo número escolhido. Arraste para girar, use a roda do mouse (ou dois dedos) para aproximar e clique numa gôndola para ver os números dela.
+        A loja em 3D, com cada gôndola pintada pelo número escolhido. Arraste para girar, use a roda do mouse (ou dois dedos) para aproximar e clique num módulo para ver os números dele e as prateleiras: o que tem em cada uma, repor, contar e retirar.
       </PageHead>
       <div className="controls">
         <div className="chips" role="group" aria-label="Pintar as gôndolas por">
@@ -167,7 +179,8 @@ export default function MapaLoja() {
         <div className="mapa-grid" aria-busy={loading || undefined}>
           <div className="mapa-palco">
             <Cena cores={cores} sel={sel || null} onSel={l => setSel(l ?? '')} vista={vista} />
-            {m.id !== 'mapa' && <div className="mapa-legenda" aria-hidden><span>{m.bom === 'alto' ? 'mais' : 'menos'}</span><i /><span>{m.bom === 'alto' ? 'menos' : 'mais'}</span><em>cinza: sem dado</em></div>}
+            {m.id === 'prateleiras' ? <div className="mapa-legenda" aria-hidden><b style={{ color: '#e04848' }}>■</b> produto zerado <b style={{ color: '#f2c230' }}>■</b> abaixo da metade <b style={{ color: '#3fb950' }}>■</b> ok <em>cinza: sem produtos</em></div>
+              : m.id !== 'mapa' && <div className="mapa-legenda" aria-hidden><span>{m.bom === 'alto' ? 'mais' : 'menos'}</span><i /><span>{m.bom === 'alto' ? 'menos' : 'mais'}</span><em>cinza: sem dado</em></div>}
           </div>
           <aside className="aud-card mapa-painel" aria-live="polite">
             {!r ? <Loading rows={4} /> : !z ? (
@@ -178,7 +191,8 @@ export default function MapaLoja() {
               </>
             ) : (
               <>
-                <h2><span className="mapa-letra" style={{ background: ZONAS[z.letra].cor }}>{z.letra}</span> {ZONAS[z.letra].nome}</h2>
+                <h2><span className="mapa-letra" style={{ background: ZONAS[z.letra].cor }}>{modulo ?? z.letra}</span> {ZONAS[z.letra].nome}</h2>
+                {modulo && <><h3 className="fech-sub">Prateleiras do módulo {modulo}</h3><PainelPrateleiras gondola={modulo} onGerou={resumo.reload} /><h3 className="fech-sub">Setor {z.letra} na loja toda</h3></>}
                 {!ZONAS[z.letra].setores.length ? <p className="hint">Esta área não tem setor comercial ligado no sistema.</p> : (
                   <>
                     <dl className="mapa-kpis">
@@ -205,11 +219,12 @@ export default function MapaLoja() {
           <caption className="sr-only">Números por gôndola</caption>
           <thead><tr><th>Gôndola</th><th className="r">Venda</th><th className="r">Margem</th><th className="r">Estoque a custo</th><th className="r">Estoque dura</th><th className="r">Parado</th><th className="r">Validade 30 dias</th><th className="r">Em falta</th></tr></thead>
           <tbody>{Object.values(ZONAS).map(zz => { const x = zonas[zz.letra]; return (
-            <tr key={zz.letra} className={sel === zz.letra ? 'linha-atual' : undefined}><td className="wrap"><button type="button" className="ver-mais" onClick={() => setSel(zz.letra)}>{zz.letra}</button> {zz.nome}</td>
+            <tr key={zz.letra} className={letraSel === zz.letra ? 'linha-atual' : undefined}><td className="wrap"><button type="button" className="ver-mais" onClick={() => setSel(zz.letra)}>{zz.letra}</button> {zz.nome}</td>
               <td className="r money">{zz.setores.length ? brl(x.receita) : '—'}</td><td className="r">{zz.setores.length ? pct(x.margem) : '—'}</td><td className="r money">{zz.setores.length ? brl(x.estoque) : '—'}</td>
               <td className="r">{x.cobertura === null ? '—' : `${int(x.cobertura)} dias`}</td><td className="r money">{zz.setores.length ? brl(x.parado) : '—'}</td><td className="r money">{zz.setores.length ? brl(x.validade) : '—'}</td><td className="r">{zz.setores.length ? int(Math.round(x.falta)) : '—'}</td></tr>) })}</tbody>
         </table></div>
       )}
+      {resumo.error ? <p className="notice info section" role="status">{resumo.error}</p> : <MovPrateleiras gondola={modulo} tipo={mper} refData={mref} setTipo={setMper} setRef={setMref} />}
     </>
   )
 }

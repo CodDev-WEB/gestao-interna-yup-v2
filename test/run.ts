@@ -664,4 +664,36 @@ await test('data impossível em campo essencial (data do documento) ainda para a
   await erp.exec(`delete from documento where _iddocumento = 2001`)
 })
 
+await test('prateleiras: reposição, venda pela principal e depois pelas outras, venda sem saldo, sem baixa dupla, contagem', async () => {
+  await sb.exec(`update map_controle set valor = now() - interval '1 day' where nome = 'vendas_desde'`)
+  await sb.exec(`insert into map_prateleira (id, codigo, gondola, letra, lado, nivel, tipo) values (90001, 'T1-F1', 'T1', 'T', 'frente', 1, 'nivel'), (90002, 'Q1-U', 'Q1', 'Q', 'unico', null, 'unico')`)
+  await sb.exec(`insert into map_produto_prateleira (prateleira_id, idmercadoriavariacao, principal, ordem) values (90001, 990001, true, 1), (90002, 990001, false, 2)`)
+  const mover = (p: object) => sb.query(`select map_mover($1::jsonb) as r`, [JSON.stringify(p)])
+  const saldo = async (id: number) => Number((await one<{ s: string }>(`select saldo::text as s from map_produto_prateleira where prateleira_id = ${id} and idmercadoriavariacao = 990001`)).s)
+  const venda = (doc: number, qtd: number) => sb.exec(`insert into cache_venda_item (iddocumento, idsequencia, idempresa, datahora, data, idmercadoriavariacao, qtd, valtotalbruto, valdesconto, valtotalliquido) values (${doc}, 1, 1, now(), current_date, 990001, ${qtd}, 10, 0, 10)`)
+  try {
+    await mover({ prateleira_id: 90001, idmercadoriavariacao: 990001, tipo: 'reposicao', qtd: 3, quem: 'teste' })
+    await mover({ prateleira_id: 90002, idmercadoriavariacao: 990001, tipo: 'reposicao', qtd: 5, quem: 'teste' })
+    await venda(990101, 4)
+    assert.equal(Number((await one<{ n: number }>('select map_processar_vendas() as n')).n), 1)
+    assert.equal(await saldo(90001), 0); assert.equal(await saldo(90002), 4)
+    await venda(990102, 10)
+    await sb.query('select map_processar_vendas()')
+    assert.equal(await saldo(90002), 0)
+    const sem = await one<{ q: string }>(`select sum(qtd)::text as q from map_movimento where tipo = 'venda_sem_saldo' and idmercadoriavariacao = 990001`)
+    assert.equal(Number(sem.q), -6)
+    assert.equal(Number((await one<{ n: number }>('select map_processar_vendas() as n')).n), 0) // não baixa de novo
+    await mover({ prateleira_id: 90001, idmercadoriavariacao: 990001, tipo: 'contagem', qtd: 2, quem: 'teste' })
+    assert.equal(await saldo(90001), 2)
+    const tot = await one<{ v: string; r: string }>(`select sum(qtd) filter (where tipo = 'venda')::text as v, sum(qtd) filter (where tipo = 'reposicao')::text as r from map_movimento where idmercadoriavariacao = 990001`)
+    assert.equal(Number(tot.v), -8); assert.equal(Number(tot.r), 8)
+    await assert.rejects(mover({ prateleira_id: 90001, idmercadoriavariacao: 123, tipo: 'reposicao', qtd: 1 }))
+  } finally {
+    await sb.exec(`delete from cache_venda_item where iddocumento in (990101, 990102)`)
+    await sb.exec(`delete from map_venda_processada where iddocumento in (990101, 990102)`)
+    await sb.exec(`delete from map_movimento where idmercadoriavariacao = 990001`)
+    await sb.exec(`delete from map_prateleira where id in (90001, 90002)`)
+  }
+})
+
 console.log(`\n${passed} testes passaram.`)

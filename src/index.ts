@@ -19,6 +19,7 @@ import { lerTributacao, tributacaoDevida } from './tributacao'
 import { estoqueInicialDevido, rodadaEstoqueInicial } from './estoqueInicial'
 import { salvarMeta } from './fechamento'
 import { ponteDevida, rodadaPonte } from './ponte'
+import { acaoPrateleira } from './prateleiras'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
@@ -197,6 +198,10 @@ export default {
       if (route === 'POST /api/dash/meta-mensal') {
         try { return json(await salvarMeta(new Supabase(env), await body(req), String(auth.who ?? ''))) }
         catch (e) { if (e instanceof Error && /inválid/.test(e.message)) throw new BadRequest(e.message); throw e }
+      }
+      if (req.method === 'POST' && url.pathname.startsWith('/api/dash/prateleiras/')) {
+        try { return json(await acaoPrateleira(new Supabase(env), url.pathname.slice('/api/dash/prateleiras/'.length), await body(req), String(auth.who ?? ''))) }
+        catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/secoes') {
         try { return json(await salvarSecao(new Supabase(env), await body(req))) }
@@ -476,7 +481,9 @@ export default {
         .catch(e => console.error('sync falhou', e))
         // Toda rodada: aplica movimentos de estoque, preços e cancelamentos que chegaram com as vendas.
         .then(() => db.rpc('alinhar_espelho', {}).catch(e => console.error('alinhar_espelho falhou', e)))
-        .then(() => atualizarGestao ? db.rpc('atualizar_gestao', {}).catch(e => console.error('atualizar_gestao falhou', e)) : undefined),
+        .then(() => atualizarGestao ? db.rpc('atualizar_gestao', {}).catch(e => console.error('atualizar_gestao falhou', e)) : undefined)
+        // Baixa nas prateleiras as vendas novas (depois de atualizar a base de vendas). Sem as tabelas ainda, só ignora.
+        .then(() => atualizarGestao ? db.rpc('map_processar_vendas', {}).catch(() => undefined) : undefined),
     )
   },
 } satisfies ExportedHandler<Env>

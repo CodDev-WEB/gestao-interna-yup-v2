@@ -59,3 +59,25 @@ export const AREAS_FIXAS: { nome: string; x: number; y: number; cor: string }[] 
   { nome: 'WC', x: 1185, y: 545, cor: '#f08dc0' }, { nome: 'Copa / Reunião', x: 1205, y: 640, cor: '#a07ad0' }, { nome: 'Entrada', x: 200, y: 248, cor: '#ffffff' },
   { nome: 'Depósito', x: 1460, y: 200, cor: '#c9c9c9' }, { nome: 'Estacionamento', x: 100, y: 200, cor: '#c9c9c9' },
 ]
+
+// ---------- Prateleiras ----------
+// Código de cada módulo do desenho: letra + número na ordem da planta (H1, H2…). Prateleira = módulo + lado + nível:
+// ilhas: frente e costas com 4 níveis (F1–F4, C1–C4), topo único (T5) e laterais só para pendurar (LE, LD);
+// paredes: frente com 4 níveis e topo (T5); pallets, checkouts, farmácia, luxo e cafeteria: posição única (U).
+export const ILHAS = new Set(['P', 'N', 'K', 'H', 'E']), UNICOS = new Set(['D', 'Q', 'I', 'O', 'R'])
+export function codigoBloco(i: number) { const b = BLOCOS[i]; return `${b.letra}${BLOCOS.slice(0, i + 1).filter(x => x.letra === b.letra).length}` }
+export const CODIGOS = BLOCOS.map((_, i) => codigoBloco(i))
+
+export type PratPadrao = { codigo: string; gondola: string; letra: string; lado: 'frente' | 'costas' | 'topo' | 'lateral_esq' | 'lateral_dir' | 'unico'; nivel: number | null; tipo: 'nivel' | 'gancheira' | 'unico' }
+export function prateleirasPadrao(): PratPadrao[] {
+  const out: PratPadrao[] = []
+  BLOCOS.forEach((b, i) => {
+    const g = CODIGOS[i], add = (suf: string, lado: PratPadrao['lado'], nivel: number | null, tipo: PratPadrao['tipo']) => out.push({ codigo: `${g}-${suf}`, gondola: g, letra: b.letra, lado, nivel, tipo })
+    if (UNICOS.has(b.letra)) { add('U', 'unico', null, 'unico'); return }
+    for (let n = 1; n <= 4; n++) add(`F${n}`, 'frente', n, 'nivel')
+    if (ILHAS.has(b.letra)) for (let n = 1; n <= 4; n++) add(`C${n}`, 'costas', n, 'nivel')
+    add('T5', 'topo', 5, 'nivel')
+    if (ILHAS.has(b.letra)) { add('LE', 'lateral_esq', null, 'gancheira'); add('LD', 'lateral_dir', null, 'gancheira') }
+  })
+  return out
+}
