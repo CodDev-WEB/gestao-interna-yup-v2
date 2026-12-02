@@ -25,6 +25,8 @@
     "wrangler": "^4.40.0"
   },
   "dependencies": {
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
     "jspdf": "2.5.2",
     "jspdf-autotable": "3.8.4",
     "lucide-react": "^0.468.0",

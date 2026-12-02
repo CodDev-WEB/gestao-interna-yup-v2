@@ -135,9 +135,15 @@ export async function acaoPrateleira(db: Supabase, acao: string, b: Record<strin
       catch (e) { if (e instanceof SupabaseError && /não está nesta prateleira|inválid/.test(e.message)) throw new DashError(e.message.replace(/^Supabase \d+: /, '')); throw e }
     }
     case 'renomear': {
-      const id = Number(b.id), nome = String(b.nome ?? '').trim().slice(0, 80)
+      const id = Number(b.id)
       if (!Number.isSafeInteger(id)) throw new DashError('Prateleira inválida.')
-      await instalado(db.patch('map_prateleira', `id=eq.${id}`, { nome: nome || null, ...(b.ativo === undefined ? {} : { ativo: !!b.ativo }) }))
+      const mud: Record<string, unknown> = {}
+      if (b.nome !== undefined) mud.nome = String(b.nome ?? '').trim().slice(0, 80) || null
+      if (b.ativo !== undefined) mud.ativo = !!b.ativo
+      // Frente e costas têm 4 níveis tanto na prateleira comum quanto na gancheira (pendurar): o tipo é da posição.
+      if (b.tipo !== undefined) { if (!['nivel', 'gancheira'].includes(String(b.tipo))) throw new DashError('Tipo inválido.'); mud.tipo = String(b.tipo) }
+      if (!Object.keys(mud).length) throw new DashError('Nada para alterar.')
+      await instalado(db.patch('map_prateleira', `id=eq.${id}`, mud))
       return { ok: true }
     }
     default: throw new DashError('Ação desconhecida.')

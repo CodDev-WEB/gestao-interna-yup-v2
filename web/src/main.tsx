@@ -32,6 +32,7 @@ import Perdas from './pages/Perdas'
 
 import { GRUPOS, dentroDe, paginaAtual, type ItemNav } from './nav'
 const MapaLoja = lazy(() => import('./pages/MapaLoja'))
+const Coletor = lazy(() => import('./pages/Coletor'))
 
 /** Atalhos da barra de baixo no celular. */
 const ATALHOS = [
@@ -187,6 +188,8 @@ function App() {
   const [menuMin, setMenuMin] = useState(() => { try { return localStorage.getItem('yup.menu-min') === '1' } catch { return false } })
   const alternarMenu = () => setMenuMin(m => { try { localStorage.setItem('yup.menu-min', m ? '0' : '1') } catch { /* sem storage */ } return !m })
   if (!user) return <Login />
+  // Coletor de prateleiras: tela cheia no celular, sem menu (instalável como app).
+  if (pathname.startsWith('/coletor')) return <Suspense fallback={<Loading rows={4} />}><Coletor /></Suspense>
   return (
     <div className={`shell${menuMin ? ' menu-min' : ''}`}>
       <a className="skip-link" href="#conteudo">Pular para o conteúdo</a>
@@ -237,3 +240,6 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>)
+
+// App instalável (coletor de prateleiras no celular).
+if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => undefined) })
