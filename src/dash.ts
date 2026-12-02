@@ -11,6 +11,7 @@ import { devolucoesMes } from './devolucoes'
 import { lerEstoqueInicial } from './estoqueInicial'
 import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
+import { giroFornecedor } from './giro'
 
 export class DashError extends Error {}
 
@@ -576,6 +577,14 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     case 'ponte': {
       const m = q.get('mes')
       return lerPonte(db, m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : hojeBelem().slice(0, 7))
+    }
+
+    // Giro e tempo de prateleira dos produtos de um fornecedor.
+    case 'giro-fornecedor': {
+      const f = q.get('fornecedor')
+      if (!f || !/^\d{1,12}$/.test(f)) throw new DashError('Escolha um fornecedor.')
+      const meses = [3, 6, 12].includes(Number(q.get('meses'))) ? Number(q.get('meses')) : 12
+      return giroFornecedor(db, Number(f), meses, hojeBelem())
     }
 
     case 'meses':

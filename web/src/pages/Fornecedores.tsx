@@ -3,6 +3,7 @@ import { type Page, useApi } from '../api'
 import { brl, data, int, pct } from '../format'
 import { X } from 'lucide-react'
 import { ItemLink } from '../ProdutoPainel'
+import GiroFornecedor from '../GiroFornecedor'
 import { type Col, DataTable, Empty, ErrorState, Loading, PageHead, SearchBox, Tabs, useParam, useTableState } from '../ui'
 
 type Forn = { idfornecedor: number; nome: string | null; total_comprado: number | string; compras: number; ticket_medio: number | string; skus: number; primeira_compra: string; ultima_compra: string; participacao_pct: number | string }
@@ -16,7 +17,7 @@ function Resumo() {
   if (busca) qs.set('busca', busca)
   const { data: p, error, loading, reload } = useApi<Page<Forn>>(`dash/fornecedores?${qs}`)
   const cols: Col<Forn>[] = [
-    { key: 'nome', label: 'Fornecedor', wrap: true, sort: true, tipo: 'texto', render: f => <Link to={`/fornecedores?aba=precos&fornecedor=${f.idfornecedor}`} title="Ver preços de compra deste fornecedor" className="title">{f.nome || `Pessoa ${f.idfornecedor}`}</Link> },
+    { key: 'nome', label: 'Fornecedor', wrap: true, sort: true, tipo: 'texto', render: f => <><Link to={`/fornecedores?aba=precos&fornecedor=${f.idfornecedor}`} title="Ver preços de compra deste fornecedor" className="title">{f.nome || `Pessoa ${f.idfornecedor}`}</Link><small><Link to={`/fornecedores?aba=giro&fornecedor=${f.idfornecedor}`}>giro e prateleira</Link></small></> },
     { key: 'total_comprado', label: 'Total comprado', right: true, sort: true, className: 'money', render: f => brl(f.total_comprado) },
     { key: 'participacao_pct', label: 'Participação', right: true, sort: true, render: f => pct(f.participacao_pct) },
     { key: 'compras', label: 'Compras', right: true, sort: true, render: f => int(f.compras) },
@@ -75,10 +76,10 @@ export default function Fornecedores() {
   return (
     <>
       <PageHead section="FORNECEDORES" title="Fornecedores"
-        tabs={<Tabs abas label="Visão" value={ativa} onChange={setAba} options={[{ id: 'resumo', label: 'Quem fornece' }, { id: 'precos', label: 'Preços de compra' }]} />}>
-        Quanto a Yup compra de cada fornecedor e como os preços de compra estão variando.
+        tabs={<Tabs abas label="Visão" value={ativa} onChange={setAba} options={[{ id: 'resumo', label: 'Quem fornece' }, { id: 'precos', label: 'Preços de compra' }, { id: 'giro', label: 'Giro e prateleira' }]} />}>
+        Quanto a Yup compra de cada fornecedor, como os preços de compra estão variando e quanto tempo cada produto fica na prateleira.
       </PageHead>
-      {ativa === 'precos' ? <Precos /> : <Resumo />}
+      {ativa === 'precos' ? <Precos /> : ativa === 'giro' ? <GiroFornecedor /> : <Resumo />}
     </>
   )
 }
