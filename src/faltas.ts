@@ -61,6 +61,8 @@ const precoDe = async (db: Supabase, ids: number[]) => {
     if (!m.has(Number(r._idmercadoriavariacao)) && r.flaginativo !== 'T' && Number(r.valpreco) > 0) m.set(Number(r._idmercadoriavariacao), Number(r.valpreco))
   return m
 }
+// Registro do aparelho: 5 anos, renovado sozinho a cada uso (a atendente só entra uma vez).
+const VALIDADE = 5 * 365 * 86400
 const hojeBelem = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
 const txt = (v: unknown, n = 200) => String(v ?? '').trim().toLocaleUpperCase('pt-BR').slice(0, n)
 
@@ -71,7 +73,7 @@ export async function rotaFaltas(env: Env, db: Supabase, metodo: string, rota: s
     const id = Number(b.vendedora_id), lista = await atendentes(db), a = lista.find(x => x.id === id)
     if (!a) throw new FaltaErro('Escolha o seu nome na lista.')
     const d = txt(b.dispositivo, 60) || crypto.randomUUID()
-    return { ok: true, token: await assinar(env, { v: a.id, n: a.nome, d, exp: Math.floor(Date.now() / 1000) + 365 * 86400 }), nome: a.nome }
+    return { ok: true, token: await assinar(env, { v: a.id, n: a.nome, d, exp: Math.floor(Date.now() / 1000) + VALIDADE }), nome: a.nome }
   }
   const s = await sessaoDoToken(env, token)
   if (metodo === 'GET' && rota === 'eu') return { nome: s.n, vendedora_id: s.v }
@@ -104,7 +106,9 @@ export async function rotaFaltas(env: Env, db: Supabase, metodo: string, rota: s
   if (metodo === 'GET' && rota === 'hoje') {
     const ini = new Date(`${hojeBelem()}T03:00:00Z`).toISOString()
     const rows = await inst(db.select<Record<string, unknown>>('falta_registro', `criado_em=gte.${encodeURIComponent(ini)}&apagado_em=is.null&select=id,criado_em,vendedora_id,vendedora_nome,idmercadoriavariacao,descricao,qtd,convertido,conv_descricao,conv_qtd&order=criado_em.desc&limit=200`))
-    return { minhas: rows.filter(r => Number(r.vendedora_id) === s.v), total_loja: rows.length }
+    // Renova o registro do aparelho quando já passou mais de 30 dias da última renovação.
+    const renovado = s.exp - Date.now() / 1000 < VALIDADE - 30 * 86400 ? await assinar(env, { ...s, exp: Math.floor(Date.now() / 1000) + VALIDADE }) : null
+    return { minhas: rows.filter(r => Number(r.vendedora_id) === s.v), total_loja: rows.length, token: renovado }
   }
   if (metodo === 'POST' && rota === 'apagar') {
     const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new FaltaErro('Lançamento inválido.')

@@ -9,8 +9,25 @@ type Prod = { idmercadoriavariacao: number; descricao: string | null; codigobarr
 type Reg = { id: number; criado_em: string; descricao: string; qtd: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null }
 
 const up = (v: string) => v.toLocaleUpperCase('pt-BR')
-const ler = (): Sessao | null => { try { const v = localStorage.getItem(CHAVE); return v ? JSON.parse(v) as Sessao : null } catch { return null } }
-const gravar = (s: Sessao | null) => { try { if (s) localStorage.setItem(CHAVE, JSON.stringify(s)); else localStorage.removeItem(CHAVE) } catch { /* sem storage */ } }
+// O registro do aparelho (atendente + acesso) fica em dois lugares: no armazenamento do navegador e num cookie de
+// longa duração. Se um for apagado, o outro restaura; a atendente só digita o código da loja e escolhe o nome uma vez.
+const COOKIE = 'yup_faltas'
+function lerCookie() { const m = document.cookie.split('; ').find(c => c.startsWith(`${COOKIE}=`)); try { return m ? decodeURIComponent(m.slice(COOKIE.length + 1)) : null } catch { return null } }
+function gravarCookie(v: string | null) { document.cookie = v ? `${COOKIE}=${encodeURIComponent(v)}; max-age=${5 * 365 * 86400}; path=/; SameSite=Lax; Secure` : `${COOKIE}=; max-age=0; path=/` }
+const ler = (): Sessao | null => {
+  let v: string | null = null
+  try { v = localStorage.getItem(CHAVE) } catch { /* sem storage */ }
+  const c = lerCookie()
+  if (!v && c) { v = c; try { localStorage.setItem(CHAVE, c) } catch { /* */ } }
+  if (v && !c) gravarCookie(v)
+  try { return v ? JSON.parse(v) as Sessao : null } catch { return null }
+}
+const gravar = (s: Sessao | null) => {
+  const v = s ? JSON.stringify(s) : null
+  try { if (v) localStorage.setItem(CHAVE, v); else localStorage.removeItem(CHAVE) } catch { /* sem storage */ }
+  gravarCookie(v)
+  if (v) void navigator.storage?.persist?.().catch(() => undefined) // pede ao celular para não apagar estes dados
+}
 const brl = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
 const num = (v: number | null) => (v === null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 3 }))
 const hora = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Belem' })
@@ -121,7 +138,12 @@ export default function Faltas() {
   const [hoje, setHoje] = useState<{ minhas: Reg[]; total_loja: number } | null>(null)
   const topo = useRef<HTMLDivElement>(null)
   const sair = () => { gravar(null); setS(null) }
-  async function carregar(x = s) { if (!x) return; try { setHoje(await chamar('hoje', x)) } catch (e) { if ((e as { status?: number }).status === 401) sair() } }
+  // Só sai do aparelho se o registro for inválido (401); erro de internet ou do servidor não apaga nada.
+  async function carregar(x = s) {
+    if (!x) return
+    try { const r = await chamar<{ minhas: Reg[]; total_loja: number; token?: string | null }>('hoje', x); if (!Array.isArray(r?.minhas)) return; setHoje(r); if (r.token) { const n = { ...x, token: r.token }; gravar(n); setS(n) } }
+    catch (e) { if ((e as { status?: number }).status === 401) sair() }
+  }
   useEffect(() => { void carregar() }, [s]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!s) return <div className="vp"><Entrar onEntrou={setS} /></div>
 
