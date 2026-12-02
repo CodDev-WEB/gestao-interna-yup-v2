@@ -260,7 +260,13 @@ export default {
           const db = new Supabase(env)
           const [settings] = await db.select('sync_settings', 'id=eq.1&select=auto_enabled,recent_days')
           const runs = await db.select('sync_runs', 'dataset=not.in.(erp_schema,auditoria,erp_usuarios,erp_usuarios2,erp_autoria,erp_auditoria_docs,erp_caixa,erp_tributos,trib_parte,trib_pronto,ei_parte,ei_pronto,ei2_parte,ei2_pronto,meta_mensal,ponte_parte,ponte2_parte)&select=id,started_at,status&order=started_at.desc&limit=1')
-          return json({ ok: true, settings: settings ?? null, last_run: runs[0] ?? null })
+          // Última leitura de verdade: quando os documentos foram lidos do ERP (sync_state). Uma falha só vale se for
+          // mais nova que essa leitura (uma queda passageira do ERP não deixa o aviso vermelho depois que ele volta).
+          const [doc] = await db.select<{ last_synced_at: string | null; status: string }>('sync_state', 'dataset=eq.documento&select=last_synced_at,status').catch(() => [])
+          const r0 = runs[0] as { started_at: string; status: string } | undefined
+          const lido = doc?.last_synced_at && doc.status !== 'error' ? doc.last_synced_at : null
+          const last_run = lido && (!r0 || r0.status !== 'error' || new Date(r0.started_at) < new Date(lido)) ? { started_at: lido, status: 'ok' } : r0 ?? null
+          return json({ ok: true, settings: settings ?? null, last_run })
         }
 
         // Estado de cada job e últimas execuções.
