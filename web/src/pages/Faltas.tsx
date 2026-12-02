@@ -54,13 +54,33 @@ function Entrar({ onEntrou }: { onEntrou: (s: Sessao) => void }) {
   )
 }
 
-function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: string; onEscolher: (p: Prod | { livre: string }) => void; permitirLivre?: boolean }) {
+function Sugestao({ inicial, onPronto, onCancelar }: { inicial: string; onPronto: (p: { livre: string; sugestao: true }) => void; onCancelar: () => void }) {
+  const [nome, setNome] = useState(inicial), [marca, setMarca] = useState(''), [det, setDet] = useState(''), [erro, setErro] = useState<string | null>(null)
+  return (
+    <div className="vp-sug">
+      <b>Sugestão de produto novo</b>
+      <small>O cliente pediu um produto que a loja não vende. Descreva para a compra avaliar.</small>
+      <label className="vp-campo">Nome do produto *<input className="vp-input" value={nome} onChange={e => setNome(up(e.target.value))} placeholder="Ex.: RAÇÃO GRAN PLUS SÊNIOR" autoFocus /></label>
+      <label className="vp-campo">Marca<input className="vp-input" value={marca} onChange={e => setMarca(up(e.target.value))} placeholder="Ex.: GRAN PLUS" /></label>
+      <label className="vp-campo">Detalhe (peso, tamanho, sabor, espécie)<input className="vp-input" value={det} onChange={e => setDet(up(e.target.value))} placeholder="Ex.: 15 KG, CÃES, FRANGO" /></label>
+      {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
+      <div className="vp-sug-acoes">
+        <button type="button" className="vp-btn" onClick={() => { const n = nome.trim(); if (n.length < 3) { setErro('Escreva o nome do produto.'); return } onPronto({ livre: [n, marca.trim(), det.trim()].filter(Boolean).join(' · '), sugestao: true }) }}>Usar esta sugestão</button>
+        <button type="button" className="vp-link" onClick={onCancelar}>voltar para a busca</button>
+      </div>
+    </div>
+  )
+}
+
+function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: string; onEscolher: (p: Prod | { livre: string; sugestao?: true }) => void; permitirLivre?: boolean }) {
+  const [sugerir, setSugerir] = useState(false)
   const [q, setQ] = useState(''), [rows, setRows] = useState<Prod[] | null>(null), [busy, setBusy] = useState(false)
   useEffect(() => {
     const t = q.trim(); if (t.length < 2) { setRows(null); return }
     const id = setTimeout(async () => { setBusy(true); try { setRows((await chamar<{ rows: Prod[] }>(`produtos?busca=${encodeURIComponent(t)}`, s)).rows) } catch { setRows([]) } finally { setBusy(false) } }, 300)
     return () => clearTimeout(id)
   }, [q, s])
+  if (sugerir) return <Sugestao inicial={q.trim()} onPronto={p => { onEscolher(p); setSugerir(false); setQ('') }} onCancelar={() => setSugerir(false)} />
   return (
     <div className="vp-busca">
       <label className="vp-campo">{rotulo}<input className="vp-input" value={q} onChange={e => setQ(up(e.target.value))} placeholder="Nome, código ou código de barras" autoComplete="off" /></label>
@@ -73,9 +93,9 @@ function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: st
             </button></li>
           ))}
           {!rows.length && <li className="vp-hint">Nada encontrado.</li>}
-          {permitirLivre && q.trim().length >= 3 && <li><button type="button" className="vp-livre" onClick={() => { onEscolher({ livre: q.trim().toUpperCase() }); setQ(''); setRows(null) }}>Não está na lista: registrar “{q.trim().toUpperCase()}”</button></li>}
         </ul>
       )}
+      {permitirLivre && <button type="button" className="vp-sugerir" onClick={() => setSugerir(true)}>Não achou? Sugerir produto novo</button>}
     </div>
   )
 }
@@ -90,7 +110,7 @@ function Qtd({ v, set }: { v: number; set: (n: number) => void }) {
   )
 }
 
-type Escolha = Prod | { livre: string } | null
+type Escolha = Prod | { livre: string; sugestao?: true } | null
 const nomeDe = (p: Escolha) => up(!p ? '' : 'livre' in p ? p.livre : p.descricao ?? `Item ${p.idmercadoriavariacao}`)
 
 export default function Faltas() {
@@ -114,7 +134,7 @@ export default function Faltas() {
     setSalvando(true)
     try {
       await chamar('registrar', s, { idmercadoriavariacao: prod && !('livre' in prod) ? prod.idmercadoriavariacao : null, descricao: nomeDe(prod), qtd, convertido: conv,
-        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()) })
+        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()), sugestao: !!prod && 'livre' in prod })
       setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${up(cprod?.descricao ?? '')}` : ''}` })
       try { navigator.vibrate?.(60) } catch { /* */ }
       limpar(); void carregar(); topo.current?.scrollIntoView({ behavior: 'smooth' })
@@ -129,7 +149,7 @@ export default function Faltas() {
       <form className="vp-card vp-form" onSubmit={e => { e.preventDefault(); void registrar() }}>
         <h1>Produto em falta</h1>
         {!prod ? <Busca s={s} rotulo="1. Produto que o cliente procurou" onEscolher={setProd} permitirLivre /> : (
-          <div className="vp-escolhido"><span><small>Cliente procurou</small><b>{nomeDe(prod)}</b>{'livre' in prod ? <small>produto não cadastrado</small> : <small>cód. {prod.idmercadoriavariacao} · estoque {num(prod.estoque_atual)}{prod.preco ? ` · ${brl(prod.preco)}` : ''}</small>}</span><button type="button" className="vp-link" onClick={() => setProd(null)}>trocar</button></div>
+          <div className="vp-escolhido"><span><small>Cliente procurou</small><b>{nomeDe(prod)}</b>{'livre' in prod ? <small>sugestão de produto novo (a loja não vende)</small> : <small>cód. {prod.idmercadoriavariacao} · estoque {num(prod.estoque_atual)}{prod.preco ? ` · ${brl(prod.preco)}` : ''}</small>}</span><button type="button" className="vp-link" onClick={() => setProd(null)}>trocar</button></div>
         )}
         <div className="vp-campo">2. Quantidade que o cliente queria<Qtd v={qtd} set={setQtd} /></div>
         <div className="vp-campo">3. Conversão realizada?

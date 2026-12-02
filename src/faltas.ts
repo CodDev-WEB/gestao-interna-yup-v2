@@ -132,14 +132,15 @@ export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
   ])
   const c = (v: unknown) => Math.round(Number(v ?? 0) * 100)
   const perdido = (r: typeof rows[number]) => r.convertido ? 0 : c(Number(r.qtd) * Number(r.preco_unitario ?? 0))
-  const prod = new Map<string, { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string }>()
+  const prod = new Map<string, { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; atendentes: Set<string>; observacoes: string[] }>()
   const vend = new Map<string, { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number }>()
   const ids = [...new Set(rows.map(r => r.idmercadoriavariacao).filter((x): x is number => !!x))]
   const est = new Map<number, number>()
   for (let i = 0; i < ids.length; i += 300) for (const e of await db.selectAll<{ idmercadoriavariacao: number; estoque_atual: number | null }>('vw_produto_desempenho', `idmercadoriavariacao=in.(${ids.slice(i, i + 300).join(',')})&select=idmercadoriavariacao,estoque_atual&order=idmercadoriavariacao.asc`)) est.set(Number(e.idmercadoriavariacao), Number(e.estoque_atual ?? 0))
   for (const r of rows) {
     const k = r.idmercadoriavariacao ? `i${r.idmercadoriavariacao}` : `t${r.descricao.toUpperCase()}`
-    const p = prod.get(k) ?? { id: r.idmercadoriavariacao, descricao: r.descricao, registros: 0, unidades: 0, perdido: 0, convertidos: 0, ultima: r.criado_em }
+    const p = prod.get(k) ?? { id: r.idmercadoriavariacao, descricao: r.descricao, registros: 0, unidades: 0, perdido: 0, convertidos: 0, ultima: r.criado_em, atendentes: new Set<string>(), observacoes: [] }
+    p.atendentes.add(r.vendedora_nome); if (r.observacao && p.observacoes.length < 5) p.observacoes.push(r.observacao)
     p.registros++; p.unidades += Number(r.qtd); p.perdido += perdido(r); if (r.convertido) p.convertidos++; prod.set(k, p)
     const v = vend.get(r.vendedora_nome) ?? { nome: r.vendedora_nome, registros: 0, convertidos: 0, perdido: 0, recuperado: 0 }
     v.registros++; v.perdido += perdido(r); if (r.convertido) { v.convertidos++; v.recuperado += c(Number(r.conv_qtd ?? 0) * Number(r.conv_preco_unitario ?? 0)) }; vend.set(r.vendedora_nome, v)
@@ -149,7 +150,9 @@ export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
     de, ate, pin_definido: !!cfg[0]?.pin_hash, pin_atualizado_em: cfg[0]?.atualizado_em ?? null,
     total: { registros: rows.length, unidades: rows.reduce((a, r) => a + Number(r.qtd), 0), perdido: rows.reduce((a, r) => a + perdido(r), 0) / 100, convertidos: conv, conversao_pct: rows.length ? Math.round(conv * 1000 / rows.length) / 10 : null,
       recuperado: rows.reduce((a, r) => a + (r.convertido ? c(Number(r.conv_qtd ?? 0) * Number(r.conv_preco_unitario ?? 0)) : 0), 0) / 100, sem_cadastro: rows.filter(r => !r.idmercadoriavariacao).length },
-    produtos: [...prod.values()].map(p => ({ ...p, perdido: p.perdido / 100, estoque_atual: p.id ? est.get(p.id) ?? null : null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
+    produtos: [...prod.values()].filter(p => p.id).map(p => ({ ...p, atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: p.id ? est.get(p.id) ?? null : null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
+    // Sugestões de produtos novos: pedidos de produtos que a loja não tem cadastrados (nome, marca e detalhe digitados).
+    sugestoes: [...prod.values()].filter(p => !p.id).map(p => ({ ...p, atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
     atendentes: [...vend.values()].map(v => ({ ...v, perdido: v.perdido / 100, recuperado: v.recuperado / 100, conversao_pct: v.registros ? Math.round(v.convertidos * 1000 / v.registros) / 10 : null })).sort((a, b) => b.registros - a.registros),
     registros: rows.map(r => ({ ...r, perdido: perdido(r) / 100 })),
   }

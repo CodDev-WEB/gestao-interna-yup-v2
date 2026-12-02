@@ -6,10 +6,10 @@ import { brl, data, dec, int, pct } from '../format'
 import { ItemLink } from '../ProdutoPainel'
 import { Empty, ErrorState, Loading, PageHead, useParam } from '../ui'
 
-type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null }
+type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[] }
 type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null }
 type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null }
-type Resp = { de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; atendentes: Atend[]; registros: Reg[] }
+type Resp = { de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
 
 const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
 const dh = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -35,7 +35,7 @@ function Pin({ definido, quando, onSalvou }: { definido: boolean; quando: string
 
 export default function VendasPerdidas() {
   const [de, setDe] = useParam('de', hoje().slice(0, 8) + '01'), [ate, setAte] = useParam('ate', hoje())
-  const [aba, setAba] = useState<'produtos' | 'atendentes' | 'registros'>('produtos')
+  const [aba, setAba] = useState<'produtos' | 'sugestoes' | 'atendentes' | 'registros'>('produtos')
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/faltas?de=${de}&ate=${ate}`)
   return (
     <>
@@ -49,12 +49,13 @@ export default function VendasPerdidas() {
       {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={6} /> : (
         <div aria-busy={loading || undefined}>
           <div className="custos-kpis">
-            <div><span>Registros</span><b>{int(r.total.registros)}</b><small>{dec(r.total.unidades)} unidades procuradas{r.total.sem_cadastro ? ` · ${r.total.sem_cadastro} sem cadastro` : ''}</small></div>
+            <div><span>Registros</span><b>{int(r.total.registros)}</b><small>{dec(r.total.unidades)} unidades procuradas</small></div>
             <div><span>Deixou de vender</span><b className="down">{brl(r.total.perdido)}</b><small>sem conversão, a preço de venda</small></div>
+            <div><span>Sugestões de produtos novos</span><b>{int(r.sugestoes.length)}</b><small>{int(r.total.sem_cadastro)} pedidos de produtos que a loja não vende</small></div>
             <div><span>Conversão</span><b>{pct(r.total.conversao_pct)}</b><small>{int(r.total.convertidos)} convertidas · {brl(r.total.recuperado)} vendidos no lugar</small></div>
           </div>
           <div className="chips" role="group" aria-label="Ver por" style={{ margin: '12px 0' }}>
-            {([['produtos', 'Produtos mais procurados'], ['atendentes', 'Por atendente'], ['registros', 'Todos os registros']] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={aba === k} onClick={() => setAba(k)}>{n}</button>)}
+            {([['produtos', 'Produtos em falta'], ['sugestoes', `Sugestões de produtos novos (${r.sugestoes.length})`], ['atendentes', 'Por atendente'], ['registros', 'Todos os registros']] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={aba === k} onClick={() => setAba(k)}>{n}</button>)}
           </div>
           {!r.registros.length ? <Empty>Nenhum registro no período.</Empty> : aba === 'produtos' ? (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Produtos mais procurados"><table>
@@ -64,6 +65,15 @@ export default function VendasPerdidas() {
                 <tr key={i}><td className="wrap">{p.id ? <ItemLink id={p.id}>{p.descricao}</ItemLink> : <>{p.descricao}<small>não cadastrado no ERP</small></>}</td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td>
                   <td className="r money">{brl(p.perdido)}</td><td className="r">{int(p.convertidos)}</td><td className="r">{p.estoque_atual === null ? '—' : dec(p.estoque_atual)}</td><td className="r">{data(p.ultima)}</td></tr>))}
               </tbody></table></div>
+          ) : aba === 'sugestoes' ? (
+            !r.sugestoes.length ? <Empty>Nenhuma sugestão de produto novo no período.</Empty> : (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Sugestões de produtos novos"><table>
+              <caption className="sr-only">Sugestões de produtos novos</caption>
+              <thead><tr><th>Produto sugerido (nome · marca · detalhe)</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Convertidas</th><th>Quem registrou</th><th>Observações</th><th className="r">Último pedido</th></tr></thead>
+              <tbody>{r.sugestoes.map((p, i) => (
+                <tr key={i}><td className="wrap"><b>{p.descricao}</b></td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td><td className="r">{int(p.convertidos)}</td>
+                  <td className="wrap">{p.atendentes.join(', ')}</td><td className="wrap">{p.observacoes.length ? p.observacoes.join(' · ') : '—'}</td><td className="r">{data(p.ultima)}</td></tr>))}
+              </tbody></table></div>)
           ) : aba === 'atendentes' ? (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Por atendente"><table>
               <caption className="sr-only">Registros por atendente</caption>

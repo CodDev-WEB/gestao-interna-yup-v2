@@ -1391,3 +1391,8 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-regs .vp-link, .vp-escolhido .vp-link { white-space: nowrap; flex: none; }
 .vp input:not([type='password']), .vp-nome, .vp-lista b, .vp-escolhido b, .vp-regs b { text-transform: uppercase; }
 .vp input::placeholder { text-transform: none; }
+.vp-sugerir { min-height: 48px; border: 2px dashed var(--turquoise-ink, #0e7f88); border-radius: 10px; background: #f2fafa; color: var(--turquoise-ink, #0e7f88); font-weight: 700; font-size: 15px; cursor: pointer; margin-top: 4px; }
+.vp-sug { display: grid; gap: 10px; padding: 12px; border: 2px dashed var(--turquoise-ink, #0e7f88); border-radius: 12px; background: #f2fafa; }
+.vp-sug > small { color: var(--muted); }
+.vp-sug-acoes { display: grid; gap: 4px; }
+.vp-busca { display: grid; gap: 8px; }
