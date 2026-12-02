@@ -41,10 +41,14 @@ async function conferirPin(db: Supabase, pin: unknown) {
   if (!/^\d{4,8}$/.test(p) || !iguais(await hashPin(p), cfg.pin_hash)) { await new Promise(r => setTimeout(r, 700)); throw new FaltaErro('Código da loja incorreto.', 403) }
 }
 
+// Cadastros que são logins do sistema, não atendentes (larissa, mauro, taylane e yanne, em minúsculas no ERP).
+// A LARISSA LUCENA (vendedora) continua na lista.
+const FORA_DA_LISTA = new Set([3744, 3745, 3746, 3747])
+
 /** Atendentes ativas (funcionários da loja no ERP). */
 async function atendentes(db: Supabase) {
   const f = await db.selectAll<{ _idpessoa: number; flaginativo: string | null }>('erp_pessoa_funcionario', '_idempresa=eq.1&sync_deleted_at=is.null&select=_idpessoa,flaginativo&order=_idpessoa.asc')
-  const ids = f.filter(x => x.flaginativo !== 'T').map(x => Number(x._idpessoa))
+  const ids = f.filter(x => x.flaginativo !== 'T' && !FORA_DA_LISTA.has(Number(x._idpessoa))).map(x => Number(x._idpessoa))
   if (!ids.length) return []
   const p = await db.selectAll<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `_idpessoa=in.(${ids.join(',')})&select=_idpessoa,nome,sobrenome&order=_idpessoa.asc`)
   return p.map(x => ({ id: Number(x._idpessoa), nome: [x.nome, x.sobrenome].filter(Boolean).join(' ').trim().toLocaleUpperCase('pt-BR') })).filter(x => x.nome && !/GERENCIA|ADMIN|CAIXA/i.test(x.nome)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
