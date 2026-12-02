@@ -1389,3 +1389,5 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-regs { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .vp-regs li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; }
 .vp-regs .vp-link, .vp-escolhido .vp-link { white-space: nowrap; flex: none; }
+.vp input:not([type='password']), .vp-nome, .vp-lista b, .vp-escolhido b, .vp-regs b { text-transform: uppercase; }
+.vp input::placeholder { text-transform: none; }

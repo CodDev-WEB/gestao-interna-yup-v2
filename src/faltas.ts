@@ -47,7 +47,7 @@ async function atendentes(db: Supabase) {
   const ids = f.filter(x => x.flaginativo !== 'T').map(x => Number(x._idpessoa))
   if (!ids.length) return []
   const p = await db.selectAll<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `_idpessoa=in.(${ids.join(',')})&select=_idpessoa,nome,sobrenome&order=_idpessoa.asc`)
-  return p.map(x => ({ id: Number(x._idpessoa), nome: [x.nome, x.sobrenome].filter(Boolean).join(' ').trim() })).filter(x => x.nome && !/GERENCIA|ADMIN|CAIXA/i.test(x.nome)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+  return p.map(x => ({ id: Number(x._idpessoa), nome: [x.nome, x.sobrenome].filter(Boolean).join(' ').trim().toLocaleUpperCase('pt-BR') })).filter(x => x.nome && !/GERENCIA|ADMIN|CAIXA/i.test(x.nome)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
 }
 
 const precoDe = async (db: Supabase, ids: number[]) => {
@@ -58,7 +58,7 @@ const precoDe = async (db: Supabase, ids: number[]) => {
   return m
 }
 const hojeBelem = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
-const txt = (v: unknown, n = 200) => String(v ?? '').trim().slice(0, n)
+const txt = (v: unknown, n = 200) => String(v ?? '').trim().toLocaleUpperCase('pt-BR').slice(0, n)
 
 export async function rotaFaltas(env: Env, db: Supabase, metodo: string, rota: string, url: URL, b: Record<string, unknown>, token: string | null) {
   if (metodo === 'POST' && rota === 'acesso') { await conferirPin(db, b.pin); return { ok: true, atendentes: await atendentes(db) } }

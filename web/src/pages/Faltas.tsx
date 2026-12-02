@@ -8,6 +8,7 @@ type Sessao = { token: string; nome: string; dispositivo: string }
 type Prod = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | null; preco: number | null }
 type Reg = { id: number; criado_em: string; descricao: string; qtd: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null }
 
+const up = (v: string) => v.toLocaleUpperCase('pt-BR')
 const ler = (): Sessao | null => { try { const v = localStorage.getItem(CHAVE); return v ? JSON.parse(v) as Sessao : null } catch { return null } }
 const gravar = (s: Sessao | null) => { try { if (s) localStorage.setItem(CHAVE, JSON.stringify(s)); else localStorage.removeItem(CHAVE) } catch { /* sem storage */ } }
 const brl = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
@@ -44,8 +45,8 @@ function Entrar({ onEntrou }: { onEntrou: (s: Sessao) => void }) {
         <div className="vp-form">
           <h1>Quem é você?</h1>
           <p className="vp-hint">Toque no seu nome. O aparelho vai lembrar.</p>
-          <input className="vp-input" placeholder="Filtrar nome" value={filtro} onChange={e => setFiltro(e.target.value)} aria-label="Filtrar nome" />
-          <div className="vp-nomes">{lista.filter(a => a.nome.toLowerCase().includes(filtro.toLowerCase())).map(a => <button key={a.id} type="button" className="vp-nome" disabled={ocupado} onClick={() => void escolher(a.id)}>{a.nome}</button>)}</div>
+          <input className="vp-input" placeholder="Filtrar nome" value={filtro} onChange={e => setFiltro(up(e.target.value))} aria-label="Filtrar nome" />
+          <div className="vp-nomes">{lista.filter(a => up(a.nome).includes(filtro)).map(a => <button key={a.id} type="button" className="vp-nome" disabled={ocupado} onClick={() => void escolher(a.id)}>{up(a.nome)}</button>)}</div>
         </div>
       )}
       {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
@@ -62,13 +63,13 @@ function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: st
   }, [q, s])
   return (
     <div className="vp-busca">
-      <label className="vp-campo">{rotulo}<input className="vp-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Nome, código ou código de barras" autoComplete="off" /></label>
+      <label className="vp-campo">{rotulo}<input className="vp-input" value={q} onChange={e => setQ(up(e.target.value))} placeholder="Nome, código ou código de barras" autoComplete="off" /></label>
       {busy && <p className="vp-hint">Procurando…</p>}
       {rows && (
         <ul className="vp-lista">
           {rows.map(p => (
             <li key={p.idmercadoriavariacao}><button type="button" onClick={() => { onEscolher(p); setQ(''); setRows(null) }}>
-              <b>{p.descricao}</b><small>cód. {p.idmercadoriavariacao}{p.codigobarras ? ` · ${p.codigobarras}` : ''} · estoque {num(p.estoque_atual)}{p.preco ? ` · ${brl(p.preco)}` : ''}</small>
+              <b>{up(p.descricao ?? '')}</b><small>cód. {p.idmercadoriavariacao}{p.codigobarras ? ` · ${p.codigobarras}` : ''} · estoque {num(p.estoque_atual)}{p.preco ? ` · ${brl(p.preco)}` : ''}</small>
             </button></li>
           ))}
           {!rows.length && <li className="vp-hint">Nada encontrado.</li>}
@@ -90,7 +91,7 @@ function Qtd({ v, set }: { v: number; set: (n: number) => void }) {
 }
 
 type Escolha = Prod | { livre: string } | null
-const nomeDe = (p: Escolha) => (!p ? '' : 'livre' in p ? p.livre : p.descricao ?? `Item ${p.idmercadoriavariacao}`)
+const nomeDe = (p: Escolha) => up(!p ? '' : 'livre' in p ? p.livre : p.descricao ?? `Item ${p.idmercadoriavariacao}`)
 
 export default function Faltas() {
   const [s, setS] = useState<Sessao | null>(ler)
@@ -113,8 +114,8 @@ export default function Faltas() {
     setSalvando(true)
     try {
       await chamar('registrar', s, { idmercadoriavariacao: prod && !('livre' in prod) ? prod.idmercadoriavariacao : null, descricao: nomeDe(prod), qtd, convertido: conv,
-        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv ? cprod?.descricao : null, conv_qtd: conv ? cqtd : null, observacao: obs })
-      setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${cprod?.descricao}` : ''}` })
+        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()) })
+      setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${up(cprod?.descricao ?? '')}` : ''}` })
       try { navigator.vibrate?.(60) } catch { /* */ }
       limpar(); void carregar(); topo.current?.scrollIntoView({ behavior: 'smooth' })
     } catch (e) { setMsg({ ok: false, t: (e as Error).message }); if ((e as { status?: number }).status === 401) sair() } finally { setSalvando(false) }
@@ -123,7 +124,7 @@ export default function Faltas() {
 
   return (
     <div className="vp" ref={topo}>
-      <header className="vp-topo"><div><small>Vendas perdidas</small><b>{s.nome}</b></div><button type="button" className="vp-link" onClick={() => { if (confirm('Trocar a atendente deste aparelho? Vai pedir o código da loja de novo.')) sair() }}>Trocar atendente</button></header>
+      <header className="vp-topo"><div><small>VENDAS PERDIDAS</small><b>{up(s.nome)}</b></div><button type="button" className="vp-link" onClick={() => { if (confirm('Trocar a atendente deste aparelho? Vai pedir o código da loja de novo.')) sair() }}>Trocar atendente</button></header>
       {msg && <p className={`vp-msg ${msg.ok ? 'ok' : 'erro'}`} role="status">{msg.ok ? '✔ ' : ''}{msg.t}</p>}
       <form className="vp-card vp-form" onSubmit={e => { e.preventDefault(); void registrar() }}>
         <h1>Produto em falta</h1>
@@ -140,12 +141,12 @@ export default function Faltas() {
         {conv && (
           <div className="vp-conv">
             {!cprod ? <Busca s={s} rotulo="Produto que o cliente levou no lugar" onEscolher={p => { if (!('livre' in p)) setCprod(p) }} /> : (
-              <div className="vp-escolhido"><span><small>Levou no lugar</small><b>{cprod.descricao}</b><small>cód. {cprod.idmercadoriavariacao}{cprod.preco ? ` · ${brl(cprod.preco)}` : ''}</small></span><button type="button" className="vp-link" onClick={() => setCprod(null)}>trocar</button></div>
+              <div className="vp-escolhido"><span><small>Levou no lugar</small><b>{up(cprod.descricao ?? '')}</b><small>cód. {cprod.idmercadoriavariacao}{cprod.preco ? ` · ${brl(cprod.preco)}` : ''}</small></span><button type="button" className="vp-link" onClick={() => setCprod(null)}>trocar</button></div>
             )}
             <div className="vp-campo">Quantidade que levou<Qtd v={cqtd} set={setCqtd} /></div>
           </div>
         )}
-        <label className="vp-campo">Observação (opcional)<input className="vp-input" value={obs} onChange={e => setObs(e.target.value)} placeholder="Ex.: cliente volta semana que vem" /></label>
+        <label className="vp-campo">Observação (opcional)<input className="vp-input" value={obs} onChange={e => setObs(up(e.target.value))} placeholder="Ex.: cliente volta semana que vem" /></label>
         <button className="vp-btn" disabled={salvando}>{salvando ? 'Registrando…' : 'Registrar'}</button>
       </form>
       <section className="vp-card">
@@ -153,7 +154,7 @@ export default function Faltas() {
         {hoje && <p className="vp-hint">Loja hoje: {hoje.total_loja} {hoje.total_loja === 1 ? 'registro' : 'registros'}</p>}
         {!hoje ? <p className="vp-hint">Carregando…</p> : !hoje.minhas.length ? <p className="vp-hint">Nenhum registro hoje.</p> : (
           <ul className="vp-regs">{hoje.minhas.map(r => (
-            <li key={r.id}><div><b>{r.qtd}× {r.descricao}</b><small>{hora(r.criado_em)} · {r.convertido ? `convertido: ${r.conv_qtd}× ${r.conv_descricao}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
+            <li key={r.id}><div><b>{r.qtd}× {up(r.descricao)}</b><small>{hora(r.criado_em)} · {r.convertido ? `CONVERTIDO: ${r.conv_qtd}× ${up(r.conv_descricao ?? '')}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
           </ul>
         )}
       </section>
