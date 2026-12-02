@@ -79,6 +79,18 @@ export function useParam(name: string, def = ''): [string, (v: string) => void] 
 
 /** sm: false esconde a coluna nos cartões do celular (dado secundário). */
 /** extra: coluna secundária; aparece por padrão e some quando a pessoa pede "Ocultar colunas". */
+/** Muda vários parâmetros da URL de uma vez (null ou '' apaga). Chamar dois setters de useParam seguidos faz o
+ *  segundo desfazer o primeiro, porque cada um parte da URL de antes da mudança. */
+export function useParamsSet() {
+  const [, setSp] = useSearchParams()
+  return (vals: Record<string, string | null>) => setSp(prev => {
+    const n = new URLSearchParams(prev)
+    for (const [k, v] of Object.entries(vals)) { if (v === null || v === '') n.delete(k); else n.set(k, v) }
+    if (!('pagina' in vals)) n.delete('pagina')
+    return n
+  }, { replace: true })
+}
+
 /** sort: a coluna ordena ao clicar. ordem: nome da coluna no servidor, quando difere de key. tipo: define o 1º clique
  *  (texto A→Z, número do menor para o maior, data da mais nova para a mais antiga); sem tipo, deduz pelo nome. */
 export type Col<T> = { key: string; label: string; right?: boolean; wrap?: boolean; sort?: boolean; ordem?: string; tipo?: 'texto' | 'numero' | 'data'; sm?: false; extra?: boolean; className?: string; render: (r: T) => ReactNode }

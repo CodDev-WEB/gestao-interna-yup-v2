@@ -2,7 +2,7 @@ import { type Page, useApi } from '../api'
 import { brl, data, int } from '../format'
 import { SEGMENTOS } from '../labels'
 import { ClienteLink } from '../ClientePainel'
-import { type Col, DataTable, Empty, ErrorState, Loading, PageHead, SearchBox, useParam, useTableState } from '../ui'
+import { type Col, DataTable, Empty, ErrorState, Loading, PageHead, SearchBox, useParam, useParamsSet, useTableState } from '../ui'
 
 type Cliente = { idcliente: number; nome: string | null; compras: number; valor_total: number | string; ticket_medio: number | string; ultima_compra: string; recencia_dias: number; intervalo_medio_dias: number | string | null; proxima_compra_prevista: string | null; segmento: string }
 
@@ -15,6 +15,7 @@ export default function Clientes() {
   const [ultima, setUltima] = useParam('ultima')
   const [minValor, setMinValor] = useParam('min_valor')
   const [minCompras, setMinCompras] = useParam('min_compras')
+  const limparFiltros = useParamsSet()
   const t = useTableState('valor_total')
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
   if (seg) qs.set('segmento', seg); if (busca) qs.set('busca', busca)
@@ -65,7 +66,7 @@ export default function Clientes() {
           <select className="select" value={minCompras} onChange={e => setMinCompras(e.target.value)}>
             <option value="">Qualquer número</option><option value="2">2 ou mais</option><option value="5">5 ou mais</option><option value="10">10 ou mais</option><option value="20">20 ou mais</option>
           </select></label>
-        {filtrosAtivos > 0 && <button type="button" className="btn secondary" onClick={() => { setRecompra(''); setUltima(''); setMinValor(''); setMinCompras('') }}>Limpar filtros</button>}
+        {filtrosAtivos > 0 && <button type="button" className="btn secondary" onClick={() => limparFiltros({ recompra: null, ultima: null, min_valor: null, min_compras: null })}>Limpar filtros</button>}
       </div>
       {recompra === 'atrasada' && <p className="hint"><strong>Atrasados para voltar:</strong> passaram da data em que costumam comprar de novo, nos últimos 180 dias. São os melhores para um contato agora. Clique no nome para ver o que oferecer.</p>}
       {atual && <p className="hint"><strong>{atual.nome}:</strong> {atual.desc}.</p>}

@@ -7,7 +7,7 @@ import { api, logout, useApi } from '../api'
 import { dec } from '../format'
 import { BLOCOS, CODIGOS, ILHAS, UNICOS, ZONAS } from '../mapaLayout'
 import { gerarPrateleiras } from '../Prateleiras'
-import { useParam } from '../ui'
+import { useParam, useParamsSet } from '../ui'
 
 const LeitorCodigo = lazy(() => import('../LeitorCodigo'))
 
@@ -27,9 +27,10 @@ function ladosDo(modulo: string): Lado[] {
 }
 
 export default function Coletor() {
-  const [modulo, setModulo] = useParam('modulo')
-  const [ladoId, setLadoId] = useParam('lado', 'frente')
+  const [modulo] = useParam('modulo')
+  const [ladoId] = useParam('lado', 'frente')
   const [nivelS, setNivel] = useParam('nivel', '1')
+  const mudar = useParamsSet()
   const { data: r, error, reload } = useApi<{ prateleiras: Prat[] }>(modulo ? `dash/prateleiras?gondola=${modulo}` : null)
   const [criando, setCriando] = useState(false)
   const lados = modulo ? ladosDo(modulo) : []
@@ -78,7 +79,7 @@ export default function Coletor() {
     const i = lado.niveis.indexOf(nivel)
     if (i >= 0 && i < lado.niveis.length - 1) { setNivel(String(lado.niveis[i + 1])); return }
     const j = lados.indexOf(lado); const prox = lados[j + 1]
-    if (prox) { setLadoId(prox.id); setNivel(String(prox.niveis[0])) }
+    if (prox) mudar({ lado: prox.id, nivel: String(prox.niveis[0]) })
   }
   useEffect(() => { limpar() }, [codigo]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -91,7 +92,7 @@ export default function Coletor() {
       </header>
 
       <label className="coletor-campo">Gôndola / módulo
-        <select className="select" value={modulo} onChange={e => { setModulo(e.target.value); setLadoId('frente'); setNivel('1') }}>
+        <select className="select" value={modulo} onChange={e => mudar({ modulo: e.target.value, lado: null, nivel: null })}>
           <option value="">Escolha…</option>
           {grupos.map(([l, cs]) => <optgroup key={l} label={`${l} · ${ZONAS[l].nome}`}>{cs.map(c => <option key={c} value={c}>{c}</option>)}</optgroup>)}
         </select>
@@ -102,7 +103,7 @@ export default function Coletor() {
           <button type="button" className="btn" disabled={criando} onClick={async () => { setCriando(true); try { await gerarPrateleiras(); reload() } catch (e) { setMsg({ ok: false, t: e instanceof Error ? e.message : String(e) }) } finally { setCriando(false) } }}>Criar prateleiras padrão</button></div>
       ) : (
         <>
-          <div className="coletor-chips" role="group" aria-label="Lado">{lados.map(l => <button key={l.id} className="chip" aria-pressed={lado?.id === l.id} onClick={() => { setLadoId(l.id); setNivel(String(l.niveis[0])) }}>{l.nome}</button>)}</div>
+          <div className="coletor-chips" role="group" aria-label="Lado">{lados.map(l => <button key={l.id} className="chip" aria-pressed={lado?.id === l.id} onClick={() => mudar({ lado: l.id, nivel: String(l.niveis[0]) })}>{l.nome}</button>)}</div>
           {lado && lado.niveis.length > 1 && <div className="coletor-chips" role="group" aria-label="Nível">{lado.niveis.map(n => <button key={n} className="chip coletor-nivel" aria-pressed={nivel === n} onClick={() => setNivel(String(n))}>Nível {n}</button>)}</div>}
 
           <div className="coletor-pos">
