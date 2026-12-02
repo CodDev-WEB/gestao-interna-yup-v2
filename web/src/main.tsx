@@ -33,6 +33,8 @@ import Perdas from './pages/Perdas'
 import { GRUPOS, dentroDe, paginaAtual, type ItemNav } from './nav'
 const MapaLoja = lazy(() => import('./pages/MapaLoja'))
 const Coletor = lazy(() => import('./pages/Coletor'))
+const Faltas = lazy(() => import('./pages/Faltas'))
+const VendasPerdidas = lazy(() => import('./pages/VendasPerdidas'))
 
 /** Atalhos da barra de baixo no celular. */
 const ATALHOS = [
@@ -187,6 +189,8 @@ function App() {
   // Menu lateral recolhível (só ícones); a escolha fica guardada neste navegador.
   const [menuMin, setMenuMin] = useState(() => { try { return localStorage.getItem('yup.menu-min') === '1' } catch { return false } })
   const alternarMenu = () => setMenuMin(m => { try { localStorage.setItem('yup.menu-min', m ? '0' : '1') } catch { /* sem storage */ } return !m })
+  // App das atendentes (vendas perdidas): acesso próprio pelo código da loja, sem o login do sistema.
+  if (pathname.startsWith('/faltas')) return <Suspense fallback={null}><Faltas /></Suspense>
   if (!user) return <Login />
   // Coletor de prateleiras: tela cheia no celular, sem menu (instalável como app).
   if (pathname.startsWith('/coletor')) return <Suspense fallback={<Loading rows={4} />}><Coletor /></Suspense>
@@ -209,6 +213,7 @@ function App() {
           <Route path="/conciliacao" element={<Conciliacao />} />
           <Route path="/qualidade" element={<Qualidade />} />
           <Route path="/vendedoras" element={<Vendedoras />} />
+          <Route path="/vendas-perdidas" element={<Suspense fallback={<Loading rows={6} />}><VendasPerdidas /></Suspense>} />
           <Route path="/auditoria" element={<Auditoria />} />
           <Route path="/relatorios" element={<Relatorios />} />
           <Route path="/log" element={<LogMovimentacoes />} />

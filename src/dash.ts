@@ -13,6 +13,7 @@ import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { mapaLoja } from './mapaLoja'
+import { FaltaErro, relatorioFaltas } from './faltas'
 import { prateleirasGondola, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 
 export class DashError extends Error {}
@@ -608,6 +609,12 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const de = ISO.test(q.get('de') ?? '') ? q.get('de')! : hojeBelem(), ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : de
       const g = q.get('gondola')
       return prateleirasMovimento(db, de, ate, g && /^[A-Z][0-9]{1,2}$/.test(g) ? g : null)
+    }
+
+    // Vendas perdidas (produto em falta) registradas pelas atendentes.
+    case 'faltas': {
+      const fim = hojeBelem(), de = ISO.test(q.get('de') ?? '') ? q.get('de')! : fim.slice(0, 8) + '01', ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : fim
+      try { return await relatorioFaltas(db, de, ate) } catch (e) { if (e instanceof FaltaErro) throw new DashError(e.message); throw e }
     }
 
     case 'meses':

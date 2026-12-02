@@ -1,0 +1,86 @@
+// Vendas perdidas: o que os clientes procuraram e a loja não tinha (registrado pelas atendentes no app /faltas),
+// quanto deixou de vender, quanto foi convertido para outro produto e por quem. Também define o código da loja.
+import { useState } from 'react'
+import { api, useApi } from '../api'
+import { brl, data, dec, int, pct } from '../format'
+import { ItemLink } from '../ProdutoPainel'
+import { Empty, ErrorState, Loading, PageHead, useParam } from '../ui'
+
+type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null }
+type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null }
+type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null }
+type Resp = { de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; atendentes: Atend[]; registros: Reg[] }
+
+const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
+const dh = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+function Pin({ definido, quando, onSalvou }: { definido: boolean; quando: string | null; onSalvou: () => void }) {
+  const [pin, setPin] = useState(''), [msg, setMsg] = useState<string | null>(null), [aberto, setAberto] = useState(!definido)
+  async function salvar() { setMsg(null); try { await api('dash/faltas-pin', { method: 'POST', body: JSON.stringify({ pin }) }); setPin(''); setAberto(false); setMsg('Código da loja salvo. Passe para as atendentes.'); onSalvou() } catch (e) { setMsg(e instanceof Error ? e.message : String(e)) } }
+  return (
+    <section className="aud-card section">
+      <h2>App das atendentes</h2>
+      <p className="hint">No celular da loja, abra <b>{location.origin}/faltas</b> e adicione à tela inicial. Na primeira vez a atendente digita o código da loja e escolhe o nome; o aparelho lembra.</p>
+      <p>{definido ? <>Código da loja definido{quando ? ` em ${data(quando)}` : ''}. </> : <b className="down">O código da loja ainda não foi definido: as atendentes não conseguem entrar. </b>}
+        {!aberto && <button type="button" className="ver-mais" onClick={() => setAberto(true)}>{definido ? 'trocar código' : 'definir código'}</button>}</p>
+      {aberto && <form className="meta-form" onSubmit={e => { e.preventDefault(); void salvar() }}>
+        <label className="sr-only" htmlFor="pin-loja">Código da loja (4 a 8 números)</label>
+        <input id="pin-loja" className="input" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="4 a 8 números" />
+        <button className="btn" disabled={pin.length < 4}>Salvar código</button>
+      </form>}
+      {msg && <p className="hint" role="status">{msg}</p>}
+    </section>
+  )
+}
+
+export default function VendasPerdidas() {
+  const [de, setDe] = useParam('de', hoje().slice(0, 8) + '01'), [ate, setAte] = useParam('ate', hoje())
+  const [aba, setAba] = useState<'produtos' | 'atendentes' | 'registros'>('produtos')
+  const { data: r, error, loading, reload } = useApi<Resp>(`dash/faltas?de=${de}&ate=${ate}`)
+  return (
+    <>
+      <PageHead section="VENDAS" title="Vendas perdidas">
+        O que os clientes vieram procurar e a loja não tinha, registrado pelas atendentes no app. Valor perdido = quantidade × preço de venda, quando não houve conversão para outro produto.
+      </PageHead>
+      <div className="controls">
+        <label className="pager-size">De<input className="input" type="date" value={de} onChange={e => setDe(e.target.value)} /></label>
+        <label className="pager-size">Até<input className="input" type="date" value={ate} onChange={e => setAte(e.target.value)} /></label>
+      </div>
+      {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={6} /> : (
+        <div aria-busy={loading || undefined}>
+          <div className="custos-kpis">
+            <div><span>Registros</span><b>{int(r.total.registros)}</b><small>{dec(r.total.unidades)} unidades procuradas{r.total.sem_cadastro ? ` · ${r.total.sem_cadastro} sem cadastro` : ''}</small></div>
+            <div><span>Deixou de vender</span><b className="down">{brl(r.total.perdido)}</b><small>sem conversão, a preço de venda</small></div>
+            <div><span>Conversão</span><b>{pct(r.total.conversao_pct)}</b><small>{int(r.total.convertidos)} convertidas · {brl(r.total.recuperado)} vendidos no lugar</small></div>
+          </div>
+          <div className="chips" role="group" aria-label="Ver por" style={{ margin: '12px 0' }}>
+            {([['produtos', 'Produtos mais procurados'], ['atendentes', 'Por atendente'], ['registros', 'Todos os registros']] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={aba === k} onClick={() => setAba(k)}>{n}</button>)}
+          </div>
+          {!r.registros.length ? <Empty>Nenhum registro no período.</Empty> : aba === 'produtos' ? (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Produtos mais procurados"><table>
+              <caption className="sr-only">Produtos mais procurados</caption>
+              <thead><tr><th>Produto</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Deixou de vender</th><th className="r">Convertidas</th><th className="r">Estoque hoje</th><th className="r">Último pedido</th></tr></thead>
+              <tbody>{r.produtos.map((p, i) => (
+                <tr key={i}><td className="wrap">{p.id ? <ItemLink id={p.id}>{p.descricao}</ItemLink> : <>{p.descricao}<small>não cadastrado no ERP</small></>}</td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td>
+                  <td className="r money">{brl(p.perdido)}</td><td className="r">{int(p.convertidos)}</td><td className="r">{p.estoque_atual === null ? '—' : dec(p.estoque_atual)}</td><td className="r">{data(p.ultima)}</td></tr>))}
+              </tbody></table></div>
+          ) : aba === 'atendentes' ? (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Por atendente"><table>
+              <caption className="sr-only">Registros por atendente</caption>
+              <thead><tr><th>Atendente</th><th className="r">Registros</th><th className="r">Convertidas</th><th className="r">Conversão</th><th className="r">Vendido no lugar</th><th className="r">Deixou de vender</th></tr></thead>
+              <tbody>{r.atendentes.map(a => <tr key={a.nome}><td>{a.nome}</td><td className="r">{int(a.registros)}</td><td className="r">{int(a.convertidos)}</td><td className="r">{pct(a.conversao_pct)}</td><td className="r money">{brl(a.recuperado)}</td><td className="r money">{brl(a.perdido)}</td></tr>)}</tbody>
+            </table></div>
+          ) : (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Todos os registros"><table>
+              <caption className="sr-only">Todos os registros</caption>
+              <thead><tr><th>Quando</th><th>Atendente</th><th>Procurou</th><th className="r">Qtd</th><th>Conversão</th><th className="r">Deixou de vender</th></tr></thead>
+              <tbody>{r.registros.map(x => <tr key={x.id}><td>{dh(x.criado_em)}</td><td className="wrap">{x.vendedora_nome}</td><td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.observacao && <small>{x.observacao}</small>}</td>
+                <td className="r">{dec(x.qtd)}</td><td className="wrap">{x.convertido ? <span className="pill good">Sim: {dec(x.conv_qtd)}× {x.conv_descricao}</span> : <span className="pill bad">Não</span>}</td><td className="r money">{x.perdido ? brl(x.perdido) : '—'}</td></tr>)}</tbody>
+            </table></div>
+          )}
+          <Pin definido={r.pin_definido} quando={r.pin_atualizado_em} onSalvou={reload} />
+        </div>
+      )}
+    </>
+  )
+}

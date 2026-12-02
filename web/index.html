@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
     <title>YUP Intelligence</title>
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="manifest" href="/manifest.webmanifest" id="manifesto" />
+    <script>if (location.pathname.indexOf('/faltas') === 0) { document.getElementById('manifesto').href = '/manifest-faltas.webmanifest'; document.title = 'Yup Vendas Perdidas' }</script>
     <meta name="theme-color" content="#1d1d1f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Yup Coletor" />
+    <meta name="apple-mobile-web-app-title" content="Yup" />
     <link rel="apple-touch-icon" href="/icone-192.png" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231D1D1F'/><circle cx='16' cy='16' r='7' fill='%2338B2BC'/></svg>" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

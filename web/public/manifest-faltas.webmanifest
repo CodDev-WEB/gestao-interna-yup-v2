@@ -1,0 +1,16 @@
+{
+  "name": "Yup Vendas Perdidas",
+  "short_name": "Yup Faltas",
+  "description": "Registro dos produtos que o cliente procurou e a loja não tinha.",
+  "start_url": "/faltas",
+  "scope": "/faltas",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f7",
+  "theme_color": "#0e7f88",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "/icone-faltas-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icone-faltas-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

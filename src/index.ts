@@ -20,6 +20,7 @@ import { estoqueInicialDevido, rodadaEstoqueInicial } from './estoqueInicial'
 import { salvarMeta } from './fechamento'
 import { ponteDevida, rodadaPonte } from './ponte'
 import { acaoPrateleira } from './prateleiras'
+import { definirPin, FaltaErro, rotaFaltas } from './faltas'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
@@ -166,6 +167,14 @@ export default {
         return json({ ok: true, access_token: session.access_token, refresh_token: session.refresh_token, expires_in: session.expires_in, user: session.user })
       }
 
+      // App das atendentes (vendas perdidas): acesso próprio pelo código da loja, sem o login do sistema.
+      if (url.pathname.startsWith('/api/faltas/')) {
+        try {
+          const b = req.method === 'POST' ? await body(req) : {}
+          return json(await rotaFaltas(env, new Supabase(env), req.method, url.pathname.slice('/api/faltas/'.length), url, b, req.headers.get('X-Faltas-Token')))
+        } catch (e) { if (e instanceof FaltaErro) return json({ ok: false, error: e.message }, e.status); throw e }
+      }
+
       const auth = await authorize(req, env)
       if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status)
 
@@ -202,6 +211,10 @@ export default {
       if (req.method === 'POST' && url.pathname.startsWith('/api/dash/prateleiras/')) {
         try { return json(await acaoPrateleira(new Supabase(env), url.pathname.slice('/api/dash/prateleiras/'.length), await body(req), String(auth.who ?? ''))) }
         catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+      }
+      if (route === 'POST /api/dash/faltas-pin') {
+        try { return json(await definirPin(new Supabase(env), (await body(req)).pin, String(auth.who ?? ''))) }
+        catch (e) { if (e instanceof FaltaErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/secoes') {
         try { return json(await salvarSecao(new Supabase(env), await body(req))) }

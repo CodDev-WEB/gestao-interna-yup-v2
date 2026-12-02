@@ -1,0 +1,162 @@
+// App das atendentes: registro de vendas perdidas (produto em falta). Tela própria, com acesso pelo código da loja;
+// o aparelho guarda o nome da atendente (não precisa escolher de novo). Fluxo: procura o produto (nome, código ou
+// código de barras) → quantidade que o cliente queria → conversão realizada? Se sim, o produto que levou no lugar.
+import { useEffect, useRef, useState } from 'react'
+
+const CHAVE = 'yup.faltas'
+type Sessao = { token: string; nome: string; dispositivo: string }
+type Prod = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | null; preco: number | null }
+type Reg = { id: number; criado_em: string; descricao: string; qtd: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null }
+
+const ler = (): Sessao | null => { try { const v = localStorage.getItem(CHAVE); return v ? JSON.parse(v) as Sessao : null } catch { return null } }
+const gravar = (s: Sessao | null) => { try { if (s) localStorage.setItem(CHAVE, JSON.stringify(s)); else localStorage.removeItem(CHAVE) } catch { /* sem storage */ } }
+const brl = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
+const num = (v: number | null) => (v === null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 3 }))
+const hora = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Belem' })
+
+async function chamar<T>(rota: string, s: Sessao | null, corpo?: object): Promise<T> {
+  const r = await fetch(`/api/faltas/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(s ? { 'X-Faltas-Token': s.token } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined })
+  const j = await r.json().catch(() => ({})) as T & { ok?: boolean; error?: string }
+  if (!r.ok) { const e = new Error(j.error ?? `Erro ${r.status}`) as Error & { status?: number }; e.status = r.status; throw e }
+  return j
+}
+
+function Entrar({ onEntrou }: { onEntrou: (s: Sessao) => void }) {
+  const [pin, setPin] = useState(''), [lista, setLista] = useState<{ id: number; nome: string }[] | null>(null), [filtro, setFiltro] = useState(''), [erro, setErro] = useState<string | null>(null), [ocupado, setOcupado] = useState(false)
+  async function acesso() { setErro(null); setOcupado(true); try { const r = await chamar<{ atendentes: { id: number; nome: string }[] }>('acesso', null, { pin }); setLista(r.atendentes) } catch (e) { setErro((e as Error).message) } finally { setOcupado(false) } }
+  async function escolher(id: number) {
+    setErro(null); setOcupado(true)
+    const dispositivo = (() => { try { return localStorage.getItem('yup.dispositivo') || crypto.randomUUID() } catch { return crypto.randomUUID() } })()
+    try { localStorage.setItem('yup.dispositivo', dispositivo) } catch { /* */ }
+    try { const r = await chamar<{ token: string; nome: string }>('entrar', null, { pin, vendedora_id: id, dispositivo }); const s = { token: r.token, nome: r.nome, dispositivo }; gravar(s); onEntrou(s) }
+    catch (e) { setErro((e as Error).message) } finally { setOcupado(false) }
+  }
+  return (
+    <div className="vp-card">
+      {!lista ? (
+        <form onSubmit={e => { e.preventDefault(); void acesso() }} className="vp-form">
+          <h1>Vendas perdidas</h1>
+          <p className="vp-hint">Digite o código da loja. Só na primeira vez neste aparelho.</p>
+          <label className="vp-campo">Código da loja<input className="vp-input vp-pin" type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} autoFocus /></label>
+          <button className="vp-btn" disabled={ocupado || pin.length < 4}>{ocupado ? 'Conferindo…' : 'Continuar'}</button>
+        </form>
+      ) : (
+        <div className="vp-form">
+          <h1>Quem é você?</h1>
+          <p className="vp-hint">Toque no seu nome. O aparelho vai lembrar.</p>
+          <input className="vp-input" placeholder="Filtrar nome" value={filtro} onChange={e => setFiltro(e.target.value)} aria-label="Filtrar nome" />
+          <div className="vp-nomes">{lista.filter(a => a.nome.toLowerCase().includes(filtro.toLowerCase())).map(a => <button key={a.id} type="button" className="vp-nome" disabled={ocupado} onClick={() => void escolher(a.id)}>{a.nome}</button>)}</div>
+        </div>
+      )}
+      {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
+    </div>
+  )
+}
+
+function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: string; onEscolher: (p: Prod | { livre: string }) => void; permitirLivre?: boolean }) {
+  const [q, setQ] = useState(''), [rows, setRows] = useState<Prod[] | null>(null), [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const t = q.trim(); if (t.length < 2) { setRows(null); return }
+    const id = setTimeout(async () => { setBusy(true); try { setRows((await chamar<{ rows: Prod[] }>(`produtos?busca=${encodeURIComponent(t)}`, s)).rows) } catch { setRows([]) } finally { setBusy(false) } }, 300)
+    return () => clearTimeout(id)
+  }, [q, s])
+  return (
+    <div className="vp-busca">
+      <label className="vp-campo">{rotulo}<input className="vp-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Nome, código ou código de barras" autoComplete="off" /></label>
+      {busy && <p className="vp-hint">Procurando…</p>}
+      {rows && (
+        <ul className="vp-lista">
+          {rows.map(p => (
+            <li key={p.idmercadoriavariacao}><button type="button" onClick={() => { onEscolher(p); setQ(''); setRows(null) }}>
+              <b>{p.descricao}</b><small>cód. {p.idmercadoriavariacao}{p.codigobarras ? ` · ${p.codigobarras}` : ''} · estoque {num(p.estoque_atual)}{p.preco ? ` · ${brl(p.preco)}` : ''}</small>
+            </button></li>
+          ))}
+          {!rows.length && <li className="vp-hint">Nada encontrado.</li>}
+          {permitirLivre && q.trim().length >= 3 && <li><button type="button" className="vp-livre" onClick={() => { onEscolher({ livre: q.trim().toUpperCase() }); setQ(''); setRows(null) }}>Não está na lista: registrar “{q.trim().toUpperCase()}”</button></li>}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function Qtd({ v, set }: { v: number; set: (n: number) => void }) {
+  return (
+    <div className="vp-qtd" role="group" aria-label="Quantidade">
+      <button type="button" onClick={() => set(Math.max(1, v - 1))} aria-label="Menos">−</button>
+      <input className="vp-input" inputMode="numeric" value={v} onChange={e => set(Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1))} aria-label="Quantidade" />
+      <button type="button" onClick={() => set(v + 1)} aria-label="Mais">+</button>
+    </div>
+  )
+}
+
+type Escolha = Prod | { livre: string } | null
+const nomeDe = (p: Escolha) => (!p ? '' : 'livre' in p ? p.livre : p.descricao ?? `Item ${p.idmercadoriavariacao}`)
+
+export default function Faltas() {
+  const [s, setS] = useState<Sessao | null>(ler)
+  const [prod, setProd] = useState<Escolha>(null), [qtd, setQtd] = useState(1), [conv, setConv] = useState<boolean | null>(null)
+  const [cprod, setCprod] = useState<Prod | null>(null), [cqtd, setCqtd] = useState(1), [obs, setObs] = useState('')
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [salvando, setSalvando] = useState(false)
+  const [hoje, setHoje] = useState<{ minhas: Reg[]; total_loja: number } | null>(null)
+  const topo = useRef<HTMLDivElement>(null)
+  const sair = () => { gravar(null); setS(null) }
+  async function carregar(x = s) { if (!x) return; try { setHoje(await chamar('hoje', x)) } catch (e) { if ((e as { status?: number }).status === 401) sair() } }
+  useEffect(() => { void carregar() }, [s]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!s) return <div className="vp"><Entrar onEntrou={setS} /></div>
+
+  const limpar = () => { setProd(null); setQtd(1); setConv(null); setCprod(null); setCqtd(1); setObs('') }
+  async function registrar() {
+    setMsg(null)
+    if (!prod) { setMsg({ ok: false, t: 'Escolha o produto que o cliente procurou.' }); return }
+    if (conv === null) { setMsg({ ok: false, t: 'Responda: a conversão foi realizada?' }); return }
+    if (conv && !cprod) { setMsg({ ok: false, t: 'Escolha o produto que o cliente levou no lugar.' }); return }
+    setSalvando(true)
+    try {
+      await chamar('registrar', s, { idmercadoriavariacao: prod && !('livre' in prod) ? prod.idmercadoriavariacao : null, descricao: nomeDe(prod), qtd, convertido: conv,
+        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv ? cprod?.descricao : null, conv_qtd: conv ? cqtd : null, observacao: obs })
+      setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${cprod?.descricao}` : ''}` })
+      try { navigator.vibrate?.(60) } catch { /* */ }
+      limpar(); void carregar(); topo.current?.scrollIntoView({ behavior: 'smooth' })
+    } catch (e) { setMsg({ ok: false, t: (e as Error).message }); if ((e as { status?: number }).status === 401) sair() } finally { setSalvando(false) }
+  }
+  async function apagar(r: Reg) { if (!confirm(`Apagar o registro de ${r.descricao}?`)) return; try { await chamar('apagar', s, { id: r.id }); void carregar() } catch (e) { setMsg({ ok: false, t: (e as Error).message }) } }
+
+  return (
+    <div className="vp" ref={topo}>
+      <header className="vp-topo"><div><small>Vendas perdidas</small><b>{s.nome}</b></div><button type="button" className="vp-link" onClick={() => { if (confirm('Trocar a atendente deste aparelho? Vai pedir o código da loja de novo.')) sair() }}>Trocar atendente</button></header>
+      {msg && <p className={`vp-msg ${msg.ok ? 'ok' : 'erro'}`} role="status">{msg.ok ? '✔ ' : ''}{msg.t}</p>}
+      <form className="vp-card vp-form" onSubmit={e => { e.preventDefault(); void registrar() }}>
+        <h1>Produto em falta</h1>
+        {!prod ? <Busca s={s} rotulo="1. Produto que o cliente procurou" onEscolher={setProd} permitirLivre /> : (
+          <div className="vp-escolhido"><span><small>Cliente procurou</small><b>{nomeDe(prod)}</b>{'livre' in prod ? <small>produto não cadastrado</small> : <small>cód. {prod.idmercadoriavariacao} · estoque {num(prod.estoque_atual)}{prod.preco ? ` · ${brl(prod.preco)}` : ''}</small>}</span><button type="button" className="vp-link" onClick={() => setProd(null)}>trocar</button></div>
+        )}
+        <div className="vp-campo">2. Quantidade que o cliente queria<Qtd v={qtd} set={setQtd} /></div>
+        <div className="vp-campo">3. Conversão realizada?
+          <div className="vp-simnao" role="group" aria-label="Conversão realizada?">
+            <button type="button" aria-pressed={conv === true} onClick={() => setConv(true)}>Sim</button>
+            <button type="button" aria-pressed={conv === false} onClick={() => { setConv(false); setCprod(null) }}>Não</button>
+          </div>
+        </div>
+        {conv && (
+          <div className="vp-conv">
+            {!cprod ? <Busca s={s} rotulo="Produto que o cliente levou no lugar" onEscolher={p => { if (!('livre' in p)) setCprod(p) }} /> : (
+              <div className="vp-escolhido"><span><small>Levou no lugar</small><b>{cprod.descricao}</b><small>cód. {cprod.idmercadoriavariacao}{cprod.preco ? ` · ${brl(cprod.preco)}` : ''}</small></span><button type="button" className="vp-link" onClick={() => setCprod(null)}>trocar</button></div>
+            )}
+            <div className="vp-campo">Quantidade que levou<Qtd v={cqtd} set={setCqtd} /></div>
+          </div>
+        )}
+        <label className="vp-campo">Observação (opcional)<input className="vp-input" value={obs} onChange={e => setObs(e.target.value)} placeholder="Ex.: cliente volta semana que vem" /></label>
+        <button className="vp-btn" disabled={salvando}>{salvando ? 'Registrando…' : 'Registrar'}</button>
+      </form>
+      <section className="vp-card">
+        <h2>Seus registros de hoje {hoje ? `(${hoje.minhas.length})` : ''}</h2>
+        {hoje && <p className="vp-hint">Loja hoje: {hoje.total_loja} {hoje.total_loja === 1 ? 'registro' : 'registros'}</p>}
+        {!hoje ? <p className="vp-hint">Carregando…</p> : !hoje.minhas.length ? <p className="vp-hint">Nenhum registro hoje.</p> : (
+          <ul className="vp-regs">{hoje.minhas.map(r => (
+            <li key={r.id}><div><b>{r.qtd}× {r.descricao}</b><small>{hora(r.criado_em)} · {r.convertido ? `convertido: ${r.conv_qtd}× ${r.conv_descricao}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
