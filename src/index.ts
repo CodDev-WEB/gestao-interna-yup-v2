@@ -465,6 +465,23 @@ export default {
       return
     }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
+    if ((await db.count('sync_runs', 'dataset=eq.erp_prazo_volume').catch(() => 1)) === 0) {
+      ctx.waitUntil((async () => {
+        const inicio = new Date().toISOString(), erp = new ErpClient(env), out: Record<string, unknown> = {}
+        const base = `FROM documento d JOIN documento_pagamento p ON p._iddocumento = d._iddocumento AND p.idpagamento = 4 WHERE d.idempresa = 1 AND d.status = 'E' AND d.tipomovimento = 'S'`
+        const qs: Record<string, string> = {
+          nov: `SELECT count(DISTINCT d._iddocumento) AS docs, count(DISTINCT d.idpessoa) AS pessoas, sum(p.valor) AS valor, count(*) AS linhas ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01'`,
+          nov_pessoa_dia: `SELECT count(*) AS n FROM (SELECT d.idpessoa, CAST(d.datahora AS DATE) AS dia ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01' GROUP BY d.idpessoa, CAST(d.datahora AS DATE)) x`,
+          abertas: `SELECT count(*) AS parcelas, count(DISTINCT d._iddocumento) AS docs, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor, min(pa.dtvencimento) AS venc_min, min(d.datahora) AS compra_min ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P'`,
+          abertas_ano: `SELECT EXTRACT(YEAR FROM d.datahora) AS ano, count(*) AS parcelas, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P' GROUP BY EXTRACT(YEAR FROM d.datahora) ORDER BY 1`,
+          sem_parcela_nov: `SELECT count(*) AS n, sum(p.valor) AS valor ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01' AND NOT EXISTS (SELECT 1 FROM documento_parcela pa WHERE pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia)`,
+          pessoa_cols: `SELECT * FROM pessoa WHERE _idpessoa = 648`,
+        }
+        for (const [k, sql] of Object.entries(qs)) { try { out[k] = (await erp.page(sql, 0)).rows } catch (e) { out[k] = String(e) } }
+        await db.insertMinimal('sync_runs', { dataset: 'erp_prazo_volume', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: out })
+      })().catch(e => console.error('volume prazo falhou', e)))
+      return
+    }
     if ((await db.count('sync_runs', 'dataset=eq.erp_prazo').catch(() => 1)) === 0) {
       ctx.waitUntil((async () => {
         const inicio = new Date().toISOString(), erp = new ErpClient(env)
