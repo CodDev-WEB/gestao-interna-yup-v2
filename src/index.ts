@@ -13,6 +13,7 @@ import { PostgrestStore } from './sync/store'
 import { dash, DashError, salvarContagem, salvarRegraNcm, salvarSecao, salvarSetorComercial } from './dash'
 import { diagnosticar, diagnosticarVarios, lerErro } from './sync/diagnostico'
 import { comprasPrazo, PrazoErro } from './prazo'
+import { extratoCliente, ExtratoErro } from './extrato'
 import { descobrirTributos, descobrirAuditoriaDocs, descobrirAutoria, descobrirCaixa, descobrirColunas, descobrirPrazo, descobrirUsuarios } from './erp/descoberta'
 import { auditarEGravar } from './auditoria'
 import { limparOutrasEmpresas } from './limpeza'
@@ -188,12 +189,14 @@ export default {
         if (cacheavel && url.searchParams.get('novo') !== '1') { const c = await caches.default.match(chave).catch(() => undefined); if (c) return c }
         try {
           // Compras a prazo da equipe: lidas direto do ERP (a baixa das parcelas muda todo dia); 5 min de cache.
-          const dados = rota === 'compras-prazo' ? await comprasPrazo(new ErpClient(env), new Supabase(env), url.searchParams) : await dash(rota, url.searchParams, new Supabase(env))
+          const dados = rota === 'compras-prazo' ? await comprasPrazo(new ErpClient(env), new Supabase(env), url.searchParams)
+            : rota === 'cliente-extrato' ? await extratoCliente(new ErpClient(env), new Supabase(env), url.searchParams)
+            : await dash(rota, url.searchParams, new Supabase(env))
           const resp = json(dados)
           if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', rota === 'compras-prazo' ? 'max-age=300' : 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
           return resp
         }
-        catch (e) { if (e instanceof DashError || e instanceof PrazoErro) throw new BadRequest(e.message); throw e }
+        catch (e) { if (e instanceof DashError || e instanceof PrazoErro || e instanceof ExtratoErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/ncm-regras') {
         try { return json(await salvarRegraNcm(new Supabase(env), await body(req))) }
@@ -459,6 +462,18 @@ export default {
         const resultados = await descobrirUsuarios(erp)
         await db.insertMinimal('sync_runs', { dataset: 'erp_usuarios2', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: resultados })
       })().catch(e => console.error('descoberta de usuários falhou', e)))
+      return
+    }
+    // Verificação única (temporária) do extrato do cliente contra o ERP: grava só o resultado.
+    if ((await db.count('sync_runs', 'dataset=eq.erp_extrato_teste').catch(() => 1)) === 0) {
+      ctx.waitUntil((async () => {
+        const inicio = new Date().toISOString(), erp = new ErpClient(env)
+        let details: Record<string, unknown> = {}, status = 'ok', error: string | null = null
+        try {
+          for (const [nome, id] of [['prazo', '11461'], ['comum', '648']] as const) details[nome] = await extratoCliente(erp, db, new URLSearchParams({ id, de: '2026-11-01', ate: '2026-11-30' }))
+        } catch (e) { status = 'error'; error = String(e instanceof Error ? e.message : e).slice(0, 500) }
+        await db.insertMinimal('sync_runs', { dataset: 'erp_extrato_teste', mode: 'descoberta', status, started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error, details })
+      })().catch(e => console.error('teste do extrato falhou', e)))
       return
     }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).

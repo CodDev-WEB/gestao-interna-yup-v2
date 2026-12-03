@@ -9,6 +9,7 @@ import { brl, brlCurto, data as fmtData, dec, int, mes, pct } from './format'
 import { SETOR_COR } from './labels'
 import { ItemLink } from './ProdutoPainel'
 import { Empty, ErrorState, Loading, Metric, Tabs } from './ui'
+import ExtratoCliente from './ExtratoCliente'
 
 type Item = { id: number; nome: string | null; setor: string | null; qtd: number; valor: number; vezes: number; margem_pct: number | null; primeira: string; ultima: string; dias_sem_comprar: number; intervalo_dias: number | null; proxima_prevista: string | null; qtd_por_compra: number; status: 'em_dia' | 'atrasado' | 'parou' | 'eventual' }
 type Ficha = {
@@ -27,7 +28,7 @@ type Ficha = {
   compras: { iddocumento: number; data: string; datahora: string; valor: number; itens: number; desconto: number; vendedor: string | null }[]
   sugestoes: { tipo: 'alta' | 'media' | 'info'; texto: string; item?: number }[]
 }
-type Aba = 'geral' | 'itens' | 'meses' | 'mes' | 'compras'
+type Aba = 'geral' | 'itens' | 'meses' | 'mes' | 'compras' | 'extrato'
 type MesCliente = { mes: string; de: string; ate: string; totais: { qtd?: number; bruto?: number; desconto?: number; liquido?: number; lucro?: number; documentos?: number }; produtos: { id: number; nome: string; qtd: number; bruto: number; desconto: number; liquido: number; lucro: number; compras: number; dias: string[] }[] }
 
 const RISCO = {
@@ -290,6 +291,7 @@ export default function ClientePainel() {
                   { id: 'meses', label: 'Mês a mês' },
                   { id: 'mes', label: 'Produtos do mês' },
                   { id: 'compras', label: 'Compras' },
+                  { id: 'extrato', label: 'Extrato (exportar)' },
                 ]} />
               </div>
               {aba === 'geral' && <Geral f={atual} />}
@@ -297,6 +299,7 @@ export default function ClientePainel() {
               {aba === 'meses' && <Meses f={atual} abrirMes={m => { setMesSel(m); setAba('mes') }} />}
               {aba === 'mes' && <ProdutosDoMes f={atual} mesSel={mesSel} setMesSel={setMesSel} />}
               {aba === 'compras' && <Compras f={atual} />}
+              {aba === 'extrato' && <ExtratoCliente id={atual.cliente.id} />}
             </>
           )}
         </div>
