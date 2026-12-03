@@ -9,6 +9,7 @@ import { useApi } from '../api'
 import { brl, data as fmtData, dec, int, mes as fmtMes, pct } from '../format'
 import { ItemLink } from '../ProdutoPainel'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs } from '../ui'
+import ComprasPrazo from '../ComprasPrazo'
 
 type V = {
   id: number; nome: string; vendas: number; itens: number; qtd: number; bruto: number; desconto: number; liquido: number; custo: number; lucro: number
@@ -53,7 +54,8 @@ export default function Vendedoras() {
   const de = sp.get('de') ?? de0, ate = sp.get('ate') ?? ate0
   const empresa = sp.get('empresa') ?? ''
   const set = (k: Record<string, string | null>) => setSp(prev => { const n = new URLSearchParams(prev); for (const [a, b] of Object.entries(k)) b === null ? n.delete(a) : n.set(a, b); return n }, { replace: true })
-  const { data: r, error, loading, reload } = useApi<Resp>(`dash/vendedoras?de=${de}&ate=${ate}${empresa ? `&empresa=${empresa}` : ''}`)
+  const aba = sp.get('aba') === 'prazo' ? 'prazo' : 'vendas'
+  const { data: r, error, loading, reload } = useApi<Resp>(aba === 'prazo' ? null : `dash/vendedoras?de=${de}&ate=${ate}${empresa ? `&empresa=${empresa}` : ''}`)
   const lista = r?.vendedoras ?? []
   const equipe = lista.filter(v => v.id !== 0)
   const tot = {
@@ -65,8 +67,9 @@ export default function Vendedoras() {
 
   return (
     <>
-      <PageHead section="Equipe" title="Vendedoras">
-        O que cada vendedora vendeu, quanto voltou em devolução e o que ela mesma comprou na loja. Valores ao centavo, pelos mesmos critérios do resto do sistema.
+      <PageHead section="Equipe" title="Vendedoras"
+        tabs={<Tabs abas label="Visão" value={aba} onChange={v => set({ aba: v === 'prazo' ? 'prazo' : null, vendedora: null, pessoa: null, situacao: null })} options={[{ id: 'vendas', label: 'Vendas' }, { id: 'prazo', label: 'Compras a prazo' }]} />}>
+        O que cada vendedora vendeu, quanto voltou em devolução e o que ela mesma comprou na loja. Na aba Compras a prazo, o que a equipe comprou para pagar depois, o que já pagou e o saldo devedor de hoje. Valores ao centavo.
       </PageHead>
       <div className="toolbar">
         <Tabs label="Período" value={sp.get('de') ? 'livre' : p} onChange={v => set({ periodo: v, de: null, ate: null })} options={PERIODOS} />
@@ -75,7 +78,7 @@ export default function Vendedoras() {
         <label className="field-inline">De <input className="input" type="date" value={de} max={ate} onChange={e => e.target.value && set({ de: e.target.value, ate })} /></label>
         <label className="field-inline">Até <input className="input" type="date" value={ate} min={de} onChange={e => e.target.value && set({ de, ate: e.target.value })} /></label>
       </div>
-      {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={8} /> : (
+      {aba === 'prazo' ? <ComprasPrazo de={de} ate={ate} /> : error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading rows={8} /> : (
         <div aria-busy={loading || undefined}>
           <div className="metrics">
             <Metric icon={<BadgeDollarSign size={18} />} tone="gold" label="Vendido (líquido)" value={brl(tot.liquido)} detail={`${int(tot.vendas)} vendas, ${int(tot.itens)} itens`} />
@@ -130,7 +133,7 @@ export default function Vendedoras() {
           <p className="hint">Líquido = bruto − desconto + acréscimo, item a item, como no ERP. Uma venda com itens de duas vendedoras aparece na linha de cada uma, mas no total conta uma vez só. "Comprou" são vendas em que o cliente é a própria vendedora.</p>
         </div>
       )}
-      <FichaVendedora de={de} ate={ate} />
+      {aba === 'vendas' && <FichaVendedora de={de} ate={ate} />}
     </>
   )
 }

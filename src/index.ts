@@ -12,6 +12,7 @@ import { runSync, type SyncOptions } from './sync/engine'
 import { PostgrestStore } from './sync/store'
 import { dash, DashError, salvarContagem, salvarRegraNcm, salvarSecao, salvarSetorComercial } from './dash'
 import { diagnosticar, diagnosticarVarios, lerErro } from './sync/diagnostico'
+import { comprasPrazo, PrazoErro } from './prazo'
 import { descobrirTributos, descobrirAuditoriaDocs, descobrirAutoria, descobrirCaixa, descobrirColunas, descobrirPrazo, descobrirUsuarios } from './erp/descoberta'
 import { auditarEGravar } from './auditoria'
 import { limparOutrasEmpresas } from './limpeza'
@@ -182,15 +183,17 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/dash/')) {
         const rota = url.pathname.slice('/api/dash/'.length)
         // Mix e demanda junta o ano inteiro (vários segundos): fica pronto por 30 min no cache do Worker.
-        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes' || rota === 'fechamento' || rota === 'mapa-loja'
+        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes' || rota === 'fechamento' || rota === 'mapa-loja' || rota === 'compras-prazo'
         const chave = new Request(`https://cache.yup.internal/${rota}?${url.searchParams}`)
         if (cacheavel && url.searchParams.get('novo') !== '1') { const c = await caches.default.match(chave).catch(() => undefined); if (c) return c }
         try {
-          const resp = json(await dash(rota, url.searchParams, new Supabase(env)))
-          if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
+          // Compras a prazo da equipe: lidas direto do ERP (a baixa das parcelas muda todo dia); 5 min de cache.
+          const dados = rota === 'compras-prazo' ? await comprasPrazo(new ErpClient(env), new Supabase(env), url.searchParams) : await dash(rota, url.searchParams, new Supabase(env))
+          const resp = json(dados)
+          if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', rota === 'compras-prazo' ? 'max-age=300' : 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
           return resp
         }
-        catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+        catch (e) { if (e instanceof DashError || e instanceof PrazoErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/ncm-regras') {
         try { return json(await salvarRegraNcm(new Supabase(env), await body(req))) }
@@ -456,6 +459,19 @@ export default {
         const resultados = await descobrirUsuarios(erp)
         await db.insertMinimal('sync_runs', { dataset: 'erp_usuarios2', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: resultados })
       })().catch(e => console.error('descoberta de usuários falhou', e)))
+      return
+    }
+    // Verificação única (temporária) do relatório de compras a prazo contra o ERP: grava só o resumo.
+    if ((await db.count('sync_runs', 'dataset=eq.erp_prazo_teste').catch(() => 1)) === 0) {
+      ctx.waitUntil((async () => {
+        const inicio = new Date().toISOString(), erp = new ErpClient(env)
+        let details: Record<string, unknown>, status = 'ok', error: string | null = null
+        try {
+          const r = await comprasPrazo(erp, db, new URLSearchParams({ de: '2026-11-01', ate: '2026-11-30' }))
+          details = { resumo: r.resumo, pessoas: r.pessoas, vencimentos: r.vencimentos, compras: r.compras.length, exemplos: r.compras.slice(0, 4) }
+        } catch (e) { status = 'error'; error = String(e instanceof Error ? e.message : e).slice(0, 500); details = {} }
+        await db.insertMinimal('sync_runs', { dataset: 'erp_prazo_teste', mode: 'descoberta', status, started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error, details })
+      })().catch(e => console.error('teste de prazo falhou', e)))
       return
     }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
