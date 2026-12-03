@@ -1,5 +1,5 @@
 // Exportação para Excel (.xlsx) e PDF. As bibliotecas só carregam quando alguém clica em baixar.
-import logoUrl from './assets/logo-yupee.png'
+import logoUrl from './assets/logo-yup.png'
 
 // Valores em reais vão para o Excel como número com formato de moeda (somáveis), não como texto.
 

@@ -1396,3 +1396,8 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-sug > small { color: var(--muted); }
 .vp-sug-acoes { display: grid; gap: 4px; }
 .vp-busca { display: grid; gap: 8px; }
+.vp-logo { height: 34px; width: auto; flex: none; }
+.vp-topo > div { flex: 1; min-width: 0; }
+.vp-logo-grande { height: 64px; width: auto; justify-self: start; }
+.coletor-marca { display: flex; align-items: center; gap: 8px; }
+.coletor-marca img { height: 26px; width: auto; }

@@ -2,6 +2,7 @@
 // o aparelho guarda o nome da atendente (não precisa escolher de novo). Fluxo: procura o produto (nome, código ou
 // código de barras) → quantidade que o cliente queria → conversão realizada? Se sim, o produto que levou no lugar.
 import { useEffect, useRef, useState } from 'react'
+import logo from '../assets/logo-yup.png'
 
 const CHAVE = 'yup.faltas'
 type Sessao = { token: string; nome: string; dispositivo: string }
@@ -53,6 +54,7 @@ function Entrar({ onEntrou }: { onEntrou: (s: Sessao) => void }) {
     <div className="vp-card">
       {!lista ? (
         <form onSubmit={e => { e.preventDefault(); void acesso() }} className="vp-form">
+          <img className="vp-logo-grande" src={logo} alt="Yup Petstore" />
           <h1>Vendas perdidas</h1>
           <p className="vp-hint">Digite o código da loja. Só na primeira vez neste aparelho.</p>
           <label className="vp-campo">Código da loja<input className="vp-input vp-pin" type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} autoFocus /></label>
@@ -166,7 +168,7 @@ export default function Faltas() {
 
   return (
     <div className="vp" ref={topo}>
-      <header className="vp-topo"><div><small>VENDAS PERDIDAS</small><b>{up(s.nome)}</b></div><button type="button" className="vp-link" onClick={() => { if (confirm('Trocar a atendente deste aparelho? Vai pedir o código da loja de novo.')) sair() }}>Trocar atendente</button></header>
+      <header className="vp-topo"><img className="vp-logo" src={logo} alt="Yup Petstore" /><div><small>VENDAS PERDIDAS</small><b>{up(s.nome)}</b></div><button type="button" className="vp-link" onClick={() => { if (confirm('Trocar a atendente deste aparelho? Vai pedir o código da loja de novo.')) sair() }}>Trocar atendente</button></header>
       {msg && <p className={`vp-msg ${msg.ok ? 'ok' : 'erro'}`} role="status">{msg.ok ? '✔ ' : ''}{msg.t}</p>}
       <form className="vp-card vp-form" onSubmit={e => { e.preventDefault(); void registrar() }}>
         <h1>Produto em falta</h1>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { AlertCircle, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Info, RotateCw, Search } from 'lucide-react'
-import logo from './assets/logo-yupee.png'
+import logo from './assets/logo-yup.png'
 import { ExportarPagina } from './Exportar'
 import { paginaAtual } from './nav'
 

@@ -8,6 +8,7 @@ import { dec } from '../format'
 import { BLOCOS, CODIGOS, ILHAS, UNICOS, ZONAS } from '../mapaLayout'
 import { gerarPrateleiras } from '../Prateleiras'
 import { useParam, useParamsSet } from '../ui'
+import logo from '../assets/logo-yup.png'
 
 const LeitorCodigo = lazy(() => import('../LeitorCodigo'))
 
@@ -88,7 +89,7 @@ export default function Coletor() {
   return (
     <div className="coletor">
       <header className="coletor-topo">
-        <Link to="/loja" className="ver-mais">← Mapa</Link><b>Coletor de prateleiras</b><button type="button" className="ver-mais" onClick={logout}>Sair</button>
+        <Link to="/loja" className="ver-mais">← Mapa</Link><b className="coletor-marca"><img src={logo} alt="" />Coletor de prateleiras</b><button type="button" className="ver-mais" onClick={logout}>Sair</button>
       </header>
 
       <label className="coletor-campo">Gôndola / módulo
