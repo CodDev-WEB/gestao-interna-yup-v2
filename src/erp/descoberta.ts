@@ -133,3 +133,45 @@ export async function descobrirTributos(erp: ErpClient) {
   await tentar('perfil_estadual_exemplo', 'SELECT t._idperfil, t._idnaturezaoperacao, t._uforigem, t._ufdestino, t.cst, t.pericms, t.pericmsst, t.permva, t.perreducaoicms, t.idmodalidadeicmsst FROM perfil_tributario_estadual t ORDER BY 1, 2', 100)
   return r
 }
+
+/**
+ * Onde o ERP guarda como cada venda foi paga (forma de pagamento, parcelas, contas a receber), para o relatório de
+ * compras a prazo das vendedoras. Só leitura: lista as tabelas candidatas (uma linha por tabela, em páginas), o
+ * cadastro de formas de pagamento e, nas tabelas ligadas a documento, as linhas de alguns documentos de exemplo
+ * (compras recentes feitas pela equipe), sempre sem colunas sensíveis.
+ */
+export async function descobrirPrazo(erp: ErpClient, docs: number[]) {
+  const r: Record<string, unknown> = {}
+  const padroes = ['%pagamento%', '%parcela%', '%receber%', '%titulo%', '%financeiro%', '%duplicata%', '%crediario%', '%carne%', '%conta%', '%prazo%', '%condicao%', '%recebimento%', '%convenio%']
+  const sql = `SELECT table_name, string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) AS colunas FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND (${padroes.map(p => `table_name ILIKE '${p}'`).join(' OR ')}) AND table_name NOT ILIKE '%selecao%' AND table_name NOT ILIKE 'config%' GROUP BY table_name ORDER BY table_name`
+  const tabelas: Record<string, string[]> = {}
+  try {
+    assertReadOnly(sql)
+    for (let off = 0; off < 600; off += erp.pageSize) {
+      const { rows } = await erp.page(sql, off)
+      for (const l of rows as { table_name: string; colunas: string }[]) tabelas[l.table_name] = String(l.colunas ?? '').split(',')
+      if (rows.length < erp.pageSize) break
+    }
+  } catch (e) { r.erro_tabelas = String(e instanceof Error ? e.message : e).slice(0, 300) }
+  r.tabelas = tabelas
+  const ids = docs.filter(n => Number.isInteger(n) && n > 0).slice(0, 25)
+  const exemplos: Record<string, unknown> = {}
+  // Primeiro o cadastro de formas de pagamento, depois as tabelas que apontam para o documento.
+  const nomes = Object.keys(tabelas).filter(t => /^[a-z0-9_]+$/.test(t))
+  const cadastro = nomes.filter(t => /^(pagamento|forma_?pagamento|condicao_?pagamento|tipo_?pagamento)$/.test(t))
+  const comDoc = nomes.filter(t => tabelas[t].some(c => /^_?iddocumento:/.test(c)) && !cadastro.includes(t))
+  for (const t of [...cadastro, ...comDoc].slice(0, 30)) {
+    const cols = tabelas[t].map(c => c.split(':')[0]).filter(c => /^[a-z0-9_]+$/.test(c) && !SENSIVEL.test(c))
+    if (!cols.length) continue
+    const colDoc = tabelas[t].map(c => c.split(':')[0]).find(c => /^_?iddocumento$/.test(c))
+    const where = colDoc && ids.length ? ` WHERE t.${colDoc} IN (${ids.join(',')})` : ''
+    const q = `SELECT ${cols.map(c => `t.${c}`).join(', ')} FROM ${t} t${where} ORDER BY 1 DESC`
+    try {
+      assertReadOnly(q)
+      exemplos[t] = (await erp.page(q, 0, cadastro.includes(t) ? 100 : 40)).rows.map(l => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 60) : v])))
+    } catch (e) { exemplos[t] = { erro: String(e instanceof Error ? e.message : e).slice(0, 200) } }
+  }
+  r.documentos = ids
+  r.exemplos = exemplos
+  return r
+}

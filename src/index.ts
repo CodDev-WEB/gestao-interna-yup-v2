@@ -12,7 +12,7 @@ import { runSync, type SyncOptions } from './sync/engine'
 import { PostgrestStore } from './sync/store'
 import { dash, DashError, salvarContagem, salvarRegraNcm, salvarSecao, salvarSetorComercial } from './dash'
 import { diagnosticar, diagnosticarVarios, lerErro } from './sync/diagnostico'
-import { descobrirTributos, descobrirAuditoriaDocs, descobrirAutoria, descobrirCaixa, descobrirColunas, descobrirUsuarios } from './erp/descoberta'
+import { descobrirTributos, descobrirAuditoriaDocs, descobrirAutoria, descobrirCaixa, descobrirColunas, descobrirPrazo, descobrirUsuarios } from './erp/descoberta'
 import { auditarEGravar } from './auditoria'
 import { limparOutrasEmpresas } from './limpeza'
 import { lerTributacao, tributacaoDevida } from './tributacao'
@@ -456,6 +456,19 @@ export default {
         const resultados = await descobrirUsuarios(erp)
         await db.insertMinimal('sync_runs', { dataset: 'erp_usuarios2', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: resultados })
       })().catch(e => console.error('descoberta de usuários falhou', e)))
+      return
+    }
+    // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
+    if ((await db.count('sync_runs', 'dataset=eq.erp_prazo').catch(() => 1)) === 0) {
+      ctx.waitUntil((async () => {
+        const inicio = new Date().toISOString(), erp = new ErpClient(env)
+        // Documentos de exemplo: as últimas vendas em que o cliente é alguém da equipe.
+        const equipe = await db.select<{ idpessoafuncionario: number }>('erp_documento_mercadoria', 'select=idpessoafuncionario&idpessoafuncionario=not.is.null&order=_iddocumento.desc&limit=1000').catch(() => [])
+        const ids = [...new Set(equipe.map(x => x.idpessoafuncionario))].filter(Boolean).slice(0, 40)
+        const docs = ids.length ? await db.select<{ _iddocumento: number }>('erp_documento', `select=_iddocumento&idpessoa=in.(${ids.join(',')})&modelo=in.(PV,65)&order=_iddocumento.desc&limit=25`).catch(() => []) : []
+        const resultados = await descobrirPrazo(erp, docs.map(d => d._iddocumento))
+        await db.insertMinimal('sync_runs', { dataset: 'erp_prazo', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: resultados })
+      })().catch(e => console.error('descoberta de prazo falhou', e)))
       return
     }
     // Uma vez por dia, às 6h de Belém (9h UTC), e logo na primeira rodada depois de instalada: auditoria de
