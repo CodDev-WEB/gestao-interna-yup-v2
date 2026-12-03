@@ -128,7 +128,7 @@ export async function comprasPrazo(erp: ErpClient, db: Supabase, q: URLSearchPar
   }
   compras.sort((a, b) => b.data.localeCompare(a.data) || b.iddocumento - a.iddocumento)
 
-  // Por pessoa: compras do período e o saldo devedor de hoje (inclui compras antigas ainda em aberto).
+  // Por pessoa: compras do período e o saldo devedor de hoje (inclui compras de outras datas ainda em aberto).
   type Acc = { id: number; nome: string; ativo: boolean; compras: number; valor: number; pago_periodo: number; aberto_periodo: number; aberto_total: number; vencido: number; proximo_vencimento: string | null; ultima_compra: string | null; antigas_em_aberto: number }
   const acc = new Map<number, Acc>()
   for (const x of compras) {

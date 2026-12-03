@@ -45,18 +45,18 @@ export default function ComprasPrazo({ de, ate }: { de: string; ate: string }) {
       <div className="metrics">
         <Metric icon={<HandCoins size={18} />} tone="purple" label="Comprado a prazo" value={brl(r.resumo.valor)} detail={`${int(r.resumo.compras)} compras de ${int(r.resumo.pessoas)} ${r.resumo.pessoas === 1 ? 'pessoa' : 'pessoas'} no período`} />
         <Metric icon={<Wallet size={18} />} tone="green" label="Já pago (do período)" value={brl(r.resumo.pago)} detail={`falta ${brl(r.resumo.aberto_periodo)} das compras do período`} />
-        <Metric icon={<CalendarClock size={18} />} tone="gold" label="Saldo devedor hoje" value={brl(r.resumo.aberto_total)} detail={r.resumo.antigas_em_aberto ? `inclui ${brl(r.resumo.antigas_em_aberto)} de compras anteriores ao período` : 'todas as parcelas em aberto da equipe'} />
+        <Metric icon={<CalendarClock size={18} />} tone="gold" label="Saldo devedor hoje" value={brl(r.resumo.aberto_total)} detail={r.resumo.antigas_em_aberto ? `inclui ${brl(r.resumo.antigas_em_aberto)} de compras fora do período` : 'todas as parcelas em aberto da equipe'} />
         <Metric icon={<AlarmClock size={18} />} tone="red" label="Vencido" value={brl(r.resumo.vencido)} detail={r.resumo.vencido ? 'parcelas com vencimento antes de hoje' : 'nada vencido'} />
       </div>
 
       <section className="panel section">
-        <div className="panel-head"><div><h2>Por pessoa da equipe</h2><p>Compras do período e o saldo devedor de hoje. Clique no nome para ver só as compras dela.</p></div></div>
+        <div className="panel-head"><div><h2>Por pessoa da equipe</h2><p>Compras do período e o saldo devedor de hoje (soma também compras de outras datas ainda em aberto). Clique no nome para ver só as compras dela.</p></div></div>
         {!r.pessoas.length ? <Empty>Ninguém da equipe comprou a prazo no período nem tem parcela em aberto.</Empty> : (
           <div className="table-wrap cards-sm"><table>
             <caption className="sr-only">Compras a prazo por pessoa da equipe</caption>
             <thead><tr>
               <th>Pessoa</th><th className="r">Compras</th><th className="r">Comprado no período</th><th className="r">Pago</th><th className="r">Em aberto do período</th>
-              <th className="r">Em aberto de antes</th><th className="r">Saldo devedor hoje</th><th className="r">Vencido</th><th>Próximo vencimento</th><th>Última compra</th>
+              <th className="r">Em aberto fora do período</th><th className="r">Saldo devedor hoje</th><th className="r">Vencido</th><th>Próximo vencimento</th><th>Última compra</th>
             </tr></thead>
             <tbody>{r.pessoas.map(p => (
               <tr key={p.id} aria-selected={String(p.id) === pessoa || undefined}>
@@ -66,7 +66,7 @@ export default function ComprasPrazo({ de, ate }: { de: string; ate: string }) {
                 <td className="r money" data-label="Comprado">{brl(p.valor)}</td>
                 <td className="r money" data-label="Pago">{brl(p.pago_periodo)}</td>
                 <td className="r money" data-label="Em aberto do período">{brl(p.aberto_periodo)}</td>
-                <td className="r money" data-label="Em aberto de antes">{p.antigas_em_aberto ? brl(p.antigas_em_aberto) : '—'}</td>
+                <td className="r money" data-label="Em aberto fora do período">{p.antigas_em_aberto ? brl(p.antigas_em_aberto) : '—'}</td>
                 <td className="r money" data-label="Saldo devedor"><b>{brl(p.aberto_total)}</b></td>
                 <td className="r money" data-label="Vencido">{p.vencido ? <span className="status-bad">{brl(p.vencido)}</span> : '—'}</td>
                 <td data-label="Próximo vencimento">{fmtData(p.proximo_vencimento)}</td>

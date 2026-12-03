@@ -461,19 +461,6 @@ export default {
       })().catch(e => console.error('descoberta de usuários falhou', e)))
       return
     }
-    // Verificação única (temporária) do relatório de compras a prazo contra o ERP: grava só o resumo.
-    if ((await db.count('sync_runs', 'dataset=eq.erp_prazo_teste').catch(() => 1)) === 0) {
-      ctx.waitUntil((async () => {
-        const inicio = new Date().toISOString(), erp = new ErpClient(env)
-        let details: Record<string, unknown>, status = 'ok', error: string | null = null
-        try {
-          const r = await comprasPrazo(erp, db, new URLSearchParams({ de: '2026-11-01', ate: '2026-11-30' }))
-          details = { resumo: r.resumo, pessoas: r.pessoas, vencimentos: r.vencimentos, compras: r.compras.length, exemplos: r.compras.slice(0, 4) }
-        } catch (e) { status = 'error'; error = String(e instanceof Error ? e.message : e).slice(0, 500); details = {} }
-        await db.insertMinimal('sync_runs', { dataset: 'erp_prazo_teste', mode: 'descoberta', status, started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error, details })
-      })().catch(e => console.error('teste de prazo falhou', e)))
-      return
-    }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
     if ((await db.count('sync_runs', 'dataset=eq.erp_prazo').catch(() => 1)) === 0) {
       ctx.waitUntil((async () => {
