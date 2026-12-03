@@ -85,7 +85,7 @@ export default function VendasPrazo() {
     grupos.set(k, gg)
   }
   const lista = [...grupos].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ chave: k, ...v }))
-  const detalhe = lista.flatMap(x => [...x.clientes].map(([id, v]) => ({ periodo: x.rotulo, id, nome: nomeDe.get(id) ?? `Cliente ${id}`, compras: v.compras, valor: v.valor / 100, aberto: v.aberto / 100 }))
+  const detalhe = lista.flatMap(x => [...x.clientes].map(([id, v]) => ({ periodo: x.rotulo, id, codigo: String(id), nome: nomeDe.get(id) ?? `Cliente ${id}`, compras: v.compras, valor: v.valor / 100, aberto: v.aberto / 100 }))
     .sort((a, b) => b.valor - a.valor))
   const totDias = { compras: dias.reduce((a, x) => a + x.compras, 0), valor: soma(dias, x => x.valor), aberto: soma(dias, x => x.aberto) }
 
@@ -97,13 +97,13 @@ export default function VendasPrazo() {
         { indicador: 'Vendido a prazo no período', valor: brl(t.valor), detalhe: `${int(t.compras)} vendas · ${int(t.clientes_periodo)} clientes` },
         { indicador: 'Já pago (do período)', valor: brl(t.pago), detalhe: `falta ${brl(t.aberto_periodo)} das vendas do período` },
         { indicador: 'A receber hoje', valor: brl(t.saldo), detalhe: `${int(t.clientes_devendo)} clientes devendo (todas as datas)` },
-        { indicador: 'Vencido', valor: brl(t.vencido), detalhe: t.vencido ? `${int(t.clientes_vencidos)} clientes com parcela vencida` : 'nada vencido' },
+        { indicador: 'Vencido', valor: brl(t.vencido), detalhe: t.vencido ? `${int(t.clientes_vencidos)} ${t.clientes_vencidos === 1 ? 'cliente' : 'clientes'} com parcela vencida` : 'nada vencido' },
       ] },
       { nome: `Clientes para cobrar (${FILTROS.find(f => f.id === filtro)!.label.toLowerCase()})`, colunas: [
-        { chave: 'id', titulo: 'Código', tipo: 'inteiro' }, { chave: 'nome', titulo: 'Cliente', tipo: 'texto', sub: 'obs' },
+        { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'nome', titulo: 'Cliente', tipo: 'texto', sub: 'obs' },
         { chave: 'compras', titulo: 'Vendas no período', tipo: 'inteiro' }, { chave: 'valor', titulo: 'Comprado no período', tipo: 'moeda' }, { chave: 'pago', titulo: 'Já pago', tipo: 'moeda' },
         { chave: 'saldo', titulo: 'Deve hoje', tipo: 'moeda' }, { chave: 'vencido', titulo: 'Vencido', tipo: 'moeda' }, { chave: 'situacao', titulo: 'Situação', tipo: 'texto' }],
-        linhas: clientes.map(x => ({ id: x.id, nome: x.nome, obs: [x.equipe ? 'equipe' : '', x.aberto_fora > 0 ? `inclui ${brl(x.aberto_fora)} de compras de outras datas` : '', x.ultima_compra ? `última compra ${fmtData(x.ultima_compra)}` : ''].filter(Boolean).join(' · '),
+        linhas: clientes.map(x => ({ codigo: String(x.id), nome: x.nome, obs: [x.equipe ? 'equipe' : '', x.aberto_fora > 0 ? `inclui ${brl(x.aberto_fora)} de compras de outras datas` : '', x.ultima_compra ? `última compra ${fmtData(x.ultima_compra)}` : ''].filter(Boolean).join(' · '),
           compras: x.compras, valor: x.valor, pago: x.pago, saldo: x.saldo, vencido: x.vencido, situacao: situacao(x) })),
         totais: { compras: clientes.reduce((a, x) => a + x.compras, 0), valor: soma(clientes, x => x.valor), pago: soma(clientes, x => x.pago), saldo: soma(clientes, x => x.saldo), vencido: soma(clientes, x => x.vencido) } },
       { nome: `Vendas a prazo por ${ng}`, colunas: [
@@ -111,7 +111,7 @@ export default function VendasPrazo() {
         { chave: 'valor', titulo: 'Vendido a prazo', tipo: 'moeda' }, { chave: 'aberto', titulo: 'Ainda em aberto', tipo: 'moeda' }],
         linhas: lista.map(x => ({ periodo: x.rotulo, clientes: x.clientes.size, compras: x.compras, valor: x.valor / 100, aberto: x.aberto / 100 })), totais: { compras: totDias.compras, valor: totDias.valor, aberto: totDias.aberto } },
       { nome: `Cliente por ${ng}`, colunas: [
-        { chave: 'periodo', titulo: g === 'dia' ? 'Dia' : g === 'semana' ? 'Semana' : 'Mês', tipo: 'texto' }, { chave: 'id', titulo: 'Código', tipo: 'inteiro' }, { chave: 'nome', titulo: 'Cliente', tipo: 'texto' },
+        { chave: 'periodo', titulo: g === 'dia' ? 'Dia' : g === 'semana' ? 'Semana' : 'Mês', tipo: 'texto' }, { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'nome', titulo: 'Cliente', tipo: 'texto' },
         { chave: 'compras', titulo: 'Vendas', tipo: 'inteiro' }, { chave: 'valor', titulo: 'Vendido a prazo', tipo: 'moeda' }, { chave: 'aberto', titulo: 'Ainda em aberto', tipo: 'moeda' }],
         linhas: detalhe, totais: { compras: totDias.compras, valor: totDias.valor, aberto: totDias.aberto } },
     ]
@@ -128,7 +128,7 @@ export default function VendasPrazo() {
   const ng = NOME_GRUPO[g]
   return (
     <>
-      <PageHead section="Vendas" title="Vendas a prazo"
+      <PageHead section="Vendas" title="Vendas a prazo" semExportar
         actions={<span className="export-bar">
           <button type="button" className="btn secondary small" onClick={() => exportar('pdf')} disabled={!atual || !!gerando}><FileText size={15} aria-hidden />{gerando === 'pdf' ? 'Gerando…' : 'PDF'}</button>
           <button type="button" className="btn secondary small" onClick={() => exportar('xlsx')} disabled={!atual || !!gerando}><FileSpreadsheet size={15} aria-hidden />{gerando === 'xlsx' ? 'Gerando…' : 'Excel'}</button>
@@ -151,7 +151,7 @@ export default function VendasPrazo() {
             <Metric icon={<HandCoins size={18} />} tone="gold" label="Vendido a prazo" value={brl(atual.resumo.valor)} detail={`${int(atual.resumo.compras)} vendas · ${int(atual.resumo.clientes_periodo)} clientes no período`} />
             <Metric icon={<Users size={18} />} tone="purple" label="Já pago (do período)" value={brl(atual.resumo.pago)} detail={`falta ${brl(atual.resumo.aberto_periodo)} das vendas do período`} />
             <Metric icon={<CalendarClock size={18} />} tone="turquoise" label="A receber hoje" value={brl(atual.resumo.saldo)} detail={`${int(atual.resumo.clientes_devendo)} clientes devendo, todas as datas`} onClick={() => set({ quem: 'devendo' })} pressed={filtro === 'devendo'} />
-            <Metric icon={<AlarmClock size={18} />} tone="red" label="Vencido" value={brl(atual.resumo.vencido)} detail={atual.resumo.vencido ? `${int(atual.resumo.clientes_vencidos)} clientes com parcela vencida` : 'nada vencido'} onClick={() => set({ quem: 'vencido' })} pressed={filtro === 'vencido'} />
+            <Metric icon={<AlarmClock size={18} />} tone="red" label="Vencido" value={brl(atual.resumo.vencido)} detail={atual.resumo.vencido ? `${int(atual.resumo.clientes_vencidos)} ${atual.resumo.clientes_vencidos === 1 ? 'cliente' : 'clientes'} com parcela vencida` : 'nada vencido'} onClick={() => set({ quem: 'vencido' })} pressed={filtro === 'vencido'} />
           </div>
           {atual.resumo.sem_parcela > 0 && <p className="hint">{brl(atual.resumo.sem_parcela)} vendidos a prazo no período não têm parcela lançada no ERP: não entram em "já pago" nem em "a receber".</p>}
 

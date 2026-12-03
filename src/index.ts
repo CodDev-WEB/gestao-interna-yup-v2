@@ -467,19 +467,6 @@ export default {
       return
     }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
-    if ((await db.count('sync_runs', 'dataset=eq.erp_vendas_prazo_teste').catch(() => 1)) === 0) {
-      ctx.waitUntil((async () => {
-        const inicio = new Date().toISOString(), erp = new ErpClient(env)
-        let details: unknown
-        try {
-          const v = await vendasPrazo(erp, db, new URLSearchParams({ de: '2026-11-01', ate: '2026-11-30' }))
-          details = { resumo: v.resumo, n_clientes: v.clientes.length, n_dias: v.dias.length, clientes: v.clientes.slice(0, 12).map(x => ({ id: x.id, compras: x.compras, valor: x.valor, pago: x.pago, saldo: x.saldo, vencido: x.vencido, fora: x.aberto_fora })),
-            soma_dias: v.dias.reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100, c648: v.clientes.find(x => x.id === 648) }
-        } catch (e) { details = { erro: String(e) } }
-        await db.insertMinimal('sync_runs', { dataset: 'erp_vendas_prazo_teste', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details })
-      })().catch(e => console.error('teste vendas a prazo falhou', e)))
-      return
-    }
     if ((await db.count('sync_runs', 'dataset=eq.erp_prazo').catch(() => 1)) === 0) {
       ctx.waitUntil((async () => {
         const inicio = new Date().toISOString(), erp = new ErpClient(env)

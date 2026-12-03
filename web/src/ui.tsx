@@ -12,7 +12,7 @@ export function Brand() {
 
 /** Cabeçalho de página, compacto como nos sistemas de gestão: trilha, título, (i) com a explicação, ações à direita
  *  e, embaixo, as abas da página (quando houver). A explicação abre pelo (i) e a escolha fica guardada. */
-export function PageHead({ section, title, children, actions, tabs }: { section?: string; title: string; children?: ReactNode; actions?: ReactNode; tabs?: ReactNode }) {
+export function PageHead({ section, title, children, actions, tabs, semExportar }: { section?: string; title: string; children?: ReactNode; actions?: ReactNode; tabs?: ReactNode; semExportar?: boolean }) {
   const { pathname } = useLocation()
   const grupo = paginaAtual(pathname)?.grupo ?? null
   const trilha = grupo ?? (section && section.toUpperCase() !== title.toUpperCase() ? section.charAt(0) + section.slice(1).toLowerCase() : null)
@@ -28,7 +28,7 @@ export function PageHead({ section, title, children, actions, tabs }: { section?
             {children && <button type="button" className="icon-btn info-btn" onClick={alternarInfo} aria-expanded={info} aria-controls="explicacao-pagina" aria-label={info ? 'Esconder a explicação da tela' : 'Sobre esta tela'} title="Sobre esta tela"><Info size={16} aria-hidden /></button>}
           </div>
         </div>
-        <div className="page-actions">{actions}<ExportarPagina titulo={title} /></div>
+        <div className="page-actions">{actions}{!semExportar && <ExportarPagina titulo={title} />}</div>
       </div>
       {children && info && <div className="page-desc" id="explicacao-pagina"><p>{children}</p></div>}
       {tabs && <div className="page-tabs">{tabs}</div>}
