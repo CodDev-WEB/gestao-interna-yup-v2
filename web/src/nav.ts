@@ -1,5 +1,5 @@
 // Menu do sistema agrupado por assunto (usado no menu lateral, no celular e no título das páginas).
-import { BadgeCheck, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Store, Truck, Users } from 'lucide-react'
+import { BadgeCheck, HandCoins, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Store, Truck, Users } from 'lucide-react'
 
 export const SUBABAS_SETORES = [
   { to: '/setores', label: 'Comparativo', end: true },
@@ -18,6 +18,7 @@ export const GRUPOS: Grupo[] = [
   { titulo: 'Vendas', itens: [
     { to: '/mes', label: 'Resumo do mês', icon: CalendarRange },
     { to: '/vendedoras', label: 'Vendedoras', icon: IdCard },
+    { to: '/a-prazo', label: 'Vendas a prazo', icon: HandCoins },
     { to: '/vendas-perdidas', label: 'Vendas perdidas', icon: PackageX },
     { to: '/clientes', label: 'Clientes', icon: Users },
   ] },

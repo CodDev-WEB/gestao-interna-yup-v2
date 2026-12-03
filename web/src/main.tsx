@@ -35,6 +35,7 @@ const MapaLoja = lazy(() => import('./pages/MapaLoja'))
 const Coletor = lazy(() => import('./pages/Coletor'))
 const Faltas = lazy(() => import('./pages/Faltas'))
 const VendasPerdidas = lazy(() => import('./pages/VendasPerdidas'))
+const VendasPrazo = lazy(() => import('./pages/VendasPrazo'))
 
 /** Atalhos da barra de baixo no celular. */
 const ATALHOS = [
@@ -213,6 +214,7 @@ function App() {
           <Route path="/conciliacao" element={<Conciliacao />} />
           <Route path="/qualidade" element={<Qualidade />} />
           <Route path="/vendedoras" element={<Vendedoras />} />
+          <Route path="/a-prazo" element={<Suspense fallback={<Loading rows={6} />}><VendasPrazo /></Suspense>} />
           <Route path="/vendas-perdidas" element={<Suspense fallback={<Loading rows={6} />}><VendasPerdidas /></Suspense>} />
           <Route path="/auditoria" element={<Auditoria />} />
           <Route path="/relatorios" element={<Relatorios />} />

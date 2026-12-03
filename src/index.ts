@@ -14,6 +14,7 @@ import { dash, DashError, salvarContagem, salvarRegraNcm, salvarSecao, salvarSet
 import { diagnosticar, diagnosticarVarios, lerErro } from './sync/diagnostico'
 import { comprasPrazo, PrazoErro } from './prazo'
 import { extratoCliente, ExtratoErro } from './extrato'
+import { vendasPrazo, VendasPrazoErro } from './vendasPrazo'
 import { descobrirTributos, descobrirAuditoriaDocs, descobrirAutoria, descobrirCaixa, descobrirColunas, descobrirPrazo, descobrirUsuarios } from './erp/descoberta'
 import { auditarEGravar } from './auditoria'
 import { limparOutrasEmpresas } from './limpeza'
@@ -184,19 +185,20 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/dash/')) {
         const rota = url.pathname.slice('/api/dash/'.length)
         // Mix e demanda junta o ano inteiro (vários segundos): fica pronto por 30 min no cache do Worker.
-        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes' || rota === 'fechamento' || rota === 'mapa-loja' || rota === 'compras-prazo'
+        const cacheavel = rota === 'mix' || rota === 'mix-familia' || rota === 'custos-mes' || rota === 'fechamento' || rota === 'mapa-loja' || rota === 'compras-prazo' || rota === 'vendas-prazo'
         const chave = new Request(`https://cache.yup.internal/${rota}?${url.searchParams}`)
         if (cacheavel && url.searchParams.get('novo') !== '1') { const c = await caches.default.match(chave).catch(() => undefined); if (c) return c }
         try {
           // Compras a prazo da equipe: lidas direto do ERP (a baixa das parcelas muda todo dia); 5 min de cache.
           const dados = rota === 'compras-prazo' ? await comprasPrazo(new ErpClient(env), new Supabase(env), url.searchParams)
+            : rota === 'vendas-prazo' ? await vendasPrazo(new ErpClient(env), new Supabase(env), url.searchParams)
             : rota === 'cliente-extrato' ? await extratoCliente(new ErpClient(env), new Supabase(env), url.searchParams)
             : await dash(rota, url.searchParams, new Supabase(env))
           const resp = json(dados)
-          if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', rota === 'compras-prazo' ? 'max-age=300' : 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
+          if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', rota === 'compras-prazo' || rota === 'vendas-prazo' ? 'max-age=300' : 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
           return resp
         }
-        catch (e) { if (e instanceof DashError || e instanceof PrazoErro || e instanceof ExtratoErro) throw new BadRequest(e.message); throw e }
+        catch (e) { if (e instanceof DashError || e instanceof PrazoErro || e instanceof ExtratoErro || e instanceof VendasPrazoErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/ncm-regras') {
         try { return json(await salvarRegraNcm(new Supabase(env), await body(req))) }
@@ -465,20 +467,17 @@ export default {
       return
     }
     // Uma vez: onde o ERP guarda a forma de pagamento e as parcelas das vendas (relatório de compras a prazo da equipe).
-    if ((await db.count('sync_runs', 'dataset=eq.erp_prazo_volume').catch(() => 1)) === 0) {
+    if ((await db.count('sync_runs', 'dataset=eq.erp_vendas_prazo_teste').catch(() => 1)) === 0) {
       ctx.waitUntil((async () => {
-        const inicio = new Date().toISOString(), erp = new ErpClient(env), out: Record<string, unknown> = {}
-        const base = `FROM documento d JOIN documento_pagamento p ON p._iddocumento = d._iddocumento AND p.idpagamento = 4 WHERE d.idempresa = 1 AND d.status = 'E' AND d.tipomovimento = 'S'`
-        const qs: Record<string, string> = {
-          nov: `SELECT count(DISTINCT d._iddocumento) AS docs, count(DISTINCT d.idpessoa) AS pessoas, sum(p.valor) AS valor, count(*) AS linhas ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01'`,
-          nov_pessoa_dia: `SELECT count(*) AS n FROM (SELECT d.idpessoa, CAST(d.datahora AS DATE) AS dia ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01' GROUP BY d.idpessoa, CAST(d.datahora AS DATE)) x`,
-          abertas: `SELECT count(*) AS parcelas, count(DISTINCT d._iddocumento) AS docs, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor, min(pa.dtvencimento) AS venc_min, min(d.datahora) AS compra_min ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P'`,
-          abertas_ano: `SELECT EXTRACT(YEAR FROM d.datahora) AS ano, count(*) AS parcelas, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P' GROUP BY EXTRACT(YEAR FROM d.datahora) ORDER BY 1`,
-          sem_parcela_nov: `SELECT count(*) AS n, sum(p.valor) AS valor ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01' AND NOT EXISTS (SELECT 1 FROM documento_parcela pa WHERE pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia)`,
-        }
-        for (const [k, sql] of Object.entries(qs)) { try { out[k] = (await erp.page(sql, 0)).rows } catch (e) { out[k] = String(e) } }
-        await db.insertMinimal('sync_runs', { dataset: 'erp_prazo_volume', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: out })
-      })().catch(e => console.error('volume prazo falhou', e)))
+        const inicio = new Date().toISOString(), erp = new ErpClient(env)
+        let details: unknown
+        try {
+          const v = await vendasPrazo(erp, db, new URLSearchParams({ de: '2026-11-01', ate: '2026-11-30' }))
+          details = { resumo: v.resumo, n_clientes: v.clientes.length, n_dias: v.dias.length, clientes: v.clientes.slice(0, 12).map(x => ({ id: x.id, compras: x.compras, valor: x.valor, pago: x.pago, saldo: x.saldo, vencido: x.vencido, fora: x.aberto_fora })),
+            soma_dias: v.dias.reduce((a, x) => a + Math.round(x.valor * 100), 0) / 100, c648: v.clientes.find(x => x.id === 648) }
+        } catch (e) { details = { erro: String(e) } }
+        await db.insertMinimal('sync_runs', { dataset: 'erp_vendas_prazo_teste', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details })
+      })().catch(e => console.error('teste vendas a prazo falhou', e)))
       return
     }
     if ((await db.count('sync_runs', 'dataset=eq.erp_prazo').catch(() => 1)) === 0) {
