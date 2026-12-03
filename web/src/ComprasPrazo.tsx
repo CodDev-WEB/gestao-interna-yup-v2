@@ -10,12 +10,12 @@ import { Empty, ErrorState, Loading, Metric, Tabs } from './ui'
 
 type Situacao = 'paga' | 'em_aberto' | 'vencida' | 'parcial'
 type Compra = {
-  iddocumento: number; numero: number | null; data: string; id: number; nome: string; valor_prazo: number; pago: number; aberto: number; vencido: number
+  iddocumento: number; numero: number | null; data: string; id: number; nome: string; cadastro_cliente: number | null; valor_prazo: number; pago: number; aberto: number; vencido: number
   situacao: Situacao; proximo_vencimento: string | null; no_periodo: boolean; vendido_por: string | null
   itens: { descricao: string; qtd: number; valor: number }[]
   parcelas: { parcela: number; valor: number; vencimento: string | null; situacao: 'paga' | 'em_aberto' | 'vencida'; pago: number; pago_em: string | null; aberto: number }[]
 }
-type Pessoa = { id: number; nome: string; ativo: boolean; compras: number; valor: number; pago_periodo: number; aberto_periodo: number; aberto_total: number; vencido: number; proximo_vencimento: string | null; ultima_compra: string | null; antigas_em_aberto: number }
+type Pessoa = { id: number; nome: string; ativo: boolean; cadastros: number[]; compras: number; valor: number; pago_periodo: number; aberto_periodo: number; aberto_total: number; vencido: number; proximo_vencimento: string | null; ultima_compra: string | null; antigas_em_aberto: number }
 type Resp = {
   de: string; ate: string; hoje: string
   resumo: { compras: number; pessoas: number; valor: number; pago: number; aberto_periodo: number; aberto_total: number; vencido: number; antigas_em_aberto: number }
@@ -61,7 +61,7 @@ export default function ComprasPrazo({ de, ate }: { de: string; ate: string }) {
             <tbody>{r.pessoas.map(p => (
               <tr key={p.id} aria-selected={String(p.id) === pessoa || undefined}>
                 <td><button type="button" className="item-link" onClick={() => set({ pessoa: String(p.id) === pessoa ? null : String(p.id) })}>{p.nome}</button>
-                  <small>código {p.id}{p.ativo ? '' : ' · inativa no cadastro'}</small></td>
+                  <small>código {p.id}{p.ativo ? '' : ' · inativa no cadastro'}{p.cadastros.length ? ` · compra também pelo cadastro de cliente ${p.cadastros.join(', ')}` : ''}</small></td>
                 <td className="r" data-label="Compras">{int(p.compras)}</td>
                 <td className="r money" data-label="Comprado">{brl(p.valor)}</td>
                 <td className="r money" data-label="Pago">{brl(p.pago_periodo)}</td>
@@ -110,7 +110,7 @@ export default function ComprasPrazo({ de, ate }: { de: string; ate: string }) {
             <tbody>{visiveis.map(c => (
               <tr key={c.iddocumento}>
                 <td data-label="Data">{fmtData(c.data)}<small>{c.numero ? `venda nº ${c.numero}` : `documento ${c.iddocumento}`}</small></td>
-                <td data-label="Quem comprou">{c.nome}</td>
+                <td data-label="Quem comprou">{c.nome}{c.cadastro_cliente && <small>pelo cadastro de cliente {c.cadastro_cliente}</small>}</td>
                 <td className="wrap" data-label="Itens">{c.itens.length ? `${dec(c.itens[0].qtd)}× ${c.itens[0].descricao}` : '—'}
                   {c.itens.length > 1 && <small>{c.itens.slice(1).map(i => `${dec(i.qtd)}× ${i.descricao}`).join(' · ')}</small>}</td>
                 <td data-label="Atendida por">{c.vendido_por ?? '—'}</td>
@@ -129,7 +129,7 @@ export default function ComprasPrazo({ de, ate }: { de: string; ate: string }) {
             </tr></tfoot>
           </table></div>
         )}
-        <p className="hint">Compras a prazo = vendas em que o cliente é alguém da equipe e a forma de pagamento é "VENDA A PRAZO" no ERP. Valor a prazo é só a parte paga nessa forma (se parte foi no PIX ou cartão, fica de fora). Pago e em aberto seguem a baixa das parcelas no ERP, atualizada a cada 5 minutos.</p>
+        <p className="hint">Compras a prazo = vendas em que o cliente é alguém da equipe (pelo cadastro de funcionária ou por um cadastro de cliente com o mesmo primeiro e último nome) e a forma de pagamento é "VENDA A PRAZO" no ERP. Valor a prazo é só a parte paga nessa forma (se parte foi no PIX ou cartão, fica de fora). Pago e em aberto seguem a baixa das parcelas no ERP, atualizada a cada 5 minutos.</p>
       </section>
     </div>
   )

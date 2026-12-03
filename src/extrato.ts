@@ -88,7 +88,10 @@ export async function extratoCliente(erp: ErpClient, db: Supabase, q: URLSearchP
     const m = new Map<string, number>()
     const vistos = new Set<number>()
     for (const l of ls) { if (vistos.has(Number(l.seqpag))) continue; vistos.add(Number(l.seqpag)); const f = (l.forma ?? `Forma ${l.idpagamento}`).trim(); m.set(f, (m.get(f) ?? 0) + c(l.valor)) }
-    return [...m].map(([forma, v]) => ({ forma, valor: r(v) }))
+    // Troco sai do dinheiro recebido: "DINHEIRO 50 + Troco -12,30" vira "DINHEIRO 37,70".
+    const troco = [...m.keys()].find(f => /^troco$/i.test(f)), dinheiro = [...m.keys()].find(f => /dinheiro/i.test(f))
+    if (troco && dinheiro) { m.set(dinheiro, m.get(dinheiro)! + m.get(troco)!); m.delete(troco) }
+    return [...m].filter(([, v]) => v !== 0).map(([forma, v]) => ({ forma, valor: r(v) }))
   }
 
   // Nomes de quem atendeu.

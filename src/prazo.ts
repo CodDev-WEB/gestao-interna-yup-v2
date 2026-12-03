@@ -27,10 +27,31 @@ type LinhaErp = {
 
 export type Parcela = { parcela: number; valor: number; vencimento: string | null; situacao: 'paga' | 'em_aberto' | 'vencida'; pago: number; pago_em: string | null; aberto: number }
 export type Compra = {
-  iddocumento: number; numero: number | null; data: string; id: number; nome: string; valor_prazo: number; pago: number; aberto: number; vencido: number
+  iddocumento: number; numero: number | null; data: string; id: number; nome: string; cadastro_cliente: number | null; valor_prazo: number; pago: number; aberto: number; vencido: number
   situacao: 'paga' | 'em_aberto' | 'vencida' | 'parcial'; proximo_vencimento: string | null; no_periodo: boolean
   vendido_por: string | null; itens: { descricao: string; qtd: number; valor: number }[]; parcelas: Parcela[]
 }
+
+/** Quem tem compra a prazo no período ou parcela em aberto (só os códigos, para ligar à equipe pelo nome). */
+async function clientesPrazo(erp: ErpClient, de: string, ate: string): Promise<number[]> {
+  const sql = `SELECT DISTINCT d.idpessoa FROM documento d
+    JOIN documento_pagamento p ON p._iddocumento = d._iddocumento AND p.idpagamento = ${FORMA_PRAZO}
+    LEFT JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia
+    WHERE d.idempresa = ${EMPRESA_YUP} AND d.status = 'E' AND d.tipomovimento = 'S'
+      AND ((d.datahora >= '${de}' AND d.datahora < '${maisUmDia(ate)}') OR pa.status = 'P')
+    ORDER BY d.idpessoa`
+  assertReadOnly(sql)
+  const out: number[] = []
+  for (let off = 0; off < 3000; off += erp.pageSize) {
+    const { rows } = await erp.page(sql, off)
+    out.push(...rows.map(x => Number((x as { idpessoa: number }).idpessoa)).filter(n => n > 0))
+    if (rows.length < erp.pageSize) break
+  }
+  return out
+}
+
+/** Nome sem acento, em maiúsculas, em palavras (sem "DE", "DA", "DOS"...). */
+const palavras = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(w => w && !/^(DE|DA|DO|DAS|DOS|E)$/.test(w))
 
 /** Todas as linhas (uma por parcela) das compras a prazo da equipe: as do período e as que ainda estão em aberto. */
 async function lerErp(erp: ErpClient, pessoas: number[], de: string, ate: string): Promise<LinhaErp[]> {
@@ -73,7 +94,29 @@ export async function comprasPrazo(erp: ErpClient, db: Supabase, q: URLSearchPar
   const pessoas = [...ativo.keys()].filter(n => Number.isInteger(n) && n > 0)
   if (!pessoas.length) throw new PrazoErro('Não encontrei a equipe no cadastro de funcionários.')
 
-  const linhas = await lerErp(erp, pessoas, de, ate)
+  // A vendedora pode comprar com um cadastro de cliente separado do de funcionária (ex.: "ANDRIA PANTOJA" funcionária
+  // e "ANDRIA MARIA DE SOUSA PANTOJA" cliente). Liga pelo primeiro e último nome, só entre quem compra a prazo.
+  const nomesEquipe = await db.select<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `_idpessoa=in.(${pessoas.join(',')})&select=_idpessoa,nome,sobrenome`)
+  const chaveEquipe = new Map<string, number[]>()
+  for (const p of nomesEquipe) {
+    const w = palavras([p.nome, p.sobrenome].filter(Boolean).join(' '))
+    if (w.length < 2) continue
+    const k = `${w[0]}|${w[w.length - 1]}`
+    chaveEquipe.set(k, [...(chaveEquipe.get(k) ?? []), Number(p._idpessoa)])
+  }
+  const candidatos = (await clientesPrazo(erp, de, ate)).filter(n => !ativo.has(n))
+  const dono = new Map<number, number>() // cadastro de cliente → pessoa da equipe
+  for (let i = 0; i < candidatos.length; i += 150) {
+    const bloco = candidatos.slice(i, i + 150)
+    for (const p of await db.select<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `_idpessoa=in.(${bloco.join(',')})&select=_idpessoa,nome,sobrenome`)) {
+      const w = palavras([p.nome, p.sobrenome].filter(Boolean).join(' '))
+      if (w.length < 2) continue
+      const quem = chaveEquipe.get(`${w[0]}|${w[w.length - 1]}`)
+      if (quem?.length === 1) dono.set(Number(p._idpessoa), quem[0])
+    }
+  }
+  const linhas = await lerErp(erp, [...pessoas, ...dono.keys()], de, ate)
+  const pessoaDe = (idpessoa: unknown) => dono.get(Number(idpessoa)) ?? Number(idpessoa)
 
   // Agrupa por documento (uma compra pode ter mais de uma parcela).
   const porDoc = new Map<number, LinhaErp[]>()
@@ -116,7 +159,8 @@ export async function comprasPrazo(erp: ErpClient, db: Supabase, q: URLSearchPar
     const its = itens.get(iddoc) ?? []
     const vendIds = [...new Set(its.map(i => i.vend).filter((v): v is number => !!v))]
     compras.push({
-      iddocumento: iddoc, numero: l0.numero === null ? null : Number(l0.numero), data, id: Number(l0.idpessoa), nome: nomes.get(Number(l0.idpessoa)) ?? `Pessoa ${l0.idpessoa}`,
+      iddocumento: iddoc, numero: l0.numero === null ? null : Number(l0.numero), data, id: pessoaDe(l0.idpessoa), nome: nomes.get(pessoaDe(l0.idpessoa)) ?? `Pessoa ${l0.idpessoa}`,
+      cadastro_cliente: dono.has(Number(l0.idpessoa)) ? Number(l0.idpessoa) : null,
       valor_prazo: r(valor), pago: r(pago), aberto: r(aberto), vencido: r(vencido),
       situacao: aberto === 0 ? 'paga' : vencido > 0 ? 'vencida' : pago > 0 ? 'parcial' : 'em_aberto',
       proximo_vencimento: parcelas.filter(p => p.aberto > 0).map(p => p.vencimento).filter(Boolean).sort()[0] ?? null,
@@ -129,10 +173,11 @@ export async function comprasPrazo(erp: ErpClient, db: Supabase, q: URLSearchPar
   compras.sort((a, b) => b.data.localeCompare(a.data) || b.iddocumento - a.iddocumento)
 
   // Por pessoa: compras do período e o saldo devedor de hoje (inclui compras de outras datas ainda em aberto).
-  type Acc = { id: number; nome: string; ativo: boolean; compras: number; valor: number; pago_periodo: number; aberto_periodo: number; aberto_total: number; vencido: number; proximo_vencimento: string | null; ultima_compra: string | null; antigas_em_aberto: number }
+  type Acc = { id: number; nome: string; ativo: boolean; cadastros: number[]; compras: number; valor: number; pago_periodo: number; aberto_periodo: number; aberto_total: number; vencido: number; proximo_vencimento: string | null; ultima_compra: string | null; antigas_em_aberto: number }
   const acc = new Map<number, Acc>()
   for (const x of compras) {
-    const a = acc.get(x.id) ?? { id: x.id, nome: x.nome, ativo: ativo.get(x.id) ?? true, compras: 0, valor: 0, pago_periodo: 0, aberto_periodo: 0, aberto_total: 0, vencido: 0, proximo_vencimento: null, ultima_compra: null, antigas_em_aberto: 0 }
+    const a = acc.get(x.id) ?? { id: x.id, nome: x.nome, ativo: ativo.get(x.id) ?? true, cadastros: [], compras: 0, valor: 0, pago_periodo: 0, aberto_periodo: 0, aberto_total: 0, vencido: 0, proximo_vencimento: null, ultima_compra: null, antigas_em_aberto: 0 }
+    if (x.cadastro_cliente && !a.cadastros.includes(x.cadastro_cliente)) a.cadastros.push(x.cadastro_cliente)
     if (x.no_periodo) { a.compras++; a.valor += c(x.valor_prazo); a.pago_periodo += c(x.pago); a.aberto_periodo += c(x.aberto); if (!a.ultima_compra || x.data > a.ultima_compra) a.ultima_compra = x.data }
     else if (x.aberto > 0) a.antigas_em_aberto += c(x.aberto)
     a.aberto_total += c(x.aberto); a.vencido += c(x.vencido)
