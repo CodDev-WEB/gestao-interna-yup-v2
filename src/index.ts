@@ -475,7 +475,6 @@ export default {
           abertas: `SELECT count(*) AS parcelas, count(DISTINCT d._iddocumento) AS docs, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor, min(pa.dtvencimento) AS venc_min, min(d.datahora) AS compra_min ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P'`,
           abertas_ano: `SELECT EXTRACT(YEAR FROM d.datahora) AS ano, count(*) AS parcelas, count(DISTINCT d.idpessoa) AS pessoas, sum(pa.valparcela) AS valor ${base.replace('WHERE', 'JOIN documento_parcela pa ON pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia WHERE')} AND pa.status = 'P' GROUP BY EXTRACT(YEAR FROM d.datahora) ORDER BY 1`,
           sem_parcela_nov: `SELECT count(*) AS n, sum(p.valor) AS valor ${base} AND d.datahora >= '2026-11-01' AND d.datahora < '2026-12-01' AND NOT EXISTS (SELECT 1 FROM documento_parcela pa WHERE pa._iddocumento = p._iddocumento AND pa._idsequencia = p._idsequencia)`,
-          pessoa_cols: `SELECT * FROM pessoa WHERE _idpessoa = 648`,
         }
         for (const [k, sql] of Object.entries(qs)) { try { out[k] = (await erp.page(sql, 0)).rows } catch (e) { out[k] = String(e) } }
         await db.insertMinimal('sync_runs', { dataset: 'erp_prazo_volume', mode: 'descoberta', status: 'ok', started_at: inicio, finished_at: new Date().toISOString(), rows_read: 0, rows_written: 0, erp_requests: erp.requests, error: null, details: out })
