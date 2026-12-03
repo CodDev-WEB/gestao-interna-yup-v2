@@ -1401,3 +1401,9 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-logo-grande { height: 64px; width: auto; justify-self: start; }
 .coletor-marca { display: flex; align-items: center; gap: 8px; }
 .coletor-marca img { height: 26px; width: auto; }
+/* Bolinha girando nas buscas (mesmo ícone e animação do aviso "Carregando…" do sistema) */
+.vp-input-icone { position: relative; display: block; }
+.vp-input-icone .vp-input { padding-right: 46px; }
+.vp-girando { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); display: grid; color: var(--turquoise-ink, #0b7f89); }
+.vp-procurando, .coletor-procurando { display: flex; align-items: center; gap: 8px; color: var(--turquoise-ink, #0b7f89) !important; font-weight: 600; }
+.vp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }

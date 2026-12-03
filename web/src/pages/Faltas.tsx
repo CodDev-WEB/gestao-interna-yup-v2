@@ -3,6 +3,10 @@
 // código de barras) → quantidade que o cliente queria → conversão realizada? Se sim, o produto que levou no lugar.
 import { useEffect, useRef, useState } from 'react'
 import logo from '../assets/logo-yup.png'
+import { LoaderCircle } from 'lucide-react'
+
+// Bolinha girando do sistema (mesmo ícone e animação do aviso "Carregando…").
+const Girando = ({ size = 20 }: { size?: number }) => <LoaderCircle size={size} className="spin" aria-hidden />
 
 const CHAVE = 'yup.faltas'
 type Sessao = { token: string; nome: string; dispositivo: string }
@@ -58,13 +62,14 @@ function Entrar({ onEntrou }: { onEntrou: (s: Sessao) => void }) {
           <h1>Vendas perdidas</h1>
           <p className="vp-hint">Digite o código da loja. Só na primeira vez neste aparelho.</p>
           <label className="vp-campo">Código da loja<input className="vp-input vp-pin" type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} autoFocus /></label>
-          <button className="vp-btn" disabled={ocupado || pin.length < 4}>{ocupado ? 'Conferindo…' : 'Continuar'}</button>
+          <button className="vp-btn" disabled={ocupado || pin.length < 4}>{ocupado ? <><Girando />Conferindo…</> : 'Continuar'}</button>
         </form>
       ) : (
         <div className="vp-form">
           <h1>Quem é você?</h1>
           <p className="vp-hint">Toque no seu nome. O aparelho vai lembrar.</p>
           <input className="vp-input" placeholder="Filtrar nome" value={filtro} onChange={e => setFiltro(up(e.target.value))} aria-label="Filtrar nome" />
+          {ocupado && <p className="vp-hint vp-procurando"><Girando size={16} />Entrando…</p>}
           <div className="vp-nomes">{lista.filter(a => up(a.nome).includes(filtro)).map(a => <button key={a.id} type="button" className="vp-nome" disabled={ocupado} onClick={() => void escolher(a.id)}>{up(a.nome)}</button>)}</div>
         </div>
       )}
@@ -102,8 +107,13 @@ function Busca({ s, rotulo, onEscolher, permitirLivre }: { s: Sessao; rotulo: st
   if (sugerir) return <Sugestao inicial={q.trim()} onPronto={p => { onEscolher(p); setSugerir(false); setQ('') }} onCancelar={() => setSugerir(false)} />
   return (
     <div className="vp-busca">
-      <label className="vp-campo">{rotulo}<input className="vp-input" value={q} onChange={e => setQ(up(e.target.value))} placeholder="Nome, código ou código de barras" autoComplete="off" /></label>
-      {busy && <p className="vp-hint">Procurando…</p>}
+      <label className="vp-campo">{rotulo}
+        <span className="vp-input-icone">
+          <input className="vp-input" value={q} onChange={e => setQ(up(e.target.value))} placeholder="Nome, código ou código de barras" autoComplete="off" aria-busy={busy || undefined} />
+          {busy && <span className="vp-girando" role="status" aria-label="Procurando"><Girando /></span>}
+        </span>
+      </label>
+      {busy && <p className="vp-hint vp-procurando"><Girando size={16} />Procurando…</p>}
       {rows && (
         <ul className="vp-lista">
           {rows.map(p => (
@@ -191,12 +201,12 @@ export default function Faltas() {
           </div>
         )}
         <label className="vp-campo">Observação (opcional)<input className="vp-input" value={obs} onChange={e => setObs(up(e.target.value))} placeholder="Ex.: cliente volta semana que vem" /></label>
-        <button className="vp-btn" disabled={salvando}>{salvando ? 'Registrando…' : 'Registrar'}</button>
+        <button className="vp-btn" disabled={salvando}>{salvando ? <><Girando />Registrando…</> : 'Registrar'}</button>
       </form>
       <section className="vp-card">
         <h2>Seus registros de hoje {hoje ? `(${hoje.minhas.length})` : ''}</h2>
         {hoje && <p className="vp-hint">Loja hoje: {hoje.total_loja} {hoje.total_loja === 1 ? 'registro' : 'registros'}</p>}
-        {!hoje ? <p className="vp-hint">Carregando…</p> : !hoje.minhas.length ? <p className="vp-hint">Nenhum registro hoje.</p> : (
+        {!hoje ? <p className="vp-hint vp-procurando"><Girando size={16} />Carregando…</p> : !hoje.minhas.length ? <p className="vp-hint">Nenhum registro hoje.</p> : (
           <ul className="vp-regs">{hoje.minhas.map(r => (
             <li key={r.id}><div><b>{r.qtd}× {up(r.descricao)}</b><small>{hora(r.criado_em)} · {r.convertido ? `CONVERTIDO: ${r.conv_qtd}× ${up(r.conv_descricao ?? '')}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
           </ul>

@@ -5,6 +5,7 @@ import { data, dec, int } from './format'
 import { ItemLink } from './ProdutoPainel'
 import { prateleirasPadrao } from './mapaLayout'
 import { Empty, ErrorState, Loading } from './ui'
+import { LoaderCircle } from 'lucide-react'
 
 type ProdPrat = { idmercadoriavariacao: number; descricao: string | null; principal: boolean; ordem: number; capacidade: number | null; saldo: number; deposito: number | null; estoque_erp: number | null; atualizado_em: string }
 type Prat = { id: number; codigo: string; gondola: string; letra: string; lado: string; nivel: number | null; tipo: string; nome: string | null; ativo: boolean; produtos: ProdPrat[] }
@@ -41,7 +42,7 @@ function Acao({ prat, p, onFeito }: { prat: Prat; p: ProdPrat; onFeito: () => vo
 
 function AdicionarProduto({ prat, onFeito }: { prat: Prat; onFeito: () => void }) {
   const [busca, setBusca] = useState(''), [q, setQ] = useState(''), [erro, setErro] = useState<string | null>(null)
-  const { data: r } = useApi<{ rows: { idmercadoriavariacao: number; descricao: string | null; estoque_atual: number | null }[] }>(q.length >= 2 ? `dash/produtos?busca=${encodeURIComponent(q)}&limit=8&offset=0` : null)
+  const { data: r, loading: buscando } = useApi<{ rows: { idmercadoriavariacao: number; descricao: string | null; estoque_atual: number | null }[] }>(q.length >= 2 ? `dash/produtos?busca=${encodeURIComponent(q)}&limit=8&offset=0` : null)
   async function add(id: number) {
     setErro(null)
     try { await api('dash/prateleiras/produto', { method: 'POST', body: JSON.stringify({ prateleira_id: prat.id, idmercadoriavariacao: id }) }); setBusca(''); setQ(''); onFeito() }
@@ -52,8 +53,9 @@ function AdicionarProduto({ prat, onFeito }: { prat: Prat; onFeito: () => void }
       <form onSubmit={e => { e.preventDefault(); setQ(busca.trim()) }}>
         <label className="sr-only" htmlFor={`add-${prat.id}`}>Adicionar produto à prateleira {prat.codigo}</label>
         <input id={`add-${prat.id}`} className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Adicionar produto: código, nome ou código de barras" />
-        <button type="submit" className="btn secondary">Buscar</button>
+        <button type="submit" className="btn secondary" disabled={buscando}>{buscando ? <LoaderCircle size={18} className="spin" aria-label="Procurando" /> : 'Buscar'}</button>
       </form>
+      {q && buscando && <small className="coletor-procurando"><LoaderCircle size={14} className="spin" aria-hidden />Procurando…</small>}
       {q && r && (r.rows.length ? <ul className="prat-busca">{r.rows.map(x => <li key={x.idmercadoriavariacao}><button type="button" className="ver-mais" onClick={() => void add(x.idmercadoriavariacao)}>{x.idmercadoriavariacao} · {x.descricao}</button> <small>{dec(x.estoque_atual)} un. no ERP</small></li>)}</ul> : <small className="muted">Nada encontrado.</small>)}
       {erro && <small className="down" role="alert">{erro}</small>}
     </div>

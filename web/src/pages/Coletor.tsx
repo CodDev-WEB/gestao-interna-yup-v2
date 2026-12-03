@@ -9,6 +9,7 @@ import { BLOCOS, CODIGOS, ILHAS, UNICOS, ZONAS } from '../mapaLayout'
 import { gerarPrateleiras } from '../Prateleiras'
 import { useParam, useParamsSet } from '../ui'
 import logo from '../assets/logo-yup.png'
+import { LoaderCircle } from 'lucide-react'
 
 const LeitorCodigo = lazy(() => import('../LeitorCodigo'))
 
@@ -42,13 +43,14 @@ export default function Coletor() {
 
   // Leitura e cadastro
   const [cod, setCod] = useState(''), [camera, setCamera] = useState(false), [achados, setAchados] = useState<Prod[] | null>(null), [prod, setProd] = useState<Prod | null>(null)
+  const [buscando, setBuscando] = useState(false)
   const [qtd, setQtd] = useState(''), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [salvando, setSalvando] = useState(false)
   const qtdRef = useRef<HTMLInputElement>(null), codRef = useRef<HTMLInputElement>(null)
   const limpar = () => { setCod(''); setAchados(null); setProd(null); setQtd(''); setTimeout(() => codRef.current?.focus(), 50) }
 
   const buscar = useCallback(async (c: string) => {
     const q = c.trim(); if (!q) return
-    setCamera(false); setMsg(null); setProd(null); setCod(q)
+    setCamera(false); setMsg(null); setProd(null); setCod(q); setBuscando(true)
     try {
       const res = await api<{ rows: Prod[] }>(`dash/produtos?busca=${encodeURIComponent(q)}&limit=8&offset=0`)
       const exato = res.rows.filter(p => p.codigobarras === q || String(p.idmercadoriavariacao) === q)
@@ -56,7 +58,7 @@ export default function Coletor() {
       setAchados(l)
       if (l.length === 1) { setProd(l[0]); setTimeout(() => qtdRef.current?.focus(), 50) }
       if (!l.length) setMsg({ ok: false, t: `Nenhum produto com o código ${q}.` })
-    } catch (e) { setMsg({ ok: false, t: e instanceof Error ? e.message : String(e) }) }
+    } catch (e) { setMsg({ ok: false, t: e instanceof Error ? e.message : String(e) }) } finally { setBuscando(false) }
   }, [])
 
   async function salvar() {
@@ -99,7 +101,7 @@ export default function Coletor() {
         </select>
       </label>
 
-      {modulo && (error ? <p className="notice info" role="alert">{error}</p> : !r ? <p className="hint">Carregando…</p> : !r.prateleiras.length ? (
+      {modulo && (error ? <p className="notice info" role="alert">{error}</p> : !r ? <p className="hint coletor-procurando"><LoaderCircle size={16} className="spin" aria-hidden />Carregando…</p> : !r.prateleiras.length ? (
         <div className="coletor-bloco"><p>As prateleiras da loja ainda não foram criadas.</p>
           <button type="button" className="btn" disabled={criando} onClick={async () => { setCriando(true); try { await gerarPrateleiras(); reload() } catch (e) { setMsg({ ok: false, t: e instanceof Error ? e.message : String(e) }) } finally { setCriando(false) } }}>Criar prateleiras padrão</button></div>
       ) : (
@@ -122,8 +124,9 @@ export default function Coletor() {
             <>
               <form className="coletor-ler" onSubmit={e => { e.preventDefault(); void buscar(cod) }}>
                 <input ref={codRef} className="input" inputMode="numeric" value={cod} onChange={e => setCod(e.target.value)} placeholder="Código de barras ou código do produto" aria-label="Código de barras" autoFocus />
-                <button type="submit" className="btn secondary">OK</button>
+                <button type="submit" className="btn secondary" disabled={buscando} aria-label={buscando ? 'Procurando' : 'Procurar'}>{buscando ? <LoaderCircle size={20} className="spin" aria-hidden /> : 'OK'}</button>
               </form>
+              {buscando && <p className="hint coletor-procurando" role="status"><LoaderCircle size={16} className="spin" aria-hidden />Procurando o produto…</p>}
               <button type="button" className="btn coletor-camera" onClick={() => setCamera(true)}>📷 Ler código com a câmera</button>
               {camera && <Suspense fallback={<p className="hint">Abrindo câmera…</p>}><LeitorCodigo onLer={buscar} onFechar={() => setCamera(false)} /></Suspense>}
 
@@ -136,7 +139,7 @@ export default function Coletor() {
                   <label className="coletor-campo">Quantidade contada nesta posição
                     <input ref={qtdRef} className="input coletor-qtd" inputMode="decimal" value={qtd} onChange={e => setQtd(e.target.value)} placeholder="0" />
                   </label>
-                  <div className="coletor-acoes"><button type="submit" className="btn" disabled={salvando}>Salvar em {codigo}</button><button type="button" className="btn secondary" onClick={limpar}>Cancelar</button></div>
+                  <div className="coletor-acoes"><button type="submit" className="btn" disabled={salvando}>{salvando ? <><LoaderCircle size={18} className="spin" aria-hidden />Salvando…</> : `Salvar em ${codigo}`}</button><button type="button" className="btn secondary" onClick={limpar}>Cancelar</button></div>
                 </form>
               )}
               {msg && <p className={`coletor-msg ${msg.ok ? 'ok' : 'erro'}`} role="status">{msg.ok ? '✔ ' : ''}{msg.t}</p>}
