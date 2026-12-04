@@ -40,6 +40,32 @@ export async function prateleirasGondola(db: Supabase, gondola: string) {
   }
 }
 
+/**
+ * Relatório de um móvel do mapa (para conferência e auditoria por amostra): cada produto de cada prateleira ativa,
+ * com o saldo na prateleira, o depósito (estoque do ERP menos todas as prateleiras) e o estoque do ERP.
+ * Móvel de letra (gôndola ou parede: H) junta os módulos H1, H2…; móvel de posição única (Q3) é a própria posição.
+ */
+export async function prateleirasMovel(db: Supabase, codigo: string) {
+  const filtro = /^[A-Z]$/.test(codigo) ? `letra=eq.${codigo}&gondola=match.${encodeURIComponent(`^${codigo}[0-9]+$`)}` : `gondola=eq.${codigo}`
+  const prats = await instalado(db.selectAll<Prat>('map_prateleira', `${filtro}&ativo=is.true&select=*&order=gondola.asc,lado.asc,nivel.asc.nullslast,codigo.asc`))
+  const pp = prats.length ? await db.selectAll<PP>('map_produto_prateleira', `prateleira_id=in.(${prats.map(p => p.id).join(',')})&select=*&order=prateleira_id.asc,ordem.asc`) : []
+  const itens = ids(pp.map(x => Number(x.idmercadoriavariacao)))
+  const info = await produtosInfo(db, itens)
+  const pDe = new Map(prats.map(p => [p.id, p]))
+  const linhas = pp.map(x => {
+    const p = pDe.get(x.prateleira_id)!, i = info.get(Number(x.idmercadoriavariacao))
+    return { prateleira_id: p.id, prateleira: p.codigo, modulo: p.gondola, lado: p.lado, nivel: p.nivel, tipo: p.tipo, idmercadoriavariacao: Number(x.idmercadoriavariacao), descricao: i?.descricao ?? null,
+      principal: x.principal, saldo: n(x.saldo), capacidade: x.capacidade === null ? null : n(x.capacidade),
+      deposito: i ? Math.round((i.erp - i.prateleiras) * 1000) / 1000 : null, estoque_erp: i?.erp ?? null, custo: i?.custo ?? 0, atualizado_em: x.atualizado_em }
+  })
+  const soma = (f: (l: typeof linhas[number]) => number) => Math.round(linhas.reduce((a, l) => a + f(l), 0) * 1000) / 1000
+  return {
+    codigo, prateleiras: prats.length, modulos: [...new Set(prats.map(p => p.gondola))].sort((a, b) => a.length - b.length || a.localeCompare(b)),
+    linhas,
+    total: { produtos: itens.length, posicoes: linhas.length, unidades: soma(l => l.saldo), valor: soma(l => l.saldo * l.custo), zerados: linhas.filter(l => l.saldo <= 0).length, sem_produto: prats.filter(p => !pp.some(x => x.prateleira_id === p.id)).length },
+  }
+}
+
 /** Por gôndola: prateleiras, produtos, unidades e valor na prateleira, produtos zerados e abaixo da metade da capacidade. */
 export async function prateleirasResumo(db: Supabase) {
   const [prats, pp] = await Promise.all([

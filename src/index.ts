@@ -23,7 +23,7 @@ import { estoqueInicialDevido, rodadaEstoqueInicial } from './estoqueInicial'
 import { salvarMeta } from './fechamento'
 import { ponteDevida, rodadaPonte } from './ponte'
 import { acaoPrateleira } from './prateleiras'
-import { acaoGondola } from './gondolas'
+import { acaoMovel } from './gondolas'
 import { definirPin, FaltaErro, rotaFaltas } from './faltas'
 
 const json = (data: unknown, status = 200) =>
@@ -217,8 +217,8 @@ export default {
         try { return json(await salvarMeta(new Supabase(env), await body(req), String(auth.who ?? ''))) }
         catch (e) { if (e instanceof Error && /inválid/.test(e.message)) throw new BadRequest(e.message); throw e }
       }
-      if (req.method === 'POST' && url.pathname.startsWith('/api/dash/gondolas/')) {
-        try { return json(await acaoGondola(new Supabase(env), url.pathname.slice('/api/dash/gondolas/'.length), await body(req), String(auth.who ?? ''))) }
+      if (req.method === 'POST' && url.pathname.startsWith('/api/dash/moveis/')) {
+        try { return json(await acaoMovel(new Supabase(env), url.pathname.slice('/api/dash/moveis/'.length), await body(req), String(auth.who ?? ''))) }
         catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/dash/prateleiras/')) {

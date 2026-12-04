@@ -14,8 +14,8 @@ import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
-import { prateleirasGondola, prateleirasMovimento, prateleirasResumo } from './prateleiras'
-import { gondolasLista } from './gondolas'
+import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
+import { moveisLista } from './gondolas'
 
 export class DashError extends Error {}
 
@@ -606,9 +606,15 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     }
     case 'prateleiras-resumo':
       return prateleirasResumo(db)
-    // Gôndolas montáveis do mapa (posição, direção e montagem de cada letra).
-    case 'gondolas':
-      return gondolasLista(db)
+    // Móveis montáveis do mapa (tipo, posição, direção, medidas e montagem).
+    case 'moveis':
+      return moveisLista(db)
+    // Relatório de um móvel (prateleiras, produtos, prateleira x depósito x ERP) para conferência e auditoria.
+    case 'movel-relatorio': {
+      const c = q.get('codigo') ?? ''
+      if (!/^[A-Z]([0-9]{1,2})?$/.test(c)) throw new DashError('Móvel inválido.')
+      return prateleirasMovel(db, c)
+    }
     case 'prateleiras-mov': {
       const de = ISO.test(q.get('de') ?? '') ? q.get('de')! : hojeBelem(), ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : de
       const g = q.get('gondola')

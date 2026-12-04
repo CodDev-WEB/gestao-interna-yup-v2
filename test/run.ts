@@ -696,11 +696,11 @@ await test('prateleiras: reposição, venda pela principal e depois pelas outras
   }
 })
 
-await test('gôndolas: criar, trocar para ganchos e misto, tirar módulo e desmontar devolvem o saldo ao depósito', async () => {
-  const acao = async (p: object) => (await sb.query<{ r: { prateleiras_ativas: number; retirado: number } }>(`select map_gondola_acao($1::jsonb) as r`, [JSON.stringify(p)])).rows[0].r
+await test('móveis do mapa: criar, trocar para ganchos e misto, tirar módulo e desmontar devolvem o saldo ao depósito; parede e checkout', async () => {
+  const acao = async (p: object) => (await sb.query<{ r: { prateleiras_ativas: number; retirado: number } }>(`select map_movel_acao($1::jsonb) as r`, [JSON.stringify(p)])).rows[0].r
   const prat = async (cod: string) => one<{ tipo: string; ativo: boolean; id: number }>(`select tipo, ativo, id from map_prateleira where codigo = '${cod}'`)
   const mods = (l: { a: string; b: string }[]) => ({ comprimento: 3300, altura: 1650, alturaTampo: 1380, profundidade: 880, prateleiras: 3, pontaInicio: true, pontaFim: false, modulos: l })
-  const base = { letra: 'Z', x: 1, z: 2, rotacao: 90, quem: 'teste' }
+  const base = { codigo: 'Z', tipo: 'gondola', x: 1, z: 2, rotacao: 90, quem: 'teste' }
   try {
     // Criar: 3 módulos x módulo 1: 3+3+topo; módulos 2 e 3: 4+3+topo; + ponta do início
     let r = await acao({ ...base, acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }, { a: 'ganchos', b: 'prateleiras' }, { a: 'misto', b: 'prateleiras' }]) })
@@ -719,17 +719,25 @@ await test('gôndolas: criar, trocar para ganchos e misto, tirar módulo e desmo
     // Desmontar: tudo inativo; montar de novo reativa os mesmos códigos (produto continua ligado)
     r = await acao({ ...base, acao: 'desmontar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }]) })
     assert.equal(r.prateleiras_ativas, 0)
-    assert.equal((await one<{ ativa: boolean }>(`select ativa from map_gondola where letra = 'Z'`)).ativa, false)
+    assert.equal((await one<{ ativa: boolean }>(`select ativa from map_movel where codigo = 'Z'`)).ativa, false)
     r = await acao({ ...base, acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }, { a: 'prateleiras', b: 'prateleiras' }, { a: 'prateleiras', b: 'prateleiras' }]) })
     assert.equal((await prat('Z3-C1')).ativo, true)
     assert.equal(Number((await one<{ n: string }>(`select count(*)::text as n from map_produto_prateleira where prateleira_id = ${p3}`)).n), 1)
-    const hist = await sb.query<{ acao: string }>(`select acao from map_gondola_historico where letra = 'Z' order by id`)
+    const hist = await sb.query<{ acao: string }>(`select acao from map_movel_historico where codigo = 'Z' order by id`)
     assert.deepEqual(hist.rows.map(h => h.acao), ['criar', 'montar', 'desmontar', 'montar'])
     await assert.rejects(acao({ ...base, acao: 'montar', config: mods([]) }))
+    // Parede: só frente e topo; checkout: posição única; letra de gôndola não serve para posição única
+    r = await acao({ codigo: 'Y', tipo: 'parede', x: 0, z: 0, rotacao: 0, quem: 'teste', acao: 'montar', config: mods([{ a: 'prateleiras', b: 'ganchos' }, { a: 'ganchos', b: 'ganchos' }]) })
+    assert.equal(r.prateleiras_ativas, 4 + 5)
+    assert.equal(Number((await one<{ n: string }>(`select count(*)::text as n from map_prateleira where letra = 'Y' and lado = 'costas'`)).n), 0)
+    r = await acao({ codigo: 'X3', tipo: 'checkout', x: 0, z: 0, rotacao: 0, quem: 'teste', acao: 'montar', config: { comprimento: 1200, profundidade: 600, altura: 1000 } })
+    assert.equal(r.prateleiras_ativas, 1); assert.equal((await prat('X3-U')).tipo, 'unico')
+    await assert.rejects(acao({ codigo: 'Z4', tipo: 'balcao', x: 0, z: 0, rotacao: 0, quem: 'teste', acao: 'montar', config: { comprimento: 1200, profundidade: 600, altura: 1000 } }), /em uso/)
+    await assert.rejects(acao({ codigo: 'X', tipo: 'gondola', x: 0, z: 0, rotacao: 0, quem: 'teste', acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }]) }), /em uso/)
   } finally {
     await sb.exec(`delete from map_movimento where idmercadoriavariacao = 990002`)
-    await sb.exec(`delete from map_prateleira where letra = 'Z'`)
-    await sb.exec(`delete from map_gondola_historico where letra = 'Z'; delete from map_gondola where letra = 'Z'`)
+    await sb.exec(`delete from map_prateleira where letra in ('Z', 'Y', 'X')`)
+    await sb.exec(`delete from map_movel_historico where codigo in ('Z', 'Y', 'X3'); delete from map_movel where codigo in ('Z', 'Y', 'X3')`)
   }
 })
 

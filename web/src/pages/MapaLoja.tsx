@@ -1,335 +1,351 @@
-// Mapa 3D da loja: cada gôndola do desenho da loja, ligada aos setores comerciais que vende e pintada pelo número
-// escolhido (venda, margem, estoque parado, validade, em falta, quanto o estoque dura). Clique numa gôndola para ver
-// os números dela. Carregada à parte (three.js só baixa nesta tela).
+// Mapa da loja em 3D. Dois modos:
+//   Ver: a loja inteira, limpa; clicar num móvel leva a câmera até ele, mostra só ele e abre o relatório dele
+//        (prateleiras, produtos, prateleira x depósito x ERP e a auditoria por amostra).
+//   Montar a loja: arrastar os móveis na planta, mudar medidas e montagem, criar, desmontar ou começar do zero.
+// Carregada à parte (three.js só baixa nesta tela).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { useApi } from '../api'
-import { brl, dec, int, pct } from '../format'
-import { api, ApiError } from '../api'
-import { ALA, AREAS_FIXAS, BLOCOS, CODIGOS, ESCALA, ILHAS, PISO, ZONAS, type Zona } from '../mapaLayout'
+import { api, useApi } from '../api'
+import { dec } from '../format'
+import { ALA, AREAS_FIXAS, ESCALA, PISO } from '../mapaLayout'
 import { MovPrateleiras, PainelPrateleiras } from '../Prateleiras'
-import { montarMovel } from '../mobiliario'
-import { type Gondola, configPadrao, glbDaGondola, gondolasPadrao, juntarGondolas, liberarGondola, montarGondola, NOME_TIPO, RESERVADAS } from '../gondola3d'
-import { MontarGondola } from '../MontarGondola'
-import { ErrorState, Loading, PageHead, useParam } from '../ui'
+import { type Movel, NOME_MOVEL, NOME_TIPO, configPadrao, glbDoMovel, juntarMoveis, liberar, lojaPadrao, modulosDe, montarMovel3d, temModulos } from '../moveis3d'
+import { EditorMovel, codigosLivres } from '../EditorMovel'
+import { RelatorioMovel } from '../RelatorioMovel'
+import { PageHead, useParam, useParamsSet } from '../ui'
 
-type Setor = { setor: string; receita: number; lucro: number; margem_pct: number | null; unidades: number; estoque: number; itens_estoque: number; parado: number; itens_parados: number; parado_pct: number | null; em_falta: number; validade: number; vencido: number; lotes_validade: number; cobertura_dias: number | null }
-type Resp = { de: string; ate: string; dias: number; setores: Setor[] }
-type Modo = 'mapa' | 'prateleiras' | 'venda' | 'margem' | 'parado' | 'validade' | 'falta' | 'cobertura'
-type Resumo = { gondolas: { gondola: string; prateleiras: number; produtos: number; unidades: number; valor: number; zerados: number; baixos: number }[]; total_prateleiras: number }
-type Zn = { letra: string; receita: number; lucro: number; custo: number; estoque: number; parado: number; validade: number; falta: number; margem: number | null; cobertura: number | null; setores: Setor[] }
-
-const MODOS: { id: Modo; nome: string; bom: 'alto' | 'baixo'; fmt: (z: Zn) => string; val: (z: Zn) => number | null }[] = [
-  { id: 'mapa', nome: 'Cores do mapa', bom: 'alto', fmt: () => '', val: () => null },
-  { id: 'prateleiras', nome: 'Prateleiras (reposição)', bom: 'alto', fmt: () => '', val: () => null },
-  { id: 'venda', nome: 'Venda', bom: 'alto', fmt: z => brl(z.receita), val: z => z.receita },
-  { id: 'margem', nome: 'Margem', bom: 'alto', fmt: z => pct(z.margem), val: z => z.margem },
-  { id: 'parado', nome: 'Estoque parado', bom: 'baixo', fmt: z => brl(z.parado), val: z => z.parado },
-  { id: 'validade', nome: 'Validade (até 30 dias)', bom: 'baixo', fmt: z => brl(z.validade), val: z => z.validade },
-  { id: 'falta', nome: 'Produtos em falta', bom: 'baixo', fmt: z => `${int(Math.round(z.falta))} itens`, val: z => z.falta },
-  { id: 'cobertura', nome: 'Quanto o estoque dura', bom: 'baixo', fmt: z => (z.cobertura === null ? '—' : `${int(z.cobertura)} dias`), val: z => z.cobertura },
-]
-
-// Escala de cor: verde (bom) → amarelo → vermelho (ruim).
-function corEscala(t: number) { const c = new THREE.Color(); c.setHSL((1 - Math.max(0, Math.min(1, t))) * 0.33, 0.75, 0.5); return c }
-const SEM_DADO = new THREE.Color('#c8cdd2')
 const cx = (px: number) => (px - 790) * ESCALA, cz = (py: number) => (py - 212) * ESCALA
-// Gôndola criada pelo usuário com letra que não está no desenho da loja: sem setor comercial, cor neutra.
-const COR_NOVA = '#7a8a99'
-const zonaDe = (l: string, nome?: string | null): Zona => ZONAS[l] ?? { letra: l, nome: nome || `Gôndola ${l}`, cor: COR_NOVA, setores: [] }
-const LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
-type Edicao = { gd: Gondola; nova: boolean }
-type GondolaApi = Omit<Gondola, 'salva'>
+type MovelApi = Omit<Movel, 'salva'>
+type Edicao = { m: Movel; nova: boolean; original: string }
+const SNAP = 0.05
+const snap = (v: number) => Math.round(v / SNAP) * SNAP
 
-function rotulo(texto: string, cor = '#17283b', fundo = 'rgba(255,255,255,0.92)', tam = 64) {
+function rotulo(texto: string, tam = 40, forte = true) {
   const cv = document.createElement('canvas'), ctx = cv.getContext('2d')!
-  ctx.font = `bold ${tam}px Arial`; const w = Math.ceil(ctx.measureText(texto).width) + tam * 0.6
-  cv.width = w; cv.height = tam * 1.4
-  ctx.fillStyle = fundo; ctx.beginPath(); ctx.roundRect(0, 0, w, cv.height, tam * 0.3); ctx.fill()
-  ctx.font = `bold ${tam}px Arial`; ctx.fillStyle = cor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(texto, w / 2, cv.height / 2)
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }))
-  const k = 0.45 / tam * 64; sp.scale.set(w / cv.height * k, k, 1); sp.renderOrder = 10
+  const fonte = `${forte ? 600 : 400} ${tam}px Inter, Arial`
+  ctx.font = fonte; const w = Math.ceil(ctx.measureText(texto).width) + tam * 0.7
+  cv.width = w; cv.height = tam * 1.5
+  ctx.fillStyle = forte ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0)'; ctx.beginPath(); ctx.roundRect(0, 0, w, cv.height, tam * 0.25); ctx.fill()
+  if (forte) { ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.lineWidth = 2; ctx.stroke() }
+  ctx.font = fonte; ctx.fillStyle = forte ? '#1d1d1f' : '#6b7178'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(texto, w / 2, cv.height / 2)
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }))
+  const k = 0.3 * tam / 40; sp.scale.set(w / cv.height * k, k, 1); sp.renderOrder = 10
   return sp
 }
 
-type Montada = { json: string; raiz: THREE.Group; modulos: THREE.Group[] }
+type Montado = { cfg: string; m: Movel; raiz: THREE.Group; modulos: THREE.Group[]; rotulo: THREE.Sprite; rotMods: THREE.Sprite[] }
 
-function Cena({ cores, sel, onSel, vista, gondolas }: { cores: Record<string, THREE.Color>; sel: string | null; onSel: (l: string | null) => void; vista: '3d' | 'cima'; gondolas: Gondola[] }) {
+function Cena({ moveis, sel, mod, foco, editavel, vista, onSel, onMover }: {
+  moveis: Movel[]; sel: string | null; mod: string | null; foco: boolean; editavel: boolean; vista: '3d' | 'planta'
+  onSel: (codigo: string | null, modulo: string | null) => void; onMover: (codigo: string, x: number, z: number) => void
+}) {
   const ref = useRef<HTMLDivElement>(null)
-  const estado = useRef<{ scene: THREE.Scene; fixos: THREE.Group[]; gond: Map<string, Montada>; moveis: THREE.Group[]; contorno: THREE.Box3Helper; cam: THREE.PerspectiveCamera; ctl: OrbitControls } | null>(null)
-  const onSelRef = useRef(onSel); onSelRef.current = onSel
+  const est = useRef<{ scene: THREE.Scene; mont: Map<string, Montado>; contorno: THREE.Box3Helper; cam: THREE.PerspectiveCamera; ctl: OrbitControls; voo: { pos: THREE.Vector3; alvo: THREE.Vector3 } | null } | null>(null)
+  const cb = useRef({ onSel, onMover, editavel, foco }); cb.current = { onSel, onMover, editavel, foco }
   const [versao, setVersao] = useState(0)
+  const alvoCam = foco ? sel : null
 
   useEffect(() => {
     const el = ref.current!; const W = el.clientWidth, H = el.clientHeight
     const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio)); renderer.setSize(W, H); el.appendChild(renderer.domElement)
-    const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9ecee')
-    const cam = new THREE.PerspectiveCamera(45, W / H, 0.1, 200); const k0 = Math.max(1, 1.5 / (W / H)); cam.position.set(0, 22 * k0, 20 * k0)
-    const ctl = new OrbitControls(cam, renderer.domElement); ctl.target.set(0, 0, 1); ctl.maxPolarAngle = Math.PI / 2.1; ctl.minDistance = 5; ctl.maxDistance = 60; ctl.enableDamping = true
-    scene.add(new THREE.HemisphereLight('#ffffff', '#8d8a84', 1.6)); const sol = new THREE.DirectionalLight('#ffffff', 1.4); sol.position.set(-8, 20, 10); scene.add(sol); const sol2 = new THREE.DirectionalLight('#ffffff', 0.5); sol2.position.set(10, 12, -8); scene.add(sol2)
+    const scene = new THREE.Scene(); scene.background = new THREE.Color('#f4f5f6')
+    const cam = new THREE.PerspectiveCamera(42, W / H, 0.1, 200)
+    const ctl = new OrbitControls(cam, renderer.domElement); ctl.maxPolarAngle = Math.PI / 2.05; ctl.minDistance = 1.5; ctl.maxDistance = 70; ctl.enableDamping = true; ctl.screenSpacePanning = true
+    scene.add(new THREE.HemisphereLight('#ffffff', '#b9b6b0', 1.9)); const sol = new THREE.DirectionalLight('#ffffff', 1.1); sol.position.set(-8, 20, 10); scene.add(sol)
     const forma = (pts: [number, number][]) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(cx(x), cz(y)) : s.moveTo(cx(x), cz(y)))); return s }
-    const piso = new THREE.Mesh(new THREE.ShapeGeometry(forma(PISO)), new THREE.MeshStandardMaterial({ color: '#b3aa9c', roughness: 0.55 })); piso.rotation.x = Math.PI / 2; scene.add(piso)
-    const ala = new THREE.Mesh(new THREE.ShapeGeometry(forma(ALA)), new THREE.MeshLambertMaterial({ color: '#e3ecd9' })); ala.rotation.x = Math.PI / 2; ala.position.y = 0.001; scene.add(ala)
-    // Paredes (com a porta à esquerda)
-    // Paredes do fundo e da direita altas; frente, esquerda e ala baixas, para não tapar as gôndolas.
-    const parede = (x1: number, y1: number, x2: number, y2: number, alt = 2.6) => { const dx = cx(x2) - cx(x1), dz = cz(y2) - cz(y1), len = Math.hypot(dx, dz); const m = new THREE.Mesh(new THREE.BoxGeometry(len, alt, 0.15), new THREE.MeshStandardMaterial({ color: '#8e979b', roughness: 0.9 })); m.position.set((cx(x1) + cx(x2)) / 2, alt / 2, (cz(y1) + cz(y2)) / 2); m.rotation.y = -Math.atan2(dz, dx); scene.add(m) }
-    parede(190, 15, 1390, 15, 3.2); parede(1390, 15, 1390, 410, 3.2); parede(190, 15, 190, 222, 0.3); parede(190, 275, 190, 410, 0.3); parede(190, 410, 1115, 410, 0.3)
-    for (let i = 0; i < ALA.length; i++) { const [a, b] = [ALA[i], ALA[(i + 1) % ALA.length]]; if (i !== 0) parede(a[0], a[1], b[0], b[1], 0.3) }
-    for (const a of AREAS_FIXAS) { const r = rotulo(a.nome, '#2b3a42', 'rgba(255,255,255,0.75)', 40); r.position.set(cx(a.x), 0.4, cz(a.y)); scene.add(r) }
-    // Móveis (gôndolas, paredes com nichos, pallets e balcões), cada um com o código do módulo
-    // As ilhas (P, N, K, H, E) não entram aqui: são gôndolas montáveis, desenhadas pelo efeito abaixo.
-    const fixos: THREE.Group[] = []
-    BLOCOS.forEach((b, bi) => {
-      if (ILHAS.has(b.letra)) return
-      const g = montarMovel(b, CODIGOS[bi], ZONAS[b.letra].cor, cx, cz, bi * 7919 + 13); scene.add(g); fixos.push(g)
-      const r = rotulo(CODIGOS[bi], '#17283b', 'rgba(255,255,255,0.92)', 48); r.position.set(cx(b.x + b.w / 2), b.alt + 0.55, cz(b.y + b.h / 2)); scene.add(r)
-    })
-    const r = rotulo('Farmácia', '#ffffff', 'rgba(226,24,122,0.95)', 44); r.position.set(cx(1016), 2.0, cz(368)); scene.add(r)
-    const contorno = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff8a00')); contorno.visible = false; scene.add(contorno)
-    estado.current = { scene, fixos, gond: new Map(), moveis: [...fixos], contorno, cam, ctl }
-    // Clique
-    const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let baixo = { x: 0, y: 0 }
-    const pd = (e: PointerEvent) => { baixo = { x: e.clientX, y: e.clientY } }
-    const pu = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - baixo.x, e.clientY - baixo.y) > 5) return // arrastou: era giro, não clique
-      const rc = renderer.domElement.getBoundingClientRect(); mouse.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1)
-      ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(estado.current?.moveis ?? [], true)[0]
-      let o: THREE.Object3D | null = hit?.object ?? null; while (o && !o.userData.gondola) o = o.parent
-      onSelRef.current(o ? o.userData.gondola : null)
+    const piso = new THREE.Mesh(new THREE.ShapeGeometry(forma(PISO)), new THREE.MeshStandardMaterial({ color: '#e4e2dd', roughness: 0.9 })); piso.rotation.x = Math.PI / 2; scene.add(piso)
+    const ala = new THREE.Mesh(new THREE.ShapeGeometry(forma(ALA)), new THREE.MeshStandardMaterial({ color: '#ecebe7', roughness: 0.9 })); ala.rotation.x = Math.PI / 2; ala.position.y = 0.001; scene.add(ala)
+    // Grade de 1 m no piso da loja (referência de medida)
+    const grade = new THREE.GridHelper(60, 60, '#d3d1cb', '#dcdad5'); grade.position.y = 0.002; (grade.material as THREE.Material).transparent = true; (grade.material as THREE.Material).opacity = 0.6; scene.add(grade)
+    const parede = (x1: number, y1: number, x2: number, y2: number, alt = 2.6) => { const dx = cx(x2) - cx(x1), dz = cz(y2) - cz(y1), len = Math.hypot(dx, dz); const m = new THREE.Mesh(new THREE.BoxGeometry(len, alt, 0.12), new THREE.MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.95 })); m.position.set((cx(x1) + cx(x2)) / 2, alt / 2, (cz(y1) + cz(y2)) / 2); m.rotation.y = -Math.atan2(dz, dx); scene.add(m) }
+    parede(190, 15, 1390, 15, 0.4); parede(1390, 15, 1390, 410, 0.4); parede(190, 15, 190, 222, 0.2); parede(190, 275, 190, 410, 0.2); parede(190, 410, 1115, 410, 0.2)
+    for (let i = 1; i < ALA.length; i++) { const [a, b] = [ALA[i], ALA[(i + 1) % ALA.length]]; parede(a[0], a[1], b[0], b[1], 0.2) }
+    for (const a of AREAS_FIXAS) { const r = rotulo(a.nome, 34, false); r.position.set(cx(a.x), 0.3, cz(a.y)); scene.add(r) }
+    const contorno = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#0f766e')); contorno.visible = false; scene.add(contorno)
+    est.current = { scene, mont: new Map(), contorno, cam, ctl, voo: null }
+
+    // Clique, seleção e arrasto (modo montar)
+    const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), chao = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p = new THREE.Vector3()
+    let baixo = { x: 0, y: 0 }, arrasto: { codigo: string; dx: number; dz: number; moveu: boolean } | null = null
+    const apontar = (e: PointerEvent) => { const rc = renderer.domElement.getBoundingClientRect(); mouse.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1); ray.setFromCamera(mouse, cam) }
+    const acertar = () => {
+      const s = est.current!; const alvos = [...s.mont.values()].filter(x => x.raiz.visible).flatMap(x => x.modulos)
+      let o: THREE.Object3D | null = ray.intersectObjects(alvos, true)[0]?.object ?? null
+      while (o && !o.userData.modulo) o = o.parent
+      return o ? { codigo: o.userData.codigo as string, modulo: o.userData.modulo as string } : null
     }
-    renderer.domElement.addEventListener('pointerdown', pd); renderer.domElement.addEventListener('pointerup', pu)
-    let raf = 0; const loop = () => { ctl.update(); renderer.render(scene, cam); raf = requestAnimationFrame(loop) }; loop()
+    const pd = (e: PointerEvent) => {
+      baixo = { x: e.clientX, y: e.clientY }
+      if (!cb.current.editavel || e.button !== 0) return
+      apontar(e); const h = acertar(); if (!h) return
+      const mt = est.current!.mont.get(h.codigo)!; ray.ray.intersectPlane(chao, p)
+      arrasto = { codigo: h.codigo, dx: mt.raiz.position.x - p.x, dz: mt.raiz.position.z - p.z, moveu: false }
+      ctl.enabled = false; renderer.domElement.setPointerCapture(e.pointerId)
+      cb.current.onSel(h.codigo, null)
+    }
+    const pm = (e: PointerEvent) => {
+      if (!arrasto) return
+      if (!arrasto.moveu && Math.hypot(e.clientX - baixo.x, e.clientY - baixo.y) < 4) return
+      arrasto.moveu = true; apontar(e)
+      if (ray.ray.intersectPlane(chao, p)) cb.current.onMover(arrasto.codigo, Math.round(snap(p.x + arrasto.dx) * 100) / 100, Math.round(snap(p.z + arrasto.dz) * 100) / 100)
+    }
+    const pu = (e: PointerEvent) => {
+      if (arrasto) { arrasto = null; ctl.enabled = true; return }
+      if (Math.hypot(e.clientX - baixo.x, e.clientY - baixo.y) > 5 || e.button !== 0) return // arrastou a câmera
+      apontar(e); const h = acertar()
+      if (h) cb.current.onSel(h.codigo, cb.current.foco ? (h.modulo === h.codigo ? null : h.modulo) : null)
+      else if (!cb.current.foco) cb.current.onSel(null, null)
+    }
+    renderer.domElement.addEventListener('pointerdown', pd); renderer.domElement.addEventListener('pointermove', pm); renderer.domElement.addEventListener('pointerup', pu)
+    let raf = 0
+    const loop = () => {
+      const s = est.current
+      if (s?.voo) { cam.position.lerp(s.voo.pos, 0.14); ctl.target.lerp(s.voo.alvo, 0.14); if (cam.position.distanceTo(s.voo.pos) < 0.02) s.voo = null }
+      ctl.update(); renderer.render(scene, cam); raf = requestAnimationFrame(loop)
+    }
+    loop()
     const ro = new ResizeObserver(() => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix() }); ro.observe(el)
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); renderer.domElement.removeEventListener('pointerdown', pd); renderer.domElement.removeEventListener('pointerup', pu)
-      scene.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mat = m.material as THREE.Material | THREE.Material[] | undefined; if (Array.isArray(mat)) mat.forEach(x => x.dispose()); else mat?.dispose() })
-      renderer.dispose(); el.removeChild(renderer.domElement); estado.current = null }
+    return () => {
+      cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose()
+      renderer.domElement.removeEventListener('pointerdown', pd); renderer.domElement.removeEventListener('pointermove', pm); renderer.domElement.removeEventListener('pointerup', pu)
+      for (const m of est.current?.mont.values() ?? []) liberar(m.raiz)
+      scene.traverse(o => { const m = o as THREE.Mesh; if (m.geometry && !(o as THREE.Sprite).isSprite) m.geometry.dispose(); const mat = m.material as THREE.Material | undefined; if (mat && !Array.isArray(mat)) { (mat as THREE.SpriteMaterial).map?.dispose(); mat.dispose() } })
+      renderer.dispose(); el.removeChild(renderer.domElement); est.current = null
+    }
   }, [])
 
-  // Gôndolas montáveis: refaz só as que mudaram (o rascunho do editor muda a cada clique).
+  // Móveis: refaz só o que mudou de montagem; mudança só de lugar ou direção move o grupo (arrasto fluido).
   useEffect(() => {
-    const s = estado.current; if (!s) return
-    const vistas = new Set<string>()
-    for (const gd of gondolas) {
-      vistas.add(gd.letra)
-      const json = JSON.stringify([gd.x, gd.z, gd.rotacao, gd.config, gd.nome])
-      const velha = s.gond.get(gd.letra)
-      if (velha?.json === json) continue
-      if (velha) { s.scene.remove(velha.raiz); liberarGondola(velha.raiz) }
-      const { raiz, modulos } = montarGondola(gd, zonaDe(gd.letra).cor)
-      for (const m of modulos) { const rt = rotulo(m.userData.gondola, '#17283b', 'rgba(255,255,255,0.92)', 48); rt.position.copy(m.userData.centro); m.add(rt) }
-      s.scene.add(raiz); raiz.updateMatrixWorld(true)
-      s.gond.set(gd.letra, { json, raiz, modulos })
+    const s = est.current; if (!s) return
+    const vistos = new Set<string>()
+    for (const m of moveis) {
+      vistos.add(m.codigo)
+      const cfg = JSON.stringify([m.tipo, m.config]), velho = s.mont.get(m.codigo)
+      if (velho && velho.cfg === cfg) {
+        velho.raiz.position.set(m.x, 0, m.z); velho.raiz.rotation.y = m.rotacao * Math.PI / 180; velho.m = m; continue
+      }
+      if (velho) { s.scene.remove(velho.raiz); liberar(velho.raiz) }
+      const { raiz, modulos } = montarMovel3d(m)
+      const r = rotulo(m.codigo, 44); r.position.set(0, m.config.altura / 1000 + 0.35, 0); raiz.add(r)
+      const rotMods = temModulos(m.tipo) ? modulos.map(md => { const t = rotulo(md.userData.modulo, 30); t.position.copy(md.userData.centro); t.visible = false; md.add(t); return t }) : []
+      s.scene.add(raiz)
+      s.mont.set(m.codigo, { cfg, m, raiz, modulos, rotulo: r, rotMods })
     }
-    for (const [l, m] of s.gond) if (!vistas.has(l)) { s.scene.remove(m.raiz); liberarGondola(m.raiz); s.gond.delete(l) }
-    s.moveis = [...s.fixos, ...[...s.gond.values()].flatMap(m => m.modulos)]
+    for (const [c, x] of s.mont) if (!vistos.has(c)) { s.scene.remove(x.raiz); liberar(x.raiz); s.mont.delete(c) }
     setVersao(v => v + 1)
-  }, [gondolas])
+  }, [moveis])
 
-  // Cores (placas e faixas) e seleção (contorno amarelo)
+  // Foco (só o móvel escolhido), rótulos e contorno da seleção
   useEffect(() => {
-    const s = estado.current; if (!s) return
-    let selec: THREE.Group | null = null
-    for (const g of s.moveis) {
-      const l = g.userData.letra as string, cod = g.userData.gondola as string
-      ;(g.userData.placa as THREE.MeshStandardMaterial).color.copy(cores[cod] ?? cores[l] ?? new THREE.Color(zonaDe(l).cor))
-      if (sel && (sel === cod || (sel.length === 1 && sel === l && !selec))) selec = g
+    const s = est.current; if (!s) return
+    for (const [c, x] of s.mont) {
+      const este = c === sel
+      x.raiz.visible = !foco || este
+      x.rotulo.visible = !foco
+      x.rotMods.forEach(t => { t.visible = foco && este })
     }
-    if (selec && sel && sel.length === 1) { const box = new THREE.Box3(); for (const g of s.moveis) if (g.userData.letra === sel) box.expandByObject(g.children[0]); s.contorno.box.copy(box) }
-    else if (selec) s.contorno.box.setFromObject(selec.children[0])
-    s.contorno.box.expandByScalar(0.12); s.contorno.visible = !!selec
-  }, [cores, sel, versao])
-  // Vista
-  useEffect(() => {
-    const s = estado.current; if (!s) return
-    const k = Math.max(1, 1.5 / s.cam.aspect) // tela estreita (celular): afasta para caber a loja inteira
-    if (vista === 'cima') { s.cam.position.set(0, 32 * k, 2.5); s.ctl.target.set(0, 0, 2) } else { s.cam.position.set(0, 22 * k, 20 * k); s.ctl.target.set(0, 0, 1) }
-  }, [vista])
+    const alvo = sel ? s.mont.get(sel) : null
+    const obj = alvo ? (mod ? alvo.modulos.find(m => m.userData.modulo === mod) ?? alvo.raiz : alvo.raiz) : null
+    if (obj) { obj.updateWorldMatrix(true, true); const b = new THREE.Box3(); obj.traverse(o => { if ((o as THREE.Mesh).isMesh) b.expandByObject(o) }); s.contorno.box.copy(b.expandByScalar(0.05)) }
+    s.contorno.visible = !!obj && (editavel || !!mod)
+  }, [sel, mod, foco, editavel, versao])
 
-  return <div ref={ref} className="mapa-cena" role="img" aria-label="Mapa 3D da loja. Arraste para girar, use a roda do mouse ou dois dedos para aproximar e clique numa gôndola para ver os números dela. A mesma informação está na tabela abaixo." />
+  // Câmera: loja inteira, planta (de cima) ou voando até o móvel em foco
+  useEffect(() => {
+    const s = est.current; if (!s) return
+    const k = Math.max(1, 1.5 / s.cam.aspect)
+    s.ctl.enableRotate = vista === '3d'
+    s.ctl.mouseButtons = vista === 'planta' ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
+    s.ctl.touches = vista === 'planta' ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN } : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
+    const alvo = alvoCam ? s.mont.get(alvoCam) : null
+    if (alvo) {
+      const m = alvo.m, L = m.config.comprimento / 1000, H = m.config.altura / 1000, a = m.rotacao * Math.PI / 180
+      // Frente: lado A da gôndola (-z local), frente da parede e dos balcões (+z local)
+      const fz = m.tipo === 'gondola' ? -1 : 1, nx = fz * Math.sin(a), nz = fz * Math.cos(a)
+      const d = Math.max(3.4, L * 1.05 + 1.6), centro = new THREE.Vector3(m.x, H * 0.4, m.z)
+      s.voo = vista === 'planta' ? { pos: new THREE.Vector3(m.x, Math.max(5, L * 1.4), m.z + 0.01), alvo: new THREE.Vector3(m.x, 0, m.z) }
+        : { pos: new THREE.Vector3(m.x + nx * d, H + 1.5, m.z + nz * d), alvo: centro }
+    } else s.voo = vista === 'planta' ? { pos: new THREE.Vector3(0, 30 * k, 2.01), alvo: new THREE.Vector3(0, 0, 2) } : { pos: new THREE.Vector3(0, 19 * k, 17 * k), alvo: new THREE.Vector3(0, 0, 1) }
+  }, [vista, alvoCam, versao > 0])
+
+  return <div ref={ref} className="mapa-cena" role="img" aria-label="Mapa 3D da loja. Clique num móvel para ir até ele e ver o relatório. A lista ao lado tem os mesmos móveis." />
 }
 
 export default function MapaLoja() {
-  const [modo, setModo] = useParam('cor', 'venda')
-  const [dias, setDias] = useParam('dias', '30')
-  const [sel, setSel] = useParam('gondola')
-  const [vista, setVista] = useState<'3d' | 'cima'>('3d')
-  const { data: r, error, loading, reload } = useApi<Resp>(`dash/mapa-loja?dias=${dias}`)
-  const resumo = useApi<Resumo>('dash/prateleiras-resumo')
+  const [sel] = useParam('m'), [mod, setMod] = useParam('mod')
+  const setP = useParamsSet(), ir = (m: string, md = '') => setP({ m, mod: md })
+  const [modoP] = useParam('modo', 'ver'), modo: 'ver' | 'montar' = modoP === 'montar' ? 'montar' : 'ver'
+  const [vista, setVista] = useState<'3d' | 'planta'>(modo === 'montar' ? 'planta' : '3d')
+  const [busca, setBusca] = useState('')
   const [mper, setMper] = useParam('mper', 'dia'), [mref, setMref] = useParam('mref')
-  const letraSel = sel ? sel.charAt(0) : '', modulo = sel && sel.length > 1 ? sel : null
-  const m = MODOS.find(x => x.id === modo) ?? MODOS[1]
+  const lista = useApi<{ moveis: MovelApi[] }>('dash/moveis')
+  const padrao = useMemo(() => lojaPadrao(cx, cz), [])
+  const todos = useMemo(() => juntarMoveis(lista.data?.moveis ?? [], padrao), [lista.data, padrao])
+  const ativos = useMemo(() => todos.filter(m => m.ativa), [todos])
+  const [ed, setEd] = useState<Edicao | null>(null)
+  const [salvando, setSalvando] = useState(false), [erro, setErro] = useState<string | null>(null), [aviso, setAviso] = useState<string | null>(null)
+  const pronto = !!(lista.data || lista.error)
+  const naCena = useMemo(() => !pronto ? [] : ed ? [...ativos.filter(m => m.codigo !== ed.m.codigo), ed.m] : ativos, [pronto, ativos, ed])
+  const movel = sel ? (ed?.m.codigo === sel ? ed.m : ativos.find(m => m.codigo === sel)) ?? null : null
+  const foco = modo === 'ver' && !!movel
+  const titulo = (m: Movel) => `${NOME_MOVEL[m.tipo]} ${m.codigo}${m.nome ? ` · ${m.nome}` : ''}`
+  const sujo = !!ed && JSON.stringify(ed.m) !== ed.original
 
-  // Gôndolas montáveis: as salvas no banco valem; as ilhas do desenho entram como padrão até serem salvas.
-  const lista = useApi<{ gondolas: GondolaApi[] }>('dash/gondolas')
-  const padrao = useMemo(() => gondolasPadrao(cx, cz), [])
-  const todas = useMemo(() => juntarGondolas(lista.data?.gondolas ?? [], padrao), [lista.data, padrao])
-  const ativas = useMemo(() => todas.filter(g => g.ativa), [todas])
-  const [edicao, setEdicao] = useState<Edicao | null>(null)
-  const [salvando, setSalvando] = useState(false), [erroEd, setErroEd] = useState<string | null>(null), [aviso, setAviso] = useState<string | null>(null)
-  const prontas = !!(lista.data || lista.error)
-  const naCena = useMemo(() => !prontas ? [] : edicao ? [...ativas.filter(g => g.letra !== edicao.gd.letra), edicao.gd] : ativas, [prontas, ativas, edicao])
-  const livres = useMemo(() => LETRAS.filter(l => !RESERVADAS.has(l) && !ativas.some(g => g.letra === l)), [ativas])
-  const gdSel = letraSel ? ativas.find(g => g.letra === letraSel) ?? null : null
-  // Códigos de módulo que existem agora (paredes e balcões do desenho + módulos das gôndolas montadas).
-  const codigos = useMemo(() => [...CODIGOS.filter(c => !ILHAS.has(c.charAt(0))), ...ativas.flatMap(g => g.config.modulos.map((_, i) => `${g.letra}${i + 1}`))], [ativas])
-
-  function novaGondola() {
-    const letra = livres[0]
-    if (!letra) { setAviso('Todas as letras livres já estão em uso.'); return }
-    setErroEd(null); setAviso(null); setSel('')
-    setEdicao({ nova: true, gd: { letra, nome: '', x: Math.round(cx(700) * 100) / 100, z: Math.round(cz(335) * 100) / 100, rotacao: 0, config: configPadrao(5, 5500), ativa: true, salva: false } })
+  function abrirEdicao(m: Movel, nova = false) { setErro(null); setEd({ m: structuredClone(m), nova, original: nova ? '' : JSON.stringify(m) }) }
+  function escolher(codigo: string | null, modulo: string | null) {
+    if (modo === 'montar') {
+      if (ed && codigo === ed.m.codigo) return
+      if (sujo && !confirm('Descartar as mudanças não salvas deste móvel?')) return
+      const m = codigo ? ativos.find(x => x.codigo === codigo) : null
+      ir(codigo ?? ''); if (m) abrirEdicao(m); else setEd(null)
+      return
+    }
+    ir(codigo ?? '', modulo ?? '')
   }
-  async function enviar(acao: 'montar' | 'desmontar', gd: Gondola) {
-    const r = await api<{ letra: string; prateleiras_ativas: number; retirado: number }>(`dash/gondolas/${acao}`, { method: 'POST', body: JSON.stringify({ letra: gd.letra, nome: gd.nome, x: gd.x, z: gd.z, rotacao: gd.rotacao, config: gd.config }) })
-    lista.reload(); resumo.reload()
-    return r
+  function trocarModo(m: 'ver' | 'montar') {
+    if (m === modo) return
+    if (sujo && !confirm('Descartar as mudanças não salvas?')) return
+    setEd(null); setErro(null); setAviso(null); setP({ modo: m === 'ver' ? null : m, mod: null })
+    if (m === 'montar') { setVista('planta'); const x = sel ? ativos.find(a => a.codigo === sel) : null; if (x) abrirEdicao(x) } else setVista('3d')
+  }
+  async function enviar(acao: 'montar' | 'desmontar', m: Movel) {
+    return api<{ codigo: string; prateleiras_ativas: number; retirado: number }>(`dash/moveis/${acao}`, { method: 'POST', body: JSON.stringify({ codigo: m.codigo, tipo: m.tipo, nome: m.nome, x: m.x, z: m.z, rotacao: m.rotacao, config: m.config }) })
   }
   async function salvar() {
-    if (!edicao) return
-    setSalvando(true); setErroEd(null)
+    if (!ed) return
+    setSalvando(true); setErro(null)
     try {
-      const r = await enviar('montar', edicao.gd)
-      setAviso(`Gôndola ${r.letra} ${edicao.nova ? 'criada' : 'montada'}: ${int(r.prateleiras_ativas)} prateleiras em uso.${r.retirado ? ` ${dec(r.retirado)} un. voltaram ao depósito.` : ''}`)
-      setEdicao(null); setSel(r.letra)
-    } catch (e) { setErroEd(e instanceof Error ? e.message : String(e)) } finally { setSalvando(false) }
+      const r = await enviar('montar', ed.m)
+      setAviso(`${titulo(ed.m)}: montagem salva, ${r.prateleiras_ativas} prateleira(s) em uso.${r.retirado ? ` ${dec(r.retirado)} un. voltaram ao depósito.` : ''}`)
+      lista.reload(); setEd({ ...ed, nova: false, original: JSON.stringify(ed.m) }); ir(ed.m.codigo)
+    } catch (e) { setErro(e instanceof Error ? e.message : String(e)) } finally { setSalvando(false) }
   }
-  async function desmontar(gd: Gondola) {
-    if (!confirm(`Desmontar a gôndola ${gd.letra}? Ela sai do mapa, as prateleiras dela deixam de ser usadas e o saldo que estava nelas volta para o depósito. O histórico fica guardado e dá para montar de novo depois.`)) return
-    setSalvando(true); setAviso(null)
-    try { const r = await enviar('desmontar', gd); setAviso(`Gôndola ${gd.letra} desmontada.${r.retirado ? ` ${dec(r.retirado)} un. voltaram ao depósito.` : ''}`); setSel('') }
-    catch (e) { setAviso(e instanceof ApiError || e instanceof Error ? e.message : String(e)) } finally { setSalvando(false) }
+  async function desmontar(m: Movel) {
+    if (!confirm(`Desmontar ${titulo(m)}? Ele sai do mapa, as prateleiras dele deixam de ser usadas e o saldo que estava nelas volta para o depósito. O histórico fica guardado.`)) return
+    setSalvando(true); setErro(null)
+    try { const r = await enviar('desmontar', m); setAviso(`${titulo(m)}: desmontado(a).${r.retirado ? ` ${dec(r.retirado)} un. voltaram ao depósito.` : ''}`); setEd(null); ir(''); lista.reload() }
+    catch (e) { setErro(e instanceof Error ? e.message : String(e)) } finally { setSalvando(false) }
   }
-  async function baixar(gd: Gondola) {
-    const url = URL.createObjectURL(await glbDaGondola(gd))
-    const a = document.createElement('a'); a.href = url; a.download = `gondola-${gd.letra}.glb`; a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
+  async function doZero() {
+    if (!confirm(`Começar a loja do zero? Os ${ativos.length} móveis saem do mapa e o saldo de todas as prateleiras volta para o depósito. O histórico fica guardado e dá para montar tudo de novo.`)) return
+    setSalvando(true); setErro(null); setEd(null); ir('')
+    try { for (const m of ativos) await enviar('desmontar', m); setAviso('Loja vazia. Use "Novo móvel" para montar.') }
+    catch (e) { setAviso(e instanceof Error ? e.message : String(e)) } finally { setSalvando(false); lista.reload() }
+  }
+  function novo() {
+    if (sujo && !confirm('Descartar as mudanças não salvas?')) return
+    const tipo = 'gondola', codigo = codigosLivres(tipo, ativos)[0] ?? ''
+    abrirEdicao({ codigo, tipo, nome: '', x: 0, z: 2, rotacao: 0, config: configPadrao(tipo, 5), ativa: true, salva: false }, true); ir(codigo)
+  }
+  async function baixar(m: Movel) {
+    const url = URL.createObjectURL(await glbDoMovel(m))
+    const a = document.createElement('a'); a.href = url; a.download = `movel-${m.codigo}.glb`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000)
   }
 
-  // Cada setor é dividido em partes iguais entre as gôndolas que o vendem.
-  const zonas = useMemo(() => {
-    const out: Record<string, Zn> = {}
-    if (!r) return out
-    const porSetor = new Map(r.setores.map(s => [s.setor, s]))
-    const qtas = new Map<string, number>(); for (const z of Object.values(ZONAS)) for (const s of z.setores) qtas.set(s, (qtas.get(s) ?? 0) + 1)
-    for (const z of Object.values(ZONAS)) {
-      const ss = z.setores.map(s => porSetor.get(s)).filter((x): x is Setor => !!x)
-      const parte = (f: (s: Setor) => number) => ss.reduce((a, s) => a + f(s) / (qtas.get(s.setor) ?? 1), 0)
-      const receita = parte(s => s.receita), lucro = parte(s => s.lucro), custo = receita - lucro, estoque = parte(s => s.estoque)
-      out[z.letra] = { letra: z.letra, receita, lucro, custo, estoque, parado: parte(s => s.parado), validade: parte(s => s.validade + s.vencido), falta: parte(s => s.em_falta),
-        margem: receita ? lucro / receita * 100 : null, cobertura: custo > 0 ? estoque / (custo / r.dias) : null, setores: ss }
-    }
-    return out
-  }, [r])
-  const cores = useMemo(() => {
-    const out: Record<string, THREE.Color> = {}
-    if (m.id === 'prateleiras') {
-      const g = new Map((resumo.data?.gondolas ?? []).map(x => [x.gondola, x]))
-      for (const c of codigos) { const x = g.get(c); out[c] = !x || !x.produtos ? SEM_DADO : x.zerados ? new THREE.Color('#e04848') : x.baixos ? new THREE.Color('#f2c230') : new THREE.Color('#3fb950') }
-      return out
-    }
-    if (m.id === 'mapa' || !r) return out
-    const vs = Object.entries(zonas).filter(([l]) => ZONAS[l].setores.length).map(([, z]) => m.val(z)).filter((v): v is number => v !== null)
-    const lim = m.id === 'cobertura' ? 180 : Math.max(...vs, 0), base = m.id === 'cobertura' ? 15 : 0
-    for (const [l, z] of Object.entries(zonas)) {
-      const v = m.val(z)
-      if (!ZONAS[l].setores.length || v === null || lim <= base) { out[l] = SEM_DADO; continue }
-      const t = (v - base) / (lim - base)
-      out[l] = corEscala(m.bom === 'alto' ? 1 - t : t)
-    }
-    return out
-  }, [zonas, m, r, resumo.data, codigos])
-  const z: Zn | null = !letraSel ? null : zonas[letraSel] ?? (r && gdSel ? { letra: letraSel, receita: 0, lucro: 0, custo: 0, estoque: 0, parado: 0, validade: 0, falta: 0, margem: null, cobertura: null, setores: [] } : null)
-  const zn = z ? zonaDe(z.letra, gdSel?.nome) : null
-  const ladoTxt = (gd: Gondola, l: 'a' | 'b') => (['prateleiras', 'ganchos', 'misto'] as const).map(t => [t, gd.config.modulos.filter(x => x[l] === t).length] as const).filter(([, n]) => n).map(([t, n]) => `${n} ${NOME_TIPO[t].toLowerCase()}`).join(', ')
-  const semSetor = r?.setores.find(s => s.setor === 'Sem categoria')
+  const grupos = useMemo(() => {
+    const q = busca.trim().toLowerCase()
+    const f = ativos.filter(m => !q || m.codigo.toLowerCase().includes(q) || (m.nome ?? '').toLowerCase().includes(q) || NOME_MOVEL[m.tipo].toLowerCase().includes(q))
+    return (['gondola', 'parede', 'pallet', 'balcao', 'checkout'] as const).map(t => ({ t, l: f.filter(m => m.tipo === t) })).filter(g => g.l.length)
+  }, [ativos, busca])
+  const descr = (m: Movel) => temModulos(m.tipo) ? `${m.config.modulos?.length ?? 0} módulos · ${dec(m.config.comprimento / 1000)} m` : `${dec(m.config.comprimento / 1000)} × ${dec(m.config.profundidade / 1000)} m`
 
   return (
     <>
       <PageHead section="LOJA" title="Mapa da loja">
-        A loja em 3D, com cada gôndola pintada pelo número escolhido. Arraste para girar, use a roda do mouse (ou dois dedos) para aproximar e clique num módulo para ver os números dele e as prateleiras: o que tem em cada uma, repor, contar e retirar.
+        Clique num móvel para ir até ele e ver o relatório: o que tem em cada prateleira, o saldo na prateleira, no depósito e no ERP, e a auditoria por amostra. Em Montar a loja você arrasta, mede e monta cada móvel.
       </PageHead>
-      <div className="controls">
-        <div className="chips" role="group" aria-label="Pintar as gôndolas por">
-          {MODOS.map(x => <button key={x.id} className="chip" aria-pressed={m.id === x.id} onClick={() => setModo(x.id)}>{x.nome}</button>)}
+      <div className="mapa-barra">
+        <div className="segs" role="group" aria-label="Modo">
+          <button type="button" className="seg" aria-pressed={modo === 'ver'} onClick={() => trocarModo('ver')}>Ver</button>
+          <button type="button" className="seg" aria-pressed={modo === 'montar'} onClick={() => trocarModo('montar')}>Montar a loja</button>
         </div>
-        <div className="chips" role="group" aria-label="Período">
-          {[['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['365', '12 meses']].map(([v, n]) => <button key={v} className="chip" aria-pressed={dias === v} onClick={() => setDias(v)}>{n}</button>)}
+        <div className="segs" role="group" aria-label="Vista">
+          <button type="button" className="seg" aria-pressed={vista === '3d'} onClick={() => setVista('3d')}>3D</button>
+          <button type="button" className="seg" aria-pressed={vista === 'planta'} onClick={() => setVista('planta')}>Planta</button>
         </div>
-        {!edicao && <button type="button" className="btn" onClick={novaGondola}>+ Nova gôndola</button>}
-        <div className="chips" role="group" aria-label="Vista">
-          <button className="chip" aria-pressed={vista === '3d'} onClick={() => setVista('3d')}>3D</button>
-          <button className="chip" aria-pressed={vista === 'cima'} onClick={() => setVista('cima')}>Vista de cima</button>
-        </div>
+        {foco && <button type="button" className="btn secondary" onClick={() => ir('')}>← Loja inteira</button>}
+        {modo === 'montar' && <>
+          <button type="button" className="btn" onClick={novo} disabled={salvando}>+ Novo móvel</button>
+          <button type="button" className="btn secondary" onClick={() => void doZero()} disabled={salvando || !ativos.length}>Começar do zero</button>
+        </>}
+        <small className="muted mapa-dica">{vista === 'planta' ? 'Arraste para mover a vista · roda do mouse aproxima' : 'Arraste para girar · botão direito move · roda aproxima'}{modo === 'montar' ? ' · arraste um móvel para mudar o lugar (passo de 5 cm)' : ''}</small>
       </div>
-      {error ? <ErrorState message={error} onRetry={reload} /> : (
-        <div className="mapa-grid" aria-busy={loading || undefined}>
-          <div className="mapa-palco">
-            <Cena cores={cores} sel={edicao ? edicao.gd.letra : sel || null} onSel={l => { if (!edicao) setSel(l ?? '') }} vista={vista} gondolas={naCena} />
-            {m.id === 'prateleiras' ? <div className="mapa-legenda" aria-hidden><b style={{ color: '#e04848' }}>■</b> produto zerado <b style={{ color: '#f2c230' }}>■</b> abaixo da metade <b style={{ color: '#3fb950' }}>■</b> ok <em>cinza: sem produtos</em></div>
-              : m.id !== 'mapa' && <div className="mapa-legenda" aria-hidden><span>{m.bom === 'alto' ? 'mais' : 'menos'}</span><i /><span>{m.bom === 'alto' ? 'menos' : 'mais'}</span><em>cinza: sem dado</em></div>}
-          </div>
-          <aside className={`aud-card mapa-painel${sel || edicao ? ' aberto' : ''}`} aria-live="polite">
-            {sel && !edicao && <button type="button" className="mapa-fechar" onClick={() => setSel('')} aria-label="Fechar e voltar ao mapa">✕</button>}
-            {aviso && !edicao && <p className="notice ok" role="status">{aviso}</p>}
-            {edicao ? (
-              <MontarGondola gd={edicao.gd} nova={edicao.nova} livres={edicao.nova ? livres : [edicao.gd.letra]} salvando={salvando} erro={erroEd}
-                onChange={gd => setEdicao({ ...edicao, gd })} onSalvar={() => void salvar()} onCancelar={() => { setEdicao(null); setErroEd(null) }} />
-            ) : !r ? <Loading rows={4} /> : !z || !zn ? (
-              <>
-                <h2>Clique numa gôndola</h2>
-                <p className="hint">Período: últimos {r.dias} dias. Os números de cada setor comercial são divididos em partes iguais entre as gôndolas que o vendem.</p>
-                <p className="hint">Para pôr uma gôndola nova na loja use <b>+ Nova gôndola</b>. Para trocar prateleiras por ganchos, clique na gôndola e em <b>Montar</b>.</p>
-                {lista.error && <p className="notice info" role="status">{lista.error}</p>}
-                {semSetor && semSetor.estoque > 0 && <p className="notice info">{brl(semSetor.estoque)} de estoque está em produtos sem setor comercial definido e não aparece em nenhuma gôndola. <Link to="/setores">Classificar produtos</Link></p>}
-              </>
-            ) : (
-              <>
-                <h2><span className="mapa-letra" style={{ background: zn.cor }}>{modulo ?? z.letra}</span> {zn.nome}</h2>
-                {gdSel && (
-                  <div className="gd-resumo">
-                    <p className="hint">Gôndola {gdSel.letra}: {gdSel.config.modulos.length} módulos, {dec(gdSel.config.comprimento / 1000)} m. Lado A: {ladoTxt(gdSel, 'a')}. Lado B: {ladoTxt(gdSel, 'b')}.</p>
-                    <div className="gd-botoes">
-                      <button type="button" className="btn" disabled={salvando} onClick={() => { setErroEd(null); setAviso(null); setEdicao({ nova: false, gd: structuredClone(gdSel) }) }}>Montar / mover</button>
-                      <button type="button" className="btn secondary" onClick={() => void baixar(gdSel)}>Baixar 3D (.glb)</button>
-                      <button type="button" className="btn secondary" disabled={salvando} onClick={() => void desmontar(gdSel)}>Desmontar</button>
-                    </div>
-                  </div>
-                )}
-                {modulo && <><h3 className="fech-sub">Prateleiras do módulo {modulo}</h3><Link className="btn" to={`/coletor?modulo=${modulo}`}>Contar no Coletor (leitor de código)</Link><PainelPrateleiras key={`${modulo}-${lista.data ? JSON.stringify(gdSel?.config.modulos) : ''}`} gondola={modulo} onGerou={resumo.reload} /><h3 className="fech-sub">Setor {z.letra} na loja toda</h3></>}
-                {!zn.setores.length ?<p className="hint">Esta área não tem setor comercial ligado no sistema.</p> : (
-                  <>
-                    <dl className="mapa-kpis">
-                      <div><dt>Venda</dt><dd>{brl(z.receita)}</dd></div><div><dt>Margem</dt><dd>{pct(z.margem)}</dd></div>
-                      <div><dt>Estoque a custo</dt><dd>{brl(z.estoque)}</dd></div><div><dt>Estoque dura</dt><dd>{z.cobertura === null ? '—' : `${int(z.cobertura)} dias`}</dd></div>
-                      <div><dt>Parado (90+ dias)</dt><dd>{brl(z.parado)}</dd></div><div><dt>Validade em 30 dias</dt><dd>{brl(z.validade)}</dd></div>
-                    </dl>
-                    <h3 className="fech-sub">Setores desta gôndola</h3>
-                    <ul className="mapa-setores">{z.setores.map(s => (
-                      <li key={s.setor}><b>{s.setor}</b><small>venda {brl(s.receita)} · margem {pct(s.margem_pct)} · estoque {brl(s.estoque)} · {int(s.em_falta)} em falta · {int(s.itens_parados)} parados</small>
-                        <Link to={`/relatorios?fonte=vendas&g=item&m=qtd,liquido,lucro,margem&ordem=liquido&f_setor_comercial=${encodeURIComponent(s.setor)}`}>ver produtos vendidos</Link></li>))}
-                    </ul>
-                    {z.setores.some(s => Object.values(ZONAS).filter(x => x.setores.includes(s.setor)).length > 1) && <p className="hint">Setores que aparecem em mais de uma gôndola têm os números divididos entre elas.</p>}
-                  </>
-                )}
-                <button type="button" className="btn secondary" onClick={() => setSel('')}>Ver a loja toda</button>
-              </>
-            )}
-          </aside>
+      {lista.error && <p className="notice info" role="status">{lista.error} Enquanto isso, o mapa mostra a loja do desenho e não salva mudanças.</p>}
+      {aviso && <p className="notice ok" role="status">{aviso}</p>}
+
+      <div className="mapa-grid">
+        <div className="mapa-palco">
+          <Cena moveis={naCena} sel={sel || null} mod={mod || null} foco={foco} editavel={modo === 'montar'} vista={vista} onSel={escolher}
+            onMover={(c, x, z) => setEd(e => (e && e.m.codigo === c ? { ...e, m: { ...e.m, x, z } } : e))} />
         </div>
+        <aside className={`aud-card mapa-painel${sel || ed ? ' aberto' : ''}`}>
+          {modo === 'montar' ? (ed ? (
+            <EditorMovel m={ed.m} nova={ed.nova} todos={naCena} salvando={salvando} erro={erro} onChange={m => { setEd({ ...ed, m }); if (ed.nova) ir(m.codigo) }}
+              onSalvar={() => void salvar()} onCancelar={() => { setEd(null); setErro(null); if (ed.nova) ir('') }} onDesmontar={() => void desmontar(ed.m)} onBaixar={() => void baixar(ed.m)} />
+          ) : (
+            <>
+              <h2>Montar a loja</h2>
+              <p className="hint">Clique num móvel (no mapa ou na lista) para editar. Arraste no mapa para mudar o lugar; o painel mostra o espaço livre até os vizinhos. Nada muda no estoque até você salvar.</p>
+              <ListaMoveis grupos={grupos} busca={busca} setBusca={setBusca} sel={sel} descr={descr} onEscolher={c => escolher(c, null)} />
+            </>
+          )) : movel ? (
+            <>
+              <button type="button" className="mapa-fechar" onClick={() => ir('')} aria-label="Voltar à loja inteira">✕</button>
+              <h2 className="mov-tit"><span className="mov-cod">{movel.codigo}</span>{NOME_MOVEL[movel.tipo]}{movel.nome ? ` · ${movel.nome}` : ''}</h2>
+              <p className="hint">{descr(movel)} · altura {dec(movel.config.altura / 1000)} m{!movel.salva ? ' · do desenho da loja (ainda não salvo)' : ''}</p>
+              {temModulos(movel.tipo) && (
+                <div className="mov-mods" role="group" aria-label="Módulos">
+                  {(movel.config.modulos ?? []).map((md, i) => { const c = `${movel.codigo}${i + 1}`; return (
+                    <button key={c} type="button" className="seg" aria-pressed={mod === c} onClick={() => setMod(mod === c ? '' : c)} title={movel.tipo === 'gondola' ? `A: ${NOME_TIPO[md.a]} · B: ${NOME_TIPO[md.b]}` : NOME_TIPO[md.a]}>{c}</button>) })}
+                </div>
+              )}
+              <div className="ed-botoes">
+                <button type="button" className="btn secondary" onClick={() => trocarModo('montar')}>Editar montagem</button>
+                {(mod || !temModulos(movel.tipo)) && <Link className="btn secondary" to={`/coletor?modulo=${mod || movel.codigo}`}>Contar no Coletor</Link>}
+              </div>
+              {(mod || !temModulos(movel.tipo)) ? <><h3 className="fech-sub">Prateleiras {mod || movel.codigo}</h3><PainelPrateleiras gondola={mod || movel.codigo} /></>
+                : <p className="hint">Escolha um módulo (no 3D ou acima) para repor, contar e ligar produtos às prateleiras dele.</p>}
+            </>
+          ) : (
+            <>
+              <h2>Móveis da loja</h2>
+              <ListaMoveis grupos={grupos} busca={busca} setBusca={setBusca} sel={sel} descr={descr} onEscolher={c => escolher(c, null)} />
+            </>
+          )}
+        </aside>
+      </div>
+
+      {foco && movel && (
+        <section className="aud-card section" aria-labelledby="rel-h">
+          <h2 id="rel-h">Relatório · {titulo(movel)}</h2>
+          <RelatorioMovel key={movel.codigo} codigo={movel.codigo} titulo={titulo(movel)} modulo={mod || null} onModulo={m => setMod(m ?? '')} />
+        </section>
       )}
-      {r && (
-        <div className="table-wrap section" tabIndex={0} role="region" aria-label="Gôndolas da loja"><table>
-          <caption className="sr-only">Números por gôndola</caption>
-          <thead><tr><th>Gôndola</th><th className="r">Venda</th><th className="r">Margem</th><th className="r">Estoque a custo</th><th className="r">Estoque dura</th><th className="r">Parado</th><th className="r">Validade 30 dias</th><th className="r">Em falta</th></tr></thead>
-          <tbody>{Object.values(ZONAS).map(zz => { const x = zonas[zz.letra]; return (
-            <tr key={zz.letra} className={letraSel === zz.letra ? 'linha-atual' : undefined}><td className="wrap"><button type="button" className="ver-mais" onClick={() => setSel(zz.letra)}>{zz.letra}</button> {zz.nome}</td>
-              <td className="r money">{zz.setores.length ? brl(x.receita) : '—'}</td><td className="r">{zz.setores.length ? pct(x.margem) : '—'}</td><td className="r money">{zz.setores.length ? brl(x.estoque) : '—'}</td>
-              <td className="r">{x.cobertura === null ? '—' : `${int(x.cobertura)} dias`}</td><td className="r money">{zz.setores.length ? brl(x.parado) : '—'}</td><td className="r money">{zz.setores.length ? brl(x.validade) : '—'}</td><td className="r">{zz.setores.length ? int(Math.round(x.falta)) : '—'}</td></tr>) })}</tbody>
-        </table></div>
-      )}
-      {resumo.error ? <p className="notice info section" role="status">{resumo.error}</p> : <MovPrateleiras gondola={modulo} tipo={mper} refData={mref} setTipo={setMper} setRef={setMref} />}
+      <details className="section mapa-mov"><summary>Entradas e saídas das prateleiras{mod ? ` · ${mod}` : ''}</summary>
+        <MovPrateleiras gondola={mod || (movel && !temModulos(movel.tipo) ? movel.codigo : null)} tipo={mper} refData={mref} setTipo={setMper} setRef={setMref} />
+      </details>
     </>
+  )
+}
+
+function ListaMoveis({ grupos, busca, setBusca, sel, descr, onEscolher }: { grupos: { t: Movel['tipo']; l: Movel[] }[]; busca: string; setBusca: (s: string) => void; sel: string; descr: (m: Movel) => string; onEscolher: (c: string) => void }) {
+  return (
+    <div className="mov-lista">
+      <input className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar móvel (código ou nome)" aria-label="Procurar móvel" />
+      {!grupos.length && <p className="hint">Nenhum móvel.</p>}
+      {grupos.map(g => (
+        <section key={g.t}><h3>{NOME_MOVEL[g.t]}{g.l.length > 1 ? 's' : ''} <small>{g.l.length}</small></h3>
+          <ul>{g.l.map(m => (
+            <li key={m.codigo}><button type="button" aria-current={sel === m.codigo || undefined} onClick={() => onEscolher(m.codigo)}>
+              <b>{m.codigo}</b><span>{m.nome || descr(m)}</span>{m.nome && <small>{descr(m)}</small>}
+            </button></li>))}
+          </ul>
+        </section>
+      ))}
+      <p className="hint">{grupos.reduce((s, g) => s + g.l.length, 0)} móveis · {grupos.reduce((s, g) => s + g.l.reduce((a, m) => a + modulosDe(m).length, 0), 0)} posições</p>
+    </div>
   )
 }
