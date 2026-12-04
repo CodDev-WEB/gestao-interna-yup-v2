@@ -72,19 +72,21 @@ export function PainelPrateleiras({ gondola, onGerou }: { gondola: string; onGer
       <button type="button" className="btn" disabled={gerando} onClick={async () => { setGerando(true); try { const x = await gerarPrateleiras(); setMsg(`${x.criadas} prateleiras criadas na loja.`); reload(); onGerou?.() } catch (e) { setMsg(e instanceof Error ? e.message : String(e)) } finally { setGerando(false) } }}>Criar as prateleiras padrão da loja</button>
       {msg && <p className="hint" role="status">{msg}</p>}</div>
   )
-  const lados = [...new Set(r.prateleiras.map(p => p.lado))]
+  const ativas = r.prateleiras.filter(p => p.ativo !== false)
+  if (!ativas.length) return <p className="hint">Este módulo está desmontado: nenhuma prateleira em uso.</p>
+  const lados = [...new Set(ativas.map(p => p.lado))]
   async function principal(p: Prat, x: ProdPrat) { await api('dash/prateleiras/produto', { method: 'POST', body: JSON.stringify({ prateleira_id: p.id, idmercadoriavariacao: x.idmercadoriavariacao, principal: true }) }); reload() }
   async function remover(p: Prat, x: ProdPrat) { if (!confirm(`Tirar ${x.descricao ?? x.idmercadoriavariacao} da prateleira ${p.codigo}? O saldo dela volta a contar como depósito.`)) return; await api('dash/prateleiras/produto', { method: 'POST', body: JSON.stringify({ prateleira_id: p.id, idmercadoriavariacao: x.idmercadoriavariacao, remover: true }) }); reload() }
   return (
     <div className="prat-lista">
       {lados.map(l => (
         <section key={l}><h4>{LADO[l] ?? l}</h4>
-          {r.prateleiras.filter(p => p.lado === l).sort((a, b) => (b.nivel ?? 0) - (a.nivel ?? 0)).map(p => {
+          {ativas.filter(p => p.lado === l).sort((a, b) => (b.nivel ?? 0) - (a.nivel ?? 0)).map(p => {
             const vazio = p.produtos.filter(x => x.saldo <= 0).length
             return (
               <div key={p.id} className={`prat ${vazio ? 'prat-falta' : ''}`}>
                 <button type="button" className="prat-cab" aria-expanded={aberta === p.id} onClick={() => setAberta(aberta === p.id ? null : p.id)}>
-                  <b>{p.codigo}</b>{p.nome && <span> · {p.nome}</span>}<small>{p.produtos.length ? `${p.produtos.length} ${p.produtos.length === 1 ? 'produto' : 'produtos'} · ${dec(p.produtos.reduce((a, x) => a + x.saldo, 0))} un.${vazio ? ` · ${vazio} zerado${vazio > 1 ? 's' : ''}` : ''}` : 'vazia'}</small>
+                  <b>{p.codigo}</b>{p.tipo === 'gancheira' && <span className="prat-tag">ganchos</span>}{p.nome && <span> · {p.nome}</span>}<small>{p.produtos.length ? `${p.produtos.length} ${p.produtos.length === 1 ? 'produto' : 'produtos'} · ${dec(p.produtos.reduce((a, x) => a + x.saldo, 0))} un.${vazio ? ` · ${vazio} zerado${vazio > 1 ? 's' : ''}` : ''}` : 'vazia'}</small>
                 </button>
                 {aberta === p.id && (
                   <div className="prat-corpo">

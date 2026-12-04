@@ -17,7 +17,7 @@ function caixa(g: THREE.Group, mat: THREE.Material, w: number, h: number, d: num
 }
 
 /** Produtos nas prateleiras: caixinhas coloridas (uma InstancedMesh por móvel). */
-function produtos(g: THREE.Group, lugares: { x: number; y: number; z: number; w: number; d: number; hmax: number }[], seed: number) {
+export function produtos(g: THREE.Group, lugares: { x: number; y: number; z: number; w: number; d: number; hmax: number }[], seed: number) {
   const r = rng(seed), itens: { x: number; y: number; z: number; w: number; h: number; d: number; c: string }[] = []
   for (const l of lugares) {
     let x = l.x - l.w / 2 + 0.03

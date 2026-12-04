@@ -1407,3 +1407,28 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-girando { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); display: grid; color: var(--turquoise-ink, #0b7f89); }
 .vp-procurando, .coletor-procurando { display: flex; align-items: center; gap: 8px; color: var(--turquoise-ink, #0b7f89) !important; font-weight: 600; }
 .vp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+
+/* Gôndolas montáveis (mapa da loja) */
+.prat-tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #1d1d1f; color: #fff; }
+.gd-resumo { margin: 0 0 10px; }
+.gd-botoes { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.gd-editor h2 { font-size: 16px; margin: 0 0 6px; }
+.gd-editor { display: grid; gap: 10px; }
+.gd-grupo { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.gd-grupo legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
+.gd-linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.gd-campo { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.gd-campo span { display: flex; align-items: center; gap: 4px; color: var(--ink-2); }
+.gd-campo .input { width: 84px; min-height: 36px; }
+.gd-largo { flex: 1; min-width: 140px; }
+.gd-largo .input { width: 100%; }
+.gd-check { display: flex; align-items: center; gap: 5px; font-size: 13px; min-height: 36px; }
+.gd-setas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gd-todos { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd-mods { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gd-mods th, .gd-mods td { padding: 3px 4px; text-align: left; }
+.gd-mods thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.gd-tipo { width: 100%; min-height: 34px; border-radius: 6px; border: 1px solid var(--line-2); font: inherit; font-weight: 600; cursor: pointer; }
+.gd-prateleiras { background: #efe3cd; color: #5b4521; }
+.gd-ganchos { background: #2a2a2d; color: #fff; border-color: #2a2a2d; }
+.gd-misto { background: linear-gradient(180deg, #2a2a2d 50%, #efe3cd 50%); color: #fff; text-shadow: 0 0 3px #000; }

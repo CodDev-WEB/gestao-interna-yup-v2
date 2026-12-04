@@ -696,4 +696,41 @@ await test('prateleiras: reposição, venda pela principal e depois pelas outras
   }
 })
 
+await test('gôndolas: criar, trocar para ganchos e misto, tirar módulo e desmontar devolvem o saldo ao depósito', async () => {
+  const acao = async (p: object) => (await sb.query<{ r: { prateleiras_ativas: number; retirado: number } }>(`select map_gondola_acao($1::jsonb) as r`, [JSON.stringify(p)])).rows[0].r
+  const prat = async (cod: string) => one<{ tipo: string; ativo: boolean; id: number }>(`select tipo, ativo, id from map_prateleira where codigo = '${cod}'`)
+  const mods = (l: { a: string; b: string }[]) => ({ comprimento: 3300, altura: 1650, alturaTampo: 1380, profundidade: 880, prateleiras: 3, pontaInicio: true, pontaFim: false, modulos: l })
+  const base = { letra: 'Z', x: 1, z: 2, rotacao: 90, quem: 'teste' }
+  try {
+    // Criar: 3 módulos x módulo 1: 3+3+topo; módulos 2 e 3: 4+3+topo; + ponta do início
+    let r = await acao({ ...base, acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }, { a: 'ganchos', b: 'prateleiras' }, { a: 'misto', b: 'prateleiras' }]) })
+    assert.equal(r.prateleiras_ativas, 7 + 8 + 8 + 1)
+    assert.deepEqual([(await prat('Z1-F3')).tipo, (await prat('Z1-F4')).ativo], ['nivel', false])
+    assert.deepEqual([(await prat('Z2-F1')).tipo, (await prat('Z2-F4')).tipo, (await prat('Z2-F4')).ativo], ['gancheira', 'gancheira', true])
+    assert.deepEqual([(await prat('Z3-F2')).tipo, (await prat('Z3-F3')).tipo], ['nivel', 'gancheira'])
+    assert.equal((await prat('Z1-LE')).ativo, true); assert.equal((await prat('Z3-LD')).ativo, false)
+    // Produto com saldo no módulo 3; tirar o módulo 3 devolve o saldo ao depósito (retirada)
+    const p3 = (await prat('Z3-C1')).id
+    await sb.exec(`insert into map_produto_prateleira (prateleira_id, idmercadoriavariacao, principal, saldo) values (${p3}, 990002, true, 7)`)
+    r = await acao({ ...base, acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }, { a: 'ganchos', b: 'prateleiras' }]) })
+    assert.equal(Number(r.retirado), 7); assert.equal((await prat('Z3-C1')).ativo, false)
+    const mov = await one<{ q: string; tipo: string }>(`select qtd::text as q, tipo from map_movimento where idmercadoriavariacao = 990002`)
+    assert.deepEqual([Number(mov.q), mov.tipo], [-7, 'retirada'])
+    // Desmontar: tudo inativo; montar de novo reativa os mesmos códigos (produto continua ligado)
+    r = await acao({ ...base, acao: 'desmontar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }]) })
+    assert.equal(r.prateleiras_ativas, 0)
+    assert.equal((await one<{ ativa: boolean }>(`select ativa from map_gondola where letra = 'Z'`)).ativa, false)
+    r = await acao({ ...base, acao: 'montar', config: mods([{ a: 'prateleiras', b: 'prateleiras' }, { a: 'prateleiras', b: 'prateleiras' }, { a: 'prateleiras', b: 'prateleiras' }]) })
+    assert.equal((await prat('Z3-C1')).ativo, true)
+    assert.equal(Number((await one<{ n: string }>(`select count(*)::text as n from map_produto_prateleira where prateleira_id = ${p3}`)).n), 1)
+    const hist = await sb.query<{ acao: string }>(`select acao from map_gondola_historico where letra = 'Z' order by id`)
+    assert.deepEqual(hist.rows.map(h => h.acao), ['criar', 'montar', 'desmontar', 'montar'])
+    await assert.rejects(acao({ ...base, acao: 'montar', config: mods([]) }))
+  } finally {
+    await sb.exec(`delete from map_movimento where idmercadoriavariacao = 990002`)
+    await sb.exec(`delete from map_prateleira where letra = 'Z'`)
+    await sb.exec(`delete from map_gondola_historico where letra = 'Z'; delete from map_gondola where letra = 'Z'`)
+  }
+})
+
 console.log(`\n${passed} testes passaram.`)

@@ -77,7 +77,12 @@ export function prateleirasPadrao(): PratPadrao[] {
     for (let n = 1; n <= 4; n++) add(`F${n}`, 'frente', n, 'nivel')
     if (ILHAS.has(b.letra)) for (let n = 1; n <= 4; n++) add(`C${n}`, 'costas', n, 'nivel')
     add('T5', 'topo', 5, 'nivel')
-    if (ILHAS.has(b.letra)) { add('LE', 'lateral_esq', null, 'gancheira'); add('LD', 'lateral_dir', null, 'gancheira') }
+    // Ilha = uma gôndola por letra: a lateral esquerda fica no primeiro módulo e a direita no último (as pontas).
+    if (ILHAS.has(b.letra)) {
+      const num = Number(g.slice(1)), tot = BLOCOS.filter(x => x.letra === b.letra).length
+      if (num === 1) add('LE', 'lateral_esq', null, 'gancheira')
+      if (num === tot) add('LD', 'lateral_dir', null, 'gancheira')
+    }
   })
   return out
 }
