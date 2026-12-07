@@ -143,6 +143,16 @@ export async function definirPin(db: Supabase, pin: unknown, quem: string) {
   return { ok: true }
 }
 
+/** Contato do cliente: das colunas próprias ou, antes da migração, do trecho "CLIENTE: NOME · WHATSAPP 91988887777" da observação. */
+function contatoDe(r: { observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null }) {
+  if (r.cliente_nome || r.cliente_whatsapp) return { cliente_nome: r.cliente_nome ?? null, cliente_whatsapp: r.cliente_whatsapp ?? null, observacao: r.observacao }
+  const m = /(?:^| · )CLIENTE: (.*)$/.exec(r.observacao ?? '')
+  if (!m) return { cliente_nome: null, cliente_whatsapp: null, observacao: r.observacao }
+  const zap = /WHATSAPP (\d{10,11})/.exec(m[1])?.[1] ?? null
+  const nome = m[1].split(' · ').filter(x => !x.startsWith('WHATSAPP ')).join(' ').trim() || null
+  return { cliente_nome: nome, cliente_whatsapp: zap, observacao: (r.observacao ?? '').slice(0, m.index).trim() || null }
+}
+
 export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
   const ini = new Date(`${de}T03:00:00Z`).toISOString(), fim = new Date(new Date(`${ate}T03:00:00Z`).getTime() + 86400_000).toISOString()
   const [rows, cfg] = await Promise.all([
@@ -178,6 +188,6 @@ export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
     // Sugestões de produtos novos: pedidos de produtos que a loja não tem cadastrados (nome, marca e detalhe digitados).
     sugestoes: [...prod.values()].filter(p => !p.id).map(p => ({ ...p, atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
     atendentes: [...vend.values()].map(v => ({ ...v, perdido: v.perdido / 100, recuperado: v.recuperado / 100, conversao_pct: v.registros ? Math.round(v.convertidos * 1000 / v.registros) / 10 : null })).sort((a, b) => b.registros - a.registros),
-    registros: rows.map(r => ({ ...r, perdido: perdido(r) / 100 })),
+    registros: rows.map(r => ({ ...r, ...contatoDe(r), perdido: perdido(r) / 100 })),
   }
 }
