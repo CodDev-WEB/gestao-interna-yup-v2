@@ -9,9 +9,9 @@ import { ItemLink } from '../ProdutoPainel'
 import { Empty, ErrorState, Loading, PageHead, useParam } from '../ui'
 
 const fone = (d: string) => d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : d
-type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[]; setor?: string }
+type Prod = { id: number | null; descricao: string; preco_unitario?: number | null; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[]; setor?: string }
 type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null }
-type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null; estoque_atual?: number | null }
+type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; preco_unitario?: number | null; valor_total?: number | null; conv_preco_unitario?: number | null; conv_valor_total?: number | null; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null; estoque_atual?: number | null }
 type Cat = { categoria: string; registros: number; unidades: number; produtos: number; pct_registros: number | null; procurado: number; perdido: number; pct_perdido: number | null; pct_procurado: number | null; convertidos: number; conversao_pct: number | null; recuperado: number }
 type Resp = { categorias?: Cat[]; total_procurado?: number; de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
 
@@ -47,9 +47,9 @@ function documento(r: Resp): Documento {
     totais: { registros: t.registros, pct_registros: t.registros ? 100 : null, unidades: t.unidades, procurado, perdido: t.perdido, pct_perdido: t.perdido ? 100 : null, convertidos: t.convertidos, conversao_pct: t.conversao_pct, recuperado: t.recuperado } })
   if (r.produtos.length) secoes.push({ nome: 'Produtos em falta', colunas: [
     { chave: 'descricao', titulo: 'Produto', tipo: 'texto', sub: 'setor' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' }, { chave: 'registros', titulo: 'Vezes', tipo: 'inteiro' },
-    { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }, { chave: 'pct', titulo: '% do perdido', tipo: 'pct' },
+    { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' }, { chave: 'preco', titulo: 'Valor unitário', tipo: 'moeda' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }, { chave: 'pct', titulo: '% do perdido', tipo: 'pct' },
     { chave: 'convertidos', titulo: 'Convertidas', tipo: 'inteiro' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' }, { chave: 'ultima', titulo: 'Último pedido', tipo: 'texto' }],
-    linhas: r.produtos.map(p => ({ codigo: String(p.id), descricao: p.descricao, setor: p.setor ?? 'Sem setor', registros: p.registros, unidades: p.unidades, perdido: p.perdido, pct: pctDe(p.perdido * 100, t.perdido * 100), convertidos: p.convertidos, estoque: p.estoque_atual, ultima: diaDe(p.ultima) })),
+    linhas: r.produtos.map(p => ({ codigo: String(p.id), descricao: p.descricao, setor: p.setor ?? 'Sem setor', registros: p.registros, unidades: p.unidades, preco: p.preco_unitario ?? null, perdido: p.perdido, pct: pctDe(p.perdido * 100, t.perdido * 100), convertidos: p.convertidos, estoque: p.estoque_atual, ultima: diaDe(p.ultima) })),
     totais: { registros: r.produtos.reduce((a, p) => a + p.registros, 0), unidades: r.produtos.reduce((a, p) => a + p.unidades, 0), perdido: somaC(r.produtos, p => p.perdido), convertidos: r.produtos.reduce((a, p) => a + p.convertidos, 0) } })
   if (r.sugestoes.length) secoes.push({ nome: 'Sugestões de produtos novos (a loja não vende)', colunas: [
     { chave: 'descricao', titulo: 'Produto pedido', tipo: 'texto', sub: 'obs' }, { chave: 'registros', titulo: 'Vezes', tipo: 'inteiro' }, { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' },
@@ -64,18 +64,19 @@ function documento(r: Resp): Documento {
     totais: { registros: t.registros, pct_registros: t.registros ? 100 : null, convertidos: t.convertidos, conversao_pct: t.conversao_pct, recuperado: t.recuperado, perdido: t.perdido, pct_perdido: t.perdido ? 100 : null } })
   if (contatos.length) secoes.push({ nome: 'Clientes para avisar', colunas: [
     { chave: 'cliente', titulo: 'Cliente', tipo: 'texto', sub: 'whatsapp' }, { chave: 'situacao', titulo: 'Situação', tipo: 'texto' },
-    { chave: 'produto', titulo: 'Produto que veio buscar', tipo: 'texto' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' },
+    { chave: 'produto', titulo: 'Produto que veio buscar', tipo: 'texto' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' }, { chave: 'preco', titulo: 'Valor unitário', tipo: 'moeda' }, { chave: 'total', titulo: 'Valor total', tipo: 'moeda' },
     { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' }, { chave: 'data', titulo: 'Data', tipo: 'texto' }],
     linhas: contatos.map(x => ({ situacao: temEstoque(x) ? 'Chegou: avisar' : !x.idmercadoriavariacao ? 'Produto novo' : 'Aguardando', cliente: x.cliente_nome || '—', whatsapp: x.cliente_whatsapp ? fone(x.cliente_whatsapp) : '—',
-      codigo: x.idmercadoriavariacao ? String(x.idmercadoriavariacao) : '—', produto: x.descricao, qtd: x.qtd, estoque: x.idmercadoriavariacao ? Number(x.estoque_atual ?? 0) : null, data: diaDe(x.criado_em) })) })
+      codigo: x.idmercadoriavariacao ? String(x.idmercadoriavariacao) : '—', produto: x.descricao, qtd: x.qtd, preco: x.preco_unitario || null, total: x.valor_total || null, estoque: x.idmercadoriavariacao ? Number(x.estoque_atual ?? 0) : null, data: diaDe(x.criado_em) })) })
   secoes.push({ nome: 'Todos os registros', colunas: [
     { chave: 'data', titulo: 'Data', tipo: 'texto', sub: 'hora' }, { chave: 'atendente', titulo: 'Atendente', tipo: 'texto' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' },
-    { chave: 'produto', titulo: 'Procurou', tipo: 'texto', sub: 'detalhe' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' }, { chave: 'conversao', titulo: 'Conversão', tipo: 'texto' },
+    { chave: 'produto', titulo: 'Procurou', tipo: 'texto', sub: 'detalhe' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' }, { chave: 'preco', titulo: 'Valor unitário', tipo: 'moeda' }, { chave: 'total', titulo: 'Valor total', tipo: 'moeda' },
+    { chave: 'conversao', titulo: 'Conversão', tipo: 'texto', sub: 'conv_valor' },
     { chave: 'cod_conv', titulo: 'Cód. conversão', tipo: 'texto' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }],
     linhas: regs.map(x => ({ data: diaDe(x.criado_em), hora: hora(x.criado_em), atendente: x.vendedora_nome, codigo: x.idmercadoriavariacao ? String(x.idmercadoriavariacao) : '—', produto: x.descricao,
       detalhe: [x.observacao, (x.cliente_nome || x.cliente_whatsapp) && `cliente: ${[x.cliente_nome, x.cliente_whatsapp && fone(x.cliente_whatsapp)].filter(Boolean).join(' · ')}`].filter(Boolean).join(' · '),
-      qtd: x.qtd, conversao: x.convertido ? `Sim: ${dec(x.conv_qtd)}× ${x.conv_descricao ?? ''}` : 'Não', cod_conv: x.convertido && x.conv_idmercadoriavariacao ? String(x.conv_idmercadoriavariacao) : '—', perdido: x.perdido || null })),
-    totais: { qtd: regs.reduce((a, x) => a + Number(x.qtd), 0), perdido: t.perdido } })
+      qtd: x.qtd, preco: x.preco_unitario || null, total: x.valor_total || null, conv_valor: x.convertido && x.conv_preco_unitario ? `${brl(x.conv_preco_unitario)} cada · total ${brl(x.conv_valor_total ?? 0)}` : '', conversao: x.convertido ? `Sim: ${dec(x.conv_qtd)}× ${x.conv_descricao ?? ''}` : 'Não', cod_conv: x.convertido && x.conv_idmercadoriavariacao ? String(x.conv_idmercadoriavariacao) : '—', perdido: x.perdido || null })),
+    totais: { qtd: regs.reduce((a, x) => a + Number(x.qtd), 0), total: somaC(regs, x => x.valor_total ?? 0), perdido: t.perdido } })
   return {
     titulo: 'Vendas perdidas',
     subtitulo: [`Período: ${data(r.de)} a ${data(r.ate)}`, 'Registrado pelas atendentes no app da loja', 'Valor procurado = quantidade × preço de venda. Deixou de vender = só o que não foi convertido em outro produto.', 'Estoque hoje: posição atual do ERP'].join('\n'),
@@ -157,10 +158,10 @@ export default function VendasPerdidas() {
           ) : aba === 'produtos' ? (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Produtos mais procurados"><table>
               <caption className="sr-only">Produtos mais procurados</caption>
-              <thead><tr><th>Produto</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Deixou de vender</th><th className="r">Convertidas</th><th className="r">Estoque hoje</th><th className="r">Último pedido</th></tr></thead>
+              <thead><tr><th>Produto</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Valor unitário</th><th className="r">Deixou de vender</th><th className="r">Convertidas</th><th className="r">Estoque hoje</th><th className="r">Último pedido</th></tr></thead>
               <tbody>{r.produtos.map((p, i) => (
                 <tr key={i}><td className="wrap">{p.id ? <ItemLink id={p.id}>{p.descricao}</ItemLink> : <>{p.descricao}<small>não cadastrado no ERP</small></>}{p.setor && <small>{p.setor}</small>}</td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td>
-                  <td className="r money">{brl(p.perdido)}</td><td className="r">{int(p.convertidos)}</td><td className="r">{p.estoque_atual === null ? '—' : dec(p.estoque_atual)}</td><td className="r">{data(p.ultima)}</td></tr>))}
+                  <td className="r money">{p.preco_unitario ? brl(p.preco_unitario) : '—'}</td><td className="r money">{brl(p.perdido)}</td><td className="r">{int(p.convertidos)}</td><td className="r">{p.estoque_atual === null ? '—' : dec(p.estoque_atual)}</td><td className="r">{data(p.ultima)}</td></tr>))}
               </tbody></table></div>
           ) : aba === 'sugestoes' ? (
             !r.sugestoes.length ? <Empty>Nenhuma sugestão de produto novo no período.</Empty> : (
@@ -180,7 +181,7 @@ export default function VendasPerdidas() {
           ) : aba === 'contatos' ? (!contatos.length ? <Empty>Nenhum cliente deixou nome ou WhatsApp no período.</Empty> : (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Clientes para avisar"><table>
               <caption className="sr-only">Clientes para avisar</caption>
-              <thead><tr><th>Situação</th><th>Cliente</th><th>WhatsApp</th><th>Produto que veio buscar</th><th className="r">Qtd</th><th className="r">Estoque hoje</th><th>Quando</th><th>Atendente</th></tr></thead>
+              <thead><tr><th>Situação</th><th>Cliente</th><th>WhatsApp</th><th>Produto que veio buscar</th><th className="r">Qtd</th><th className="r">Valor unitário</th><th className="r">Valor total</th><th className="r">Estoque hoje</th><th>Quando</th><th>Atendente</th></tr></thead>
               <tbody>{contatos.map(x => {
                 const ok = chegou(x), primeiro = x.cliente_nome ? x.cliente_nome.split(' ')[0] : ''
                 const msg = `Olá${primeiro ? `, ${primeiro.charAt(0) + primeiro.slice(1).toLowerCase()}` : ''}! Aqui é da Yup Petstore. O produto que você procurou (${x.descricao}) ${ok ? 'já está disponível na loja' : 'ainda não chegou, mas avisaremos assim que chegar'}.`
@@ -190,6 +191,7 @@ export default function VendasPerdidas() {
                   <td>{x.cliente_whatsapp ? <a href={`https://wa.me/55${x.cliente_whatsapp}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer">{fone(x.cliente_whatsapp)}</a> : '—'}</td>
                   <td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : <>{x.descricao}<small>não cadastrado no ERP</small></>}{x.convertido && <small>levou no lugar: {dec(x.conv_qtd)}× {x.conv_descricao}{x.conv_idmercadoriavariacao ? ` (cód. ${x.conv_idmercadoriavariacao})` : ''}</small>}{x.observacao && <small>{x.observacao}</small>}</td>
                   <td className="r">{dec(x.qtd)}</td>
+                  <td className="r money">{x.preco_unitario ? brl(x.preco_unitario) : '—'}</td><td className="r money">{x.valor_total ? brl(x.valor_total) : '—'}</td>
                   <td className="r">{x.idmercadoriavariacao ? dec(x.estoque_atual ?? 0) : '—'}</td>
                   <td>{dh(x.criado_em)}</td><td className="wrap">{x.vendedora_nome}</td>
                 </tr>
@@ -198,9 +200,9 @@ export default function VendasPerdidas() {
           )          ) : (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Todos os registros"><table>
               <caption className="sr-only">Todos os registros</caption>
-              <thead><tr><th>Quando</th><th>Atendente</th><th className="r">Cód.</th><th>Procurou</th><th className="r">Qtd</th><th>Conversão</th><th className="r">Cód. conversão</th><th className="r">Deixou de vender</th></tr></thead>
+              <thead><tr><th>Quando</th><th>Atendente</th><th className="r">Cód.</th><th>Procurou</th><th className="r">Qtd</th><th className="r">Valor unitário</th><th className="r">Valor total</th><th>Conversão</th><th className="r">Cód. conversão</th><th className="r">Deixou de vender</th></tr></thead>
               <tbody>{r.registros.map(x => <tr key={x.id}><td>{dh(x.criado_em)}</td><td className="wrap">{x.vendedora_nome}</td><td className="r">{x.idmercadoriavariacao ?? '—'}</td><td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.observacao && <small>{x.observacao}</small>}{(x.cliente_nome || x.cliente_whatsapp) && <small>cliente: {[x.cliente_nome, x.cliente_whatsapp && fone(x.cliente_whatsapp)].filter(Boolean).join(' · ')}</small>}</td>
-                <td className="r">{dec(x.qtd)}</td><td className="wrap">{x.convertido ? <><span className="pill good">Sim: {dec(x.conv_qtd)}×</span> {x.conv_idmercadoriavariacao ? <ItemLink id={x.conv_idmercadoriavariacao}>{x.conv_descricao}</ItemLink> : x.conv_descricao}</> : <span className="pill bad">Não</span>}</td><td className="r">{x.convertido && x.conv_idmercadoriavariacao ? x.conv_idmercadoriavariacao : '—'}</td><td className="r money">{x.perdido ? brl(x.perdido) : '—'}</td></tr>)}</tbody>
+                <td className="r">{dec(x.qtd)}</td><td className="r money">{x.preco_unitario ? brl(x.preco_unitario) : '—'}</td><td className="r money">{x.valor_total ? brl(x.valor_total) : '—'}</td><td className="wrap">{x.convertido ? <><span className="pill good">Sim: {dec(x.conv_qtd)}×</span> {x.conv_idmercadoriavariacao ? <ItemLink id={x.conv_idmercadoriavariacao}>{x.conv_descricao}</ItemLink> : x.conv_descricao}{x.conv_preco_unitario ? <small>{brl(x.conv_preco_unitario)} cada · total {brl(x.conv_valor_total ?? 0)}</small> : null}</> : <span className="pill bad">Não</span>}</td><td className="r">{x.convertido && x.conv_idmercadoriavariacao ? x.conv_idmercadoriavariacao : '—'}</td><td className="r money">{x.perdido ? brl(x.perdido) : '—'}</td></tr>)}</tbody>
             </table></div>
           )}
           <Pin definido={r.pin_definido} quando={r.pin_atualizado_em} onSalvou={reload} />
