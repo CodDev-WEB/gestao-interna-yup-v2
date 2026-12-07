@@ -1,7 +1,7 @@
 // Vendas perdidas: o que os clientes procuraram e a loja não tinha (registrado pelas atendentes no app /faltas),
 // quanto deixou de vender, quanto foi convertido para outro produto e por quem. Também define o código da loja.
-import { useState } from 'react'
-import { FileSpreadsheet, FileText } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { ChevronRight, FileSpreadsheet, FileText } from 'lucide-react'
 import { baixarExcel, baixarPdf, type Documento, type Secao } from '../exportar'
 import { api, useApi } from '../api'
 import { brl, data, dec, int, pct } from '../format'
@@ -14,7 +14,7 @@ const difCls = (v: number | null | undefined) => v ? (v > 0 ? ' up' : ' down') :
 const fone = (d: string) => d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : d
 type Prod = { id: number | null; descricao: string; preco_unitario?: number | null; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[]; setor?: string; procurado?: number; recuperado?: number; diferenca?: number; perda_real?: number }
 type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null; procurado?: number; diferenca?: number; perda_real?: number }
-type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; preco_unitario?: number | null; valor_total?: number | null; conv_preco_unitario?: number | null; conv_valor_total?: number | null; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null; estoque_atual?: number | null; diferenca?: number | null; perda_real?: number }
+type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; preco_unitario?: number | null; valor_total?: number | null; conv_preco_unitario?: number | null; conv_valor_total?: number | null; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null; estoque_atual?: number | null; diferenca?: number | null; perda_real?: number; categoria?: string }
 type Cat = { categoria: string; registros: number; unidades: number; produtos: number; pct_registros: number | null; procurado: number; perdido: number; pct_perdido: number | null; pct_procurado: number | null; convertidos: number; conversao_pct: number | null; recuperado: number; diferenca?: number; perda_real?: number; pct_perda_real?: number | null }
 type Resp = { categorias?: Cat[]; total_procurado?: number; de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number; procurado?: number; diferenca?: number; perda_conversao?: number; ganho_conversao?: number; conversoes_mais_baratas?: number; conversoes_mais_caras?: number; perda_real?: number; pct_perda_real?: number | null }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
 
@@ -91,6 +91,32 @@ function documento(r: Resp): Documento {
   }
 }
 
+/** Itens registrados de uma categoria (ao clicar na categoria): um produto por linha, somando os registros. */
+function ItensDaCategoria({ regs }: { regs: Reg[] }) {
+  const m = new Map<string, { id: number | null; descricao: string; preco: number | null; vezes: number; qtd: number; procurado: number; semVenda: number; conv: number; dif: number; real: number; ultima: string; atendentes: Set<string> }>()
+  for (const x of regs) {
+    const k = x.idmercadoriavariacao ? `i${x.idmercadoriavariacao}` : `t${x.descricao}`
+    const a = m.get(k) ?? { id: x.idmercadoriavariacao, descricao: x.descricao, preco: x.preco_unitario ?? null, vezes: 0, qtd: 0, procurado: 0, semVenda: 0, conv: 0, dif: 0, real: 0, ultima: x.criado_em, atendentes: new Set<string>() }
+    a.vezes++; a.qtd += Number(x.qtd); a.procurado += Math.round((x.valor_total ?? 0) * 100); a.semVenda += Math.round(x.perdido * 100); if (x.convertido) a.conv++
+    a.dif += Math.round((x.diferenca ?? 0) * 100); a.real += Math.round((x.perda_real ?? x.perdido) * 100); if (x.criado_em > a.ultima) a.ultima = x.criado_em; a.atendentes.add(x.vendedora_nome); m.set(k, a)
+  }
+  const itens = [...m.values()].sort((a, b) => b.real - a.real || b.vezes - a.vezes)
+  if (!itens.length) return <p className="hint">Nenhum item.</p>
+  return (
+    <table className="cat-sub"><caption className="sr-only">Itens da categoria</caption>
+      <thead><tr><th>Produto</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Valor unitário</th><th className="r">Procurado</th><th className="r">Sem venda</th><th className="r">Convertidas</th><th className="r">Diferença conversão</th><th className="r">Perda real</th><th>Último registro</th></tr></thead>
+      <tbody>{itens.map((a, i) => (
+        <tr key={i}>
+          <td className="wrap">{a.id ? <ItemLink id={a.id}>{a.descricao}</ItemLink> : <>{a.descricao}<small>não cadastrado no ERP</small></>}<small>{[...a.atendentes].join(', ')}</small></td>
+          <td className="r">{int(a.vezes)}</td><td className="r">{dec(a.qtd)}</td><td className="r money">{a.preco ? brl(a.preco) : '—'}</td>
+          <td className="r money">{brl(a.procurado / 100)}</td><td className="r money">{brl(a.semVenda / 100)}</td><td className="r">{int(a.conv)}</td>
+          <td className={`r money${difCls(a.dif)}`}>{a.conv ? difTxt(a.dif / 100) : '—'}</td><td className="r money down">{brl(a.real / 100)}</td><td>{dh(a.ultima)}</td>
+        </tr>))}
+      </tbody>
+    </table>
+  )
+}
+
 function Pin({ definido, quando, onSalvou }: { definido: boolean; quando: string | null; onSalvou: () => void }) {
   const [pin, setPin] = useState(''), [msg, setMsg] = useState<string | null>(null), [aberto, setAberto] = useState(!definido)
   async function salvar() { setMsg(null); try { await api('dash/faltas-pin', { method: 'POST', body: JSON.stringify({ pin }) }); setPin(''); setAberto(false); setMsg('Código da loja salvo. Passe para as atendentes.'); onSalvou() } catch (e) { setMsg(e instanceof Error ? e.message : String(e)) } }
@@ -115,6 +141,7 @@ export default function VendasPerdidas() {
   const [aba, setAba] = useState<'categorias' | 'produtos' | 'sugestoes' | 'contatos' | 'atendentes' | 'registros'>('categorias')
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/faltas?de=${de}&ate=${ate}`)
   const [gerando, setGerando] = useState<'' | 'pdf' | 'xlsx'>('')
+  const [catAberta, setCatAberta] = useState<string | null>(null)
   const exportar = async (tipo: 'pdf' | 'xlsx') => { if (!r) return; setGerando(tipo); try { const d = documento(r); await (tipo === 'pdf' ? baixarPdf(d) : baixarExcel(d)) } finally { setGerando('') } }
   // Clientes que deixaram contato: primeiro os que o produto já chegou (estoque hoje > 0), depois os mais recentes.
   const chegou = (x: Reg) => !!x.idmercadoriavariacao && Number(x.estoque_atual ?? 0) > 0
@@ -148,9 +175,9 @@ export default function VendasPerdidas() {
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Vendas perdidas por categoria"><table>
               <caption className="sr-only">Vendas perdidas por categoria</caption>
               <thead><tr><th>Categoria</th><th className="r">Registros</th><th className="r">% registros</th><th className="r">Procurado</th><th className="r">Sem venda</th><th className="r">Convertidas</th><th className="r">Diferença conversão</th><th className="r">Perda real</th><th className="r">% perda real</th></tr></thead>
-              <tbody>{(r.categorias ?? []).map(x => (
-                <tr key={x.categoria}>
-                  <td className="wrap"><b>{x.categoria}</b><small>{int(x.produtos)} {x.produtos === 1 ? 'produto' : 'produtos'}</small></td>
+              <tbody>{(r.categorias ?? []).map(x => { const aberta = catAberta === x.categoria; return (<Fragment key={x.categoria}>
+                <tr className={`cat-linha${aberta ? ' aberta' : ''}`} onClick={() => setCatAberta(aberta ? null : x.categoria)}>
+                  <td className="wrap"><button type="button" className="cat-abrir" aria-expanded={aberta} onClick={e => { e.stopPropagation(); setCatAberta(aberta ? null : x.categoria) }}><ChevronRight size={15} aria-hidden className="cat-seta" /><b>{x.categoria}</b></button><small>{int(x.produtos)} {x.produtos === 1 ? 'produto' : 'produtos'} · clique para ver os itens</small></td>
                   <td className="r">{int(x.registros)}</td>
                   <td className="r">{pct(x.pct_registros)}</td>
                   <td className="r money">{brl(x.procurado)}</td>
@@ -159,7 +186,9 @@ export default function VendasPerdidas() {
                   <td className={`r money${difCls(x.diferenca)}`}>{difTxt(x.diferenca ?? 0)}<small>no lugar: {brl(x.recuperado)}</small></td>
                   <td className="r money down"><b>{brl(x.perda_real ?? x.perdido)}</b></td>
                   <td className="r"><span className="cat-pct"><span className="cat-barra perdido" aria-hidden><i style={{ width: `${x.pct_perda_real ?? x.pct_perdido ?? 0}%` }} /></span>{pct(x.pct_perda_real ?? x.pct_perdido)}</span></td>
-                </tr>))}
+                </tr>
+                {aberta && <tr className="cat-itens"><td colSpan={9}><ItensDaCategoria regs={r.registros.filter(g => g.categoria === x.categoria)} /></td></tr>}
+              </Fragment>) })}
               </tbody>
               <tfoot><tr><th>Total</th><td className="r">{int(r.total.registros)}</td><td className="r">{r.total.registros ? pct(100) : '—'}</td><td className="r money">{brl(r.total_procurado ?? 0)}</td><td className="r money">{brl(r.total.perdido)}</td><td className="r">{int(r.total.convertidos)}</td><td className={`r money${difCls(r.total.diferenca)}`}>{difTxt(r.total.diferenca ?? 0)}</td><td className="r money">{brl(r.total.perda_real ?? r.total.perdido)}</td><td className="r">{(r.total.perda_real ?? r.total.perdido) ? pct(100) : '—'}</td></tr></tfoot>
             </table>

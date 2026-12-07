@@ -1484,3 +1484,14 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .cat-barra { width: 64px; height: 8px; border-radius: 4px; background: #eef1f4; overflow: hidden; display: inline-block; }
 .cat-barra i { display: block; height: 100%; background: var(--brand, #0f8a8f); border-radius: 4px; }
 .cat-barra.perdido i { background: var(--critical, #c9302c); }
+
+/* Categoria clicável em Vendas perdidas: abre os itens registrados */
+.cat-linha { cursor: pointer; }
+.cat-linha:hover td { background: #f3f6f8; }
+.cat-abrir { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.cat-seta { transition: transform .15s; flex: none; color: var(--ink-2, #5b6570); }
+.cat-abrir[aria-expanded="true"] .cat-seta { transform: rotate(90deg); }
+.cat-itens > td { background: #f7f9fa; padding: 8px 10px 14px 10px; }
+.cat-itens .cat-sub td:first-child { min-width: 220px; }
+.cat-sub { width: 100%; font-size: 13px; background: #fff; border: 1px solid #e3e7eb; border-radius: 8px; }
+.cat-sub th { font-size: 12px; }
