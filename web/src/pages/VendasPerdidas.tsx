@@ -7,10 +7,11 @@ import { ItemLink } from '../ProdutoPainel'
 import { Empty, ErrorState, Loading, PageHead, useParam } from '../ui'
 
 const fone = (d: string) => d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : d
-type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[] }
+type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[]; setor?: string }
 type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null }
 type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null; estoque_atual?: number | null }
-type Resp = { de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
+type Cat = { categoria: string; registros: number; unidades: number; produtos: number; pct_registros: number | null; procurado: number; perdido: number; pct_perdido: number | null; pct_procurado: number | null; convertidos: number; conversao_pct: number | null; recuperado: number }
+type Resp = { categorias?: Cat[]; total_procurado?: number; de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
 
 const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
 const dh = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -36,7 +37,7 @@ function Pin({ definido, quando, onSalvou }: { definido: boolean; quando: string
 
 export default function VendasPerdidas() {
   const [de, setDe] = useParam('de', hoje().slice(0, 8) + '01'), [ate, setAte] = useParam('ate', hoje())
-  const [aba, setAba] = useState<'produtos' | 'sugestoes' | 'contatos' | 'atendentes' | 'registros'>('produtos')
+  const [aba, setAba] = useState<'categorias' | 'produtos' | 'sugestoes' | 'contatos' | 'atendentes' | 'registros'>('categorias')
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/faltas?de=${de}&ate=${ate}`)
   // Clientes que deixaram contato: primeiro os que o produto já chegou (estoque hoje > 0), depois os mais recentes.
   const chegou = (x: Reg) => !!x.idmercadoriavariacao && Number(x.estoque_atual ?? 0) > 0
@@ -59,14 +60,34 @@ export default function VendasPerdidas() {
             <div><span>Conversão</span><b>{pct(r.total.conversao_pct)}</b><small>{int(r.total.convertidos)} convertidas · {brl(r.total.recuperado)} vendidos no lugar</small></div>
           </div>
           <div className="chips" role="group" aria-label="Ver por" style={{ margin: '12px 0' }}>
-            {([['produtos', 'Produtos em falta'], ['sugestoes', `Sugestões de produtos novos (${r.sugestoes.length})`], ['contatos', `Clientes para avisar (${contatos.length})`], ['atendentes', 'Por atendente'], ['registros', 'Todos os registros']] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={aba === k} onClick={() => setAba(k)}>{n}</button>)}
+            {([['categorias', 'Por categoria'], ['produtos', 'Produtos em falta'], ['sugestoes', `Sugestões de produtos novos (${r.sugestoes.length})`], ['contatos', `Clientes para avisar (${contatos.length})`], ['atendentes', 'Por atendente'], ['registros', 'Todos os registros']] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={aba === k} onClick={() => setAba(k)}>{n}</button>)}
           </div>
-          {!r.registros.length ? <Empty>Nenhum registro no período.</Empty> : aba === 'produtos' ? (
+          {!r.registros.length ? <Empty>Nenhum registro no período.</Empty> : aba === 'categorias' ? (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Vendas perdidas por categoria"><table>
+              <caption className="sr-only">Vendas perdidas por categoria</caption>
+              <thead><tr><th>Categoria</th><th className="r">Registros</th><th className="r">% dos registros</th><th className="r">Unidades</th><th className="r">Valor procurado</th><th className="r">Deixou de vender</th><th className="r">% do valor perdido</th><th className="r">Convertidas</th><th className="r">Vendido no lugar</th></tr></thead>
+              <tbody>{(r.categorias ?? []).map(x => (
+                <tr key={x.categoria}>
+                  <td className="wrap"><b>{x.categoria}</b><small>{int(x.produtos)} {x.produtos === 1 ? 'produto' : 'produtos'}</small></td>
+                  <td className="r">{int(x.registros)}</td>
+                  <td className="r"><span className="cat-pct"><span className="cat-barra" aria-hidden><i style={{ width: `${x.pct_registros ?? 0}%` }} /></span>{pct(x.pct_registros)}</span></td>
+                  <td className="r">{dec(x.unidades)}</td>
+                  <td className="r money">{brl(x.procurado)}</td>
+                  <td className="r money down">{brl(x.perdido)}</td>
+                  <td className="r"><span className="cat-pct"><span className="cat-barra perdido" aria-hidden><i style={{ width: `${x.pct_perdido ?? 0}%` }} /></span>{pct(x.pct_perdido)}</span></td>
+                  <td className="r">{int(x.convertidos)}<small>{pct(x.conversao_pct)}</small></td>
+                  <td className="r money">{brl(x.recuperado)}</td>
+                </tr>))}
+              </tbody>
+              <tfoot><tr><th>Total</th><td className="r">{int(r.total.registros)}</td><td className="r">{r.total.registros ? pct(100) : '—'}</td><td className="r">{dec(r.total.unidades)}</td><td className="r money">{brl(r.total_procurado ?? 0)}</td><td className="r money">{brl(r.total.perdido)}</td><td className="r">{r.total.perdido ? pct(100) : '—'}</td><td className="r">{int(r.total.convertidos)}</td><td className="r money">{brl(r.total.recuperado)}</td></tr></tfoot>
+            </table>
+            <p className="hint">Valor procurado = quantidade × preço de venda de tudo que foi pedido. Deixou de vender = só o que não foi convertido em outro produto. Produto novo (não cadastrado) não tem preço no ERP.</p></div>
+          ) : aba === 'produtos' ? (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Produtos mais procurados"><table>
               <caption className="sr-only">Produtos mais procurados</caption>
               <thead><tr><th>Produto</th><th className="r">Vezes</th><th className="r">Unidades</th><th className="r">Deixou de vender</th><th className="r">Convertidas</th><th className="r">Estoque hoje</th><th className="r">Último pedido</th></tr></thead>
               <tbody>{r.produtos.map((p, i) => (
-                <tr key={i}><td className="wrap">{p.id ? <ItemLink id={p.id}>{p.descricao}</ItemLink> : <>{p.descricao}<small>não cadastrado no ERP</small></>}</td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td>
+                <tr key={i}><td className="wrap">{p.id ? <ItemLink id={p.id}>{p.descricao}</ItemLink> : <>{p.descricao}<small>não cadastrado no ERP</small></>}{p.setor && <small>{p.setor}</small>}</td><td className="r">{int(p.registros)}</td><td className="r">{dec(p.unidades)}</td>
                   <td className="r money">{brl(p.perdido)}</td><td className="r">{int(p.convertidos)}</td><td className="r">{p.estoque_atual === null ? '—' : dec(p.estoque_atual)}</td><td className="r">{data(p.ultima)}</td></tr>))}
               </tbody></table></div>
           ) : aba === 'sugestoes' ? (

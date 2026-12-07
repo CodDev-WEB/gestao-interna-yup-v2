@@ -179,12 +179,30 @@ export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
     const v = vend.get(r.vendedora_nome) ?? { nome: r.vendedora_nome, registros: 0, convertidos: 0, perdido: 0, recuperado: 0 }
     v.registros++; v.perdido += perdido(r); if (r.convertido) { v.convertidos++; v.recuperado += c(Number(r.conv_qtd ?? 0) * Number(r.conv_preco_unitario ?? 0)) }; vend.set(r.vendedora_nome, v)
   }
+  // Por categoria (setor comercial do produto). Pedido de produto não cadastrado fica em "Produto novo".
+  const setorDe = new Map<number, string>()
+  for (let i = 0; i < ids.length; i += 300) for (const x of await db.selectAll<{ idmercadoriavariacao: number; setor: string }>('cad_setor_comercial', `idmercadoriavariacao=in.(${ids.slice(i, i + 300).join(',')})&select=idmercadoriavariacao,setor&order=idmercadoriavariacao.asc`).catch(() => [])) setorDe.set(Number(x.idmercadoriavariacao), x.setor)
+  const catDe = (r: typeof rows[number]) => !r.idmercadoriavariacao ? 'Produto novo (não cadastrado)' : setorDe.get(Number(r.idmercadoriavariacao)) ?? 'Sem setor'
+  const cat = new Map<string, { categoria: string; registros: number; unidades: number; procurado: number; perdido: number; convertidos: number; recuperado: number; produtos: Set<string> }>()
+  for (const r of rows) {
+    const k = catDe(r), x = cat.get(k) ?? { categoria: k, registros: 0, unidades: 0, procurado: 0, perdido: 0, convertidos: 0, recuperado: 0, produtos: new Set<string>() }
+    x.registros++; x.unidades += Number(r.qtd); x.procurado += c(Number(r.qtd) * Number(r.preco_unitario ?? 0)); x.perdido += perdido(r)
+    if (r.convertido) { x.convertidos++; x.recuperado += c(Number(r.conv_qtd ?? 0) * Number(r.conv_preco_unitario ?? 0)) }
+    x.produtos.add(r.idmercadoriavariacao ? `i${r.idmercadoriavariacao}` : `t${r.descricao.toUpperCase()}`); cat.set(k, x)
+  }
+  const totPerdido = rows.reduce((a, r) => a + perdido(r), 0), totProcurado = rows.reduce((a, r) => a + c(Number(r.qtd) * Number(r.preco_unitario ?? 0)), 0)
+  const pctDe = (v: number, t: number) => t ? Math.round(v * 1000 / t) / 10 : null
+  const categorias = [...cat.values()].map(x => ({ categoria: x.categoria, registros: x.registros, unidades: x.unidades, produtos: x.produtos.size,
+    pct_registros: pctDe(x.registros, rows.length), procurado: x.procurado / 100, perdido: x.perdido / 100, pct_perdido: pctDe(x.perdido, totPerdido), pct_procurado: pctDe(x.procurado, totProcurado),
+    convertidos: x.convertidos, conversao_pct: pctDe(x.convertidos, x.registros), recuperado: x.recuperado / 100 }))
+    .sort((a, b) => b.perdido - a.perdido || b.registros - a.registros)
   const conv = rows.filter(r => r.convertido).length
   return {
+    categorias, total_procurado: totProcurado / 100,
     de, ate, pin_definido: !!cfg[0]?.pin_hash, pin_atualizado_em: cfg[0]?.atualizado_em ?? null,
     total: { registros: rows.length, unidades: rows.reduce((a, r) => a + Number(r.qtd), 0), perdido: rows.reduce((a, r) => a + perdido(r), 0) / 100, convertidos: conv, conversao_pct: rows.length ? Math.round(conv * 1000 / rows.length) / 10 : null,
       recuperado: rows.reduce((a, r) => a + (r.convertido ? c(Number(r.conv_qtd ?? 0) * Number(r.conv_preco_unitario ?? 0)) : 0), 0) / 100, sem_cadastro: rows.filter(r => !r.idmercadoriavariacao).length },
-    produtos: [...prod.values()].filter(p => p.id).map(p => ({ ...p, atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: p.id ? est.get(p.id) ?? null : null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
+    produtos: [...prod.values()].filter(p => p.id).map(p => ({ ...p, setor: setorDe.get(Number(p.id)) ?? 'Sem setor', atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: p.id ? est.get(p.id) ?? null : null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
     // Sugestões de produtos novos: pedidos de produtos que a loja não tem cadastrados (nome, marca e detalhe digitados).
     sugestoes: [...prod.values()].filter(p => !p.id).map(p => ({ ...p, atendentes: [...p.atendentes], perdido: p.perdido / 100, estoque_atual: null })).sort((a, b) => b.registros - a.registros || b.unidades - a.unidades),
     atendentes: [...vend.values()].map(v => ({ ...v, perdido: v.perdido / 100, recuperado: v.recuperado / 100, conversao_pct: v.registros ? Math.round(v.convertidos * 1000 / v.registros) / 10 : null })).sort((a, b) => b.registros - a.registros),
