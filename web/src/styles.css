@@ -1493,5 +1493,18 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .cat-abrir[aria-expanded="true"] .cat-seta { transform: rotate(90deg); }
 .cat-itens > td { background: #f7f9fa; padding: 8px 10px 14px 10px; }
 .cat-itens .cat-sub td:first-child { min-width: 220px; }
+.cat-sub-wrap { overflow-x: auto; }
 .cat-sub { width: 100%; font-size: 13px; background: #fff; border: 1px solid #e3e7eb; border-radius: 8px; }
 .cat-sub th { font-size: 12px; }
+
+/* Vendas perdidas: resumo em forma de conta (procurado = sem compra + levou outro → deixou de faturar) */
+.vp-resumo { background: var(--surface, #fff); border-radius: 12px; padding: 16px 18px; box-shadow: 0 0 0 1px rgba(0,0,0,.06); margin-bottom: 4px; }
+.vp-conta { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1.1fr; gap: 10px; align-items: stretch; }
+.vp-conta > div { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 10px; background: #f5f7f9; }
+.vp-conta > div span { font-size: 12px; color: var(--ink-2, #5b6570); font-weight: 600; }
+.vp-conta > div b { font-size: 20px; }
+.vp-conta > div small { font-size: 12px; color: var(--ink-2, #5b6570); }
+.vp-conta > .vp-final { background: #fdeeee; }
+.vp-conta > i { font-style: normal; align-self: center; font-size: 20px; color: var(--ink-2, #5b6570); }
+.vp-frases { margin: 12px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13.5px; color: var(--ink, #1d2329); }
+@media (max-width: 900px) { .vp-conta { grid-template-columns: 1fr; } .vp-conta > i { justify-self: center; transform: rotate(90deg); } }
