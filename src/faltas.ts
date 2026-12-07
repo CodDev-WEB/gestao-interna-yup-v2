@@ -121,7 +121,7 @@ export async function rotaFaltas(env: Env, db: Supabase, metodo: string, rota: s
   }
   if (metodo === 'GET' && rota === 'hoje') {
     const ini = new Date(`${hojeBelem()}T03:00:00Z`).toISOString()
-    const rows = await inst(db.select<Record<string, unknown>>('falta_registro', `criado_em=gte.${encodeURIComponent(ini)}&apagado_em=is.null&select=id,criado_em,vendedora_id,vendedora_nome,idmercadoriavariacao,descricao,qtd,convertido,conv_descricao,conv_qtd&order=criado_em.desc&limit=200`))
+    const rows = await inst(db.select<Record<string, unknown>>('falta_registro', `criado_em=gte.${encodeURIComponent(ini)}&apagado_em=is.null&select=id,criado_em,vendedora_id,vendedora_nome,idmercadoriavariacao,descricao,qtd,convertido,conv_idmercadoriavariacao,conv_descricao,conv_qtd&order=criado_em.desc&limit=200`))
     // Renova o registro do aparelho quando já passou mais de 30 dias da última renovação.
     const renovado = s.exp - Date.now() / 1000 < VALIDADE - 30 * 86400 ? await assinar(env, { ...s, exp: Math.floor(Date.now() / 1000) + VALIDADE }) : null
     return { minhas: rows.filter(r => Number(r.vendedora_id) === s.v), total_loja: rows.length, token: renovado }

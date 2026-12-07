@@ -11,7 +11,7 @@ const Girando = ({ size = 20 }: { size?: number }) => <LoaderCircle size={size} 
 const CHAVE = 'yup.faltas'
 type Sessao = { token: string; nome: string; dispositivo: string }
 type Prod = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | null; preco: number | null }
-type Reg = { id: number; criado_em: string; descricao: string; qtd: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null }
+type Reg = { id: number; criado_em: string; descricao: string; qtd: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null }
 
 const up = (v: string) => v.toLocaleUpperCase('pt-BR')
 // O registro do aparelho (atendente + acesso) fica em dois lugares: no armazenamento do navegador e num cookie de
@@ -179,7 +179,7 @@ export default function Faltas() {
     try {
       await chamar('registrar', s, { idmercadoriavariacao: prod && !('livre' in prod) ? prod.idmercadoriavariacao : null, descricao: nomeDe(prod), qtd, convertido: conv,
         conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()), cliente_nome: up(cliNome.trim()), cliente_whatsapp: cliZap.replace(/\D/g, ''), sugestao: !!prod && 'livre' in prod })
-      setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${up(cprod?.descricao ?? '')}` : ''}` })
+      setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${up(cprod?.descricao ?? '')} (cód. ${cprod?.idmercadoriavariacao})` : ''}` })
       try { navigator.vibrate?.(60) } catch { /* */ }
       limpar(); void carregar(); topo.current?.scrollIntoView({ behavior: 'smooth' })
     } catch (e) { setMsg({ ok: false, t: (e as Error).message }); if ((e as { status?: number }).status === 401) sair() } finally { setSalvando(false) }
@@ -223,7 +223,7 @@ export default function Faltas() {
         {hoje && <p className="vp-hint">Loja hoje: {hoje.total_loja} {hoje.total_loja === 1 ? 'registro' : 'registros'}</p>}
         {!hoje ? <p className="vp-hint vp-procurando"><Girando size={16} />Carregando…</p> : !hoje.minhas.length ? <p className="vp-hint">Nenhum registro hoje.</p> : (
           <ul className="vp-regs">{hoje.minhas.map(r => (
-            <li key={r.id}><div><b>{r.qtd}× {up(r.descricao)}</b><small>{hora(r.criado_em)} · {r.convertido ? `CONVERTIDO: ${r.conv_qtd}× ${up(r.conv_descricao ?? '')}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
+            <li key={r.id}><div><b>{r.qtd}× {up(r.descricao)}</b><small>{hora(r.criado_em)} · {r.convertido ? `CONVERTIDO: ${r.conv_qtd}× ${up(r.conv_descricao ?? '')}${r.conv_idmercadoriavariacao ? ` (CÓD. ${r.conv_idmercadoriavariacao})` : ''}` : 'sem conversão'}</small></div><button type="button" className="vp-link" onClick={() => void apagar(r)}>apagar</button></li>))}
           </ul>
         )}
       </section>

@@ -9,7 +9,7 @@ import { Empty, ErrorState, Loading, PageHead, useParam } from '../ui'
 const fone = (d: string) => d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : d
 type Prod = { id: number | null; descricao: string; registros: number; unidades: number; perdido: number; convertidos: number; ultima: string; estoque_atual: number | null; atendentes: string[]; observacoes: string[] }
 type Atend = { nome: string; registros: number; convertidos: number; perdido: number; recuperado: number; conversao_pct: number | null }
-type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null }
+type Reg = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; perdido: number; convertido: boolean; conv_idmercadoriavariacao?: number | null; conv_descricao: string | null; conv_qtd: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null }
 type Resp = { de: string; ate: string; pin_definido: boolean; pin_atualizado_em: string | null; total: { registros: number; unidades: number; perdido: number; convertidos: number; conversao_pct: number | null; recuperado: number; sem_cadastro: number }; produtos: Prod[]; sugestoes: Prod[]; atendentes: Atend[]; registros: Reg[] }
 
 const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
@@ -88,15 +88,15 @@ export default function VendasPerdidas() {
               <thead><tr><th>Quando</th><th>Cliente</th><th>WhatsApp</th><th>Procurou</th><th className="r">Qtd</th><th>Atendente</th></tr></thead>
               <tbody>{contatos.map(x => <tr key={x.id}><td>{dh(x.criado_em)}</td><td className="wrap">{x.cliente_nome || '—'}</td>
                 <td>{x.cliente_whatsapp ? <a href={`https://wa.me/55${x.cliente_whatsapp}?text=${encodeURIComponent(`Olá${x.cliente_nome ? `, ${x.cliente_nome.split(' ')[0].charAt(0) + x.cliente_nome.split(' ')[0].slice(1).toLowerCase()}` : ''}! Aqui é da Yup Petstore. O produto que você procurou (${x.descricao}) já está disponível na loja.`)}`} target="_blank" rel="noreferrer">{fone(x.cliente_whatsapp)}</a> : '—'}</td>
-                <td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.convertido && <small>levou no lugar: {dec(x.conv_qtd)}× {x.conv_descricao}</small>}</td>
+                <td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.convertido && <small>levou no lugar: {dec(x.conv_qtd)}× {x.conv_descricao}{x.conv_idmercadoriavariacao ? ` (cód. ${x.conv_idmercadoriavariacao})` : ''}</small>}</td>
                 <td className="r">{dec(x.qtd)}</td><td className="wrap">{x.vendedora_nome}</td></tr>)}</tbody>
             </table></div>
           )          ) : (
             <div className="table-wrap" tabIndex={0} role="region" aria-label="Todos os registros"><table>
               <caption className="sr-only">Todos os registros</caption>
-              <thead><tr><th>Quando</th><th>Atendente</th><th>Procurou</th><th className="r">Qtd</th><th>Conversão</th><th className="r">Deixou de vender</th></tr></thead>
-              <tbody>{r.registros.map(x => <tr key={x.id}><td>{dh(x.criado_em)}</td><td className="wrap">{x.vendedora_nome}</td><td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.observacao && <small>{x.observacao}</small>}{(x.cliente_nome || x.cliente_whatsapp) && <small>cliente: {[x.cliente_nome, x.cliente_whatsapp && fone(x.cliente_whatsapp)].filter(Boolean).join(' · ')}</small>}</td>
-                <td className="r">{dec(x.qtd)}</td><td className="wrap">{x.convertido ? <span className="pill good">Sim: {dec(x.conv_qtd)}× {x.conv_descricao}</span> : <span className="pill bad">Não</span>}</td><td className="r money">{x.perdido ? brl(x.perdido) : '—'}</td></tr>)}</tbody>
+              <thead><tr><th>Quando</th><th>Atendente</th><th className="r">Cód.</th><th>Procurou</th><th className="r">Qtd</th><th>Conversão</th><th className="r">Cód. conversão</th><th className="r">Deixou de vender</th></tr></thead>
+              <tbody>{r.registros.map(x => <tr key={x.id}><td>{dh(x.criado_em)}</td><td className="wrap">{x.vendedora_nome}</td><td className="r">{x.idmercadoriavariacao ?? '—'}</td><td className="wrap">{x.idmercadoriavariacao ? <ItemLink id={x.idmercadoriavariacao}>{x.descricao}</ItemLink> : x.descricao}{x.observacao && <small>{x.observacao}</small>}{(x.cliente_nome || x.cliente_whatsapp) && <small>cliente: {[x.cliente_nome, x.cliente_whatsapp && fone(x.cliente_whatsapp)].filter(Boolean).join(' · ')}</small>}</td>
+                <td className="r">{dec(x.qtd)}</td><td className="wrap">{x.convertido ? <><span className="pill good">Sim: {dec(x.conv_qtd)}×</span> {x.conv_idmercadoriavariacao ? <ItemLink id={x.conv_idmercadoriavariacao}>{x.conv_descricao}</ItemLink> : x.conv_descricao}</> : <span className="pill bad">Não</span>}</td><td className="r">{x.convertido && x.conv_idmercadoriavariacao ? x.conv_idmercadoriavariacao : '—'}</td><td className="r money">{x.perdido ? brl(x.perdido) : '—'}</td></tr>)}</tbody>
             </table></div>
           )}
           <Pin definido={r.pin_definido} quando={r.pin_atualizado_em} onSalvou={reload} />
