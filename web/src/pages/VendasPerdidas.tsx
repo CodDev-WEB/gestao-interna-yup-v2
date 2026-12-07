@@ -1,6 +1,8 @@
 // Vendas perdidas: o que os clientes procuraram e a loja não tinha (registrado pelas atendentes no app /faltas),
 // quanto deixou de vender, quanto foi convertido para outro produto e por quem. Também define o código da loja.
 import { useState } from 'react'
+import { FileSpreadsheet, FileText } from 'lucide-react'
+import { baixarExcel, baixarPdf, type Documento, type Secao } from '../exportar'
 import { api, useApi } from '../api'
 import { brl, data, dec, int, pct } from '../format'
 import { ItemLink } from '../ProdutoPainel'
@@ -15,6 +17,71 @@ type Resp = { categorias?: Cat[]; total_procurado?: number; de: string; ate: str
 
 const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
 const dh = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Belem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+const hora = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { timeZone: 'America/Belem', hour: '2-digit', minute: '2-digit' })
+const diaDe = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Belem' })
+const pctDe = (v: number, t: number) => t ? Math.round(v * 1000 / t) / 10 : null
+const temEstoque = (x: Reg) => !!x.idmercadoriavariacao && Number(x.estoque_atual ?? 0) > 0
+
+/** Relatório completo de vendas perdidas (PDF e Excel): resumo, categorias, produtos, sugestões, atendentes, clientes e registros. */
+function documento(r: Resp): Documento {
+  const t = r.total, procurado = r.total_procurado ?? 0, regs = r.registros
+  const contatos = regs.filter(x => x.cliente_nome || x.cliente_whatsapp).sort((a, b) => Number(temEstoque(b)) - Number(temEstoque(a)) || b.criado_em.localeCompare(a.criado_em))
+  const somaC = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + Math.round(f(x) * 100), 0) / 100
+  const secoes: Secao[] = [
+    { nome: 'Resumo do período', cartoes: true, colunas: [{ chave: 'indicador', titulo: 'Indicador', tipo: 'texto' }, { chave: 'valor', titulo: 'Valor', tipo: 'texto' }, { chave: 'detalhe', titulo: 'Detalhe', tipo: 'texto' }], linhas: [
+      { indicador: 'Registros', valor: int(t.registros), detalhe: `${dec(t.unidades)} unidades procuradas` },
+      { indicador: 'Valor procurado', valor: brl(procurado), detalhe: 'quantidade × preço de venda' },
+      { indicador: 'Deixou de vender', valor: brl(t.perdido), detalhe: `${pct(pctDe(t.perdido * 100, procurado * 100))} do valor procurado` },
+      { indicador: 'Conversão', valor: pct(t.conversao_pct), detalhe: `${int(t.convertidos)} convertidas · ${brl(t.recuperado)} vendidos no lugar` },
+      { indicador: 'Produtos novos pedidos', valor: int(r.sugestoes.length), detalhe: `${int(t.sem_cadastro)} pedidos de itens não cadastrados` },
+      { indicador: 'Clientes para avisar', valor: int(contatos.length), detalhe: `${int(contatos.filter(temEstoque).length)} com o produto já em estoque` },
+    ] },
+  ]
+  const cats = r.categorias ?? []
+  if (cats.length) secoes.push({ nome: 'Por categoria', colunas: [
+    { chave: 'categoria', titulo: 'Categoria', tipo: 'texto', sub: 'produtos_txt' }, { chave: 'registros', titulo: 'Registros', tipo: 'inteiro' }, { chave: 'pct_registros', titulo: '% registros', tipo: 'pct' },
+    { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' }, { chave: 'procurado', titulo: 'Valor procurado', tipo: 'moeda' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' },
+    { chave: 'pct_perdido', titulo: '% do perdido', tipo: 'pct' }, { chave: 'convertidos', titulo: 'Convertidas', tipo: 'inteiro' }, { chave: 'conversao_pct', titulo: 'Conversão', tipo: 'pct' }, { chave: 'recuperado', titulo: 'Vendido no lugar', tipo: 'moeda' }],
+    linhas: cats.map(x => ({ ...x, produtos_txt: `${int(x.produtos)} ${x.produtos === 1 ? 'produto' : 'produtos'}` })),
+    totais: { registros: t.registros, pct_registros: t.registros ? 100 : null, unidades: t.unidades, procurado, perdido: t.perdido, pct_perdido: t.perdido ? 100 : null, convertidos: t.convertidos, conversao_pct: t.conversao_pct, recuperado: t.recuperado } })
+  if (r.produtos.length) secoes.push({ nome: 'Produtos em falta', colunas: [
+    { chave: 'descricao', titulo: 'Produto', tipo: 'texto', sub: 'setor' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' }, { chave: 'registros', titulo: 'Vezes', tipo: 'inteiro' },
+    { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }, { chave: 'pct', titulo: '% do perdido', tipo: 'pct' },
+    { chave: 'convertidos', titulo: 'Convertidas', tipo: 'inteiro' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' }, { chave: 'ultima', titulo: 'Último pedido', tipo: 'texto' }],
+    linhas: r.produtos.map(p => ({ codigo: String(p.id), descricao: p.descricao, setor: p.setor ?? 'Sem setor', registros: p.registros, unidades: p.unidades, perdido: p.perdido, pct: pctDe(p.perdido * 100, t.perdido * 100), convertidos: p.convertidos, estoque: p.estoque_atual, ultima: diaDe(p.ultima) })),
+    totais: { registros: r.produtos.reduce((a, p) => a + p.registros, 0), unidades: r.produtos.reduce((a, p) => a + p.unidades, 0), perdido: somaC(r.produtos, p => p.perdido), convertidos: r.produtos.reduce((a, p) => a + p.convertidos, 0) } })
+  if (r.sugestoes.length) secoes.push({ nome: 'Sugestões de produtos novos (a loja não vende)', colunas: [
+    { chave: 'descricao', titulo: 'Produto pedido', tipo: 'texto', sub: 'obs' }, { chave: 'registros', titulo: 'Vezes', tipo: 'inteiro' }, { chave: 'unidades', titulo: 'Unidades', tipo: 'numero' },
+    { chave: 'convertidos', titulo: 'Convertidas', tipo: 'inteiro' }, { chave: 'atendentes', titulo: 'Atendentes', tipo: 'texto' }, { chave: 'ultima', titulo: 'Último pedido', tipo: 'texto' }],
+    linhas: r.sugestoes.map(p => ({ descricao: p.descricao, obs: p.observacoes.join(' · '), registros: p.registros, unidades: p.unidades, convertidos: p.convertidos, atendentes: p.atendentes.join(', '), ultima: diaDe(p.ultima) })),
+    totais: { registros: r.sugestoes.reduce((a, p) => a + p.registros, 0), unidades: r.sugestoes.reduce((a, p) => a + p.unidades, 0), convertidos: r.sugestoes.reduce((a, p) => a + p.convertidos, 0) } })
+  if (r.atendentes.length) secoes.push({ nome: 'Por atendente', colunas: [
+    { chave: 'nome', titulo: 'Atendente', tipo: 'texto' }, { chave: 'registros', titulo: 'Registros', tipo: 'inteiro' }, { chave: 'pct_registros', titulo: '% registros', tipo: 'pct' },
+    { chave: 'convertidos', titulo: 'Convertidas', tipo: 'inteiro' }, { chave: 'conversao_pct', titulo: 'Conversão', tipo: 'pct' }, { chave: 'recuperado', titulo: 'Vendido no lugar', tipo: 'moeda' },
+    { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }, { chave: 'pct_perdido', titulo: '% do perdido', tipo: 'pct' }],
+    linhas: r.atendentes.map(a => ({ ...a, pct_registros: pctDe(a.registros, t.registros), pct_perdido: pctDe(a.perdido * 100, t.perdido * 100) })),
+    totais: { registros: t.registros, pct_registros: t.registros ? 100 : null, convertidos: t.convertidos, conversao_pct: t.conversao_pct, recuperado: t.recuperado, perdido: t.perdido, pct_perdido: t.perdido ? 100 : null } })
+  if (contatos.length) secoes.push({ nome: 'Clientes para avisar', colunas: [
+    { chave: 'cliente', titulo: 'Cliente', tipo: 'texto', sub: 'whatsapp' }, { chave: 'situacao', titulo: 'Situação', tipo: 'texto' },
+    { chave: 'produto', titulo: 'Produto que veio buscar', tipo: 'texto' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' },
+    { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' }, { chave: 'data', titulo: 'Data', tipo: 'texto' }],
+    linhas: contatos.map(x => ({ situacao: temEstoque(x) ? 'Chegou: avisar' : !x.idmercadoriavariacao ? 'Produto novo' : 'Aguardando', cliente: x.cliente_nome || '—', whatsapp: x.cliente_whatsapp ? fone(x.cliente_whatsapp) : '—',
+      codigo: x.idmercadoriavariacao ? String(x.idmercadoriavariacao) : '—', produto: x.descricao, qtd: x.qtd, estoque: x.idmercadoriavariacao ? Number(x.estoque_atual ?? 0) : null, data: diaDe(x.criado_em) })) })
+  secoes.push({ nome: 'Todos os registros', colunas: [
+    { chave: 'data', titulo: 'Data', tipo: 'texto', sub: 'hora' }, { chave: 'atendente', titulo: 'Atendente', tipo: 'texto' }, { chave: 'codigo', titulo: 'Cód.', tipo: 'texto' },
+    { chave: 'produto', titulo: 'Procurou', tipo: 'texto', sub: 'detalhe' }, { chave: 'qtd', titulo: 'Qtd', tipo: 'numero' }, { chave: 'conversao', titulo: 'Conversão', tipo: 'texto' },
+    { chave: 'cod_conv', titulo: 'Cód. conversão', tipo: 'texto' }, { chave: 'perdido', titulo: 'Deixou de vender', tipo: 'moeda' }],
+    linhas: regs.map(x => ({ data: diaDe(x.criado_em), hora: hora(x.criado_em), atendente: x.vendedora_nome, codigo: x.idmercadoriavariacao ? String(x.idmercadoriavariacao) : '—', produto: x.descricao,
+      detalhe: [x.observacao, (x.cliente_nome || x.cliente_whatsapp) && `cliente: ${[x.cliente_nome, x.cliente_whatsapp && fone(x.cliente_whatsapp)].filter(Boolean).join(' · ')}`].filter(Boolean).join(' · '),
+      qtd: x.qtd, conversao: x.convertido ? `Sim: ${dec(x.conv_qtd)}× ${x.conv_descricao ?? ''}` : 'Não', cod_conv: x.convertido && x.conv_idmercadoriavariacao ? String(x.conv_idmercadoriavariacao) : '—', perdido: x.perdido || null })),
+    totais: { qtd: regs.reduce((a, x) => a + Number(x.qtd), 0), perdido: t.perdido } })
+  return {
+    titulo: 'Vendas perdidas',
+    subtitulo: [`Período: ${data(r.de)} a ${data(r.ate)}`, 'Registrado pelas atendentes no app da loja', 'Valor procurado = quantidade × preço de venda. Deixou de vender = só o que não foi convertido em outro produto.', 'Estoque hoje: posição atual do ERP'].join('\n'),
+    secoes, arquivo: `vendas perdidas ${r.de} a ${r.ate}`,
+  }
+}
 
 function Pin({ definido, quando, onSalvou }: { definido: boolean; quando: string | null; onSalvou: () => void }) {
   const [pin, setPin] = useState(''), [msg, setMsg] = useState<string | null>(null), [aberto, setAberto] = useState(!definido)
@@ -39,12 +106,17 @@ export default function VendasPerdidas() {
   const [de, setDe] = useParam('de', hoje().slice(0, 8) + '01'), [ate, setAte] = useParam('ate', hoje())
   const [aba, setAba] = useState<'categorias' | 'produtos' | 'sugestoes' | 'contatos' | 'atendentes' | 'registros'>('categorias')
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/faltas?de=${de}&ate=${ate}`)
+  const [gerando, setGerando] = useState<'' | 'pdf' | 'xlsx'>('')
+  const exportar = async (tipo: 'pdf' | 'xlsx') => { if (!r) return; setGerando(tipo); try { const d = documento(r); await (tipo === 'pdf' ? baixarPdf(d) : baixarExcel(d)) } finally { setGerando('') } }
   // Clientes que deixaram contato: primeiro os que o produto já chegou (estoque hoje > 0), depois os mais recentes.
   const chegou = (x: Reg) => !!x.idmercadoriavariacao && Number(x.estoque_atual ?? 0) > 0
   const contatos = (r?.registros ?? []).filter(x => x.cliente_nome || x.cliente_whatsapp).sort((a, b) => Number(chegou(b)) - Number(chegou(a)) || b.criado_em.localeCompare(a.criado_em))
   return (
     <>
-      <PageHead section="VENDAS" title="Vendas perdidas">
+      <PageHead section="VENDAS" title="Vendas perdidas" semExportar actions={<span className="export-bar">
+        <button type="button" className="btn secondary small" onClick={() => exportar('pdf')} disabled={!r || !!gerando}><FileText size={15} aria-hidden />{gerando === 'pdf' ? 'Gerando…' : 'PDF'}</button>
+        <button type="button" className="btn secondary small" onClick={() => exportar('xlsx')} disabled={!r || !!gerando}><FileSpreadsheet size={15} aria-hidden />{gerando === 'xlsx' ? 'Gerando…' : 'Excel'}</button>
+      </span>}>
         O que os clientes vieram procurar e a loja não tinha, registrado pelas atendentes no app. Valor perdido = quantidade × preço de venda, quando não houve conversão para outro produto.
       </PageHead>
       <div className="controls">
