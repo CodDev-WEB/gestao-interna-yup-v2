@@ -99,12 +99,24 @@ export async function rotaFaltas(env: Env, db: Supabase, metodo: string, rota: s
     const conv = !!b.convertido, cid = conv && b.conv_idmercadoriavariacao ? Number(b.conv_idmercadoriavariacao) : null, cq = conv ? Number(b.conv_qtd || 1) : null
     if (conv && (!cid || !Number.isSafeInteger(cid))) throw new FaltaErro('Escolha o produto que o cliente levou no lugar.')
     if (conv && !(Number(cq) > 0 && Number(cq) <= 10000)) throw new FaltaErro('Informe a quantidade do produto que o cliente levou.')
+    const clienteNome = txt(b.cliente_nome, 80) || null
+    let zap = String(b.cliente_whatsapp ?? '').replace(/\D/g, '')
+    if (zap.length >= 12 && zap.startsWith('55')) zap = zap.slice(2)
+    if (zap && !/^[1-9]\d9?\d{8}$/.test(zap)) throw new FaltaErro('WhatsApp inválido: digite o DDD e o número (ex.: 91 98888-7777).')
     const p = await precoDe(db, [id, cid].filter((x): x is number => x !== null))
-    await inst(db.insertMinimal('falta_registro', {
+    const obs = txt(b.observacao, 300) || null
+    const linha = {
       vendedora_id: s.v, vendedora_nome: s.n, idmercadoriavariacao: id, descricao, qtd, preco_unitario: id ? p.get(id) ?? null : null,
       convertido: conv, conv_idmercadoriavariacao: cid, conv_descricao: conv ? txt(b.conv_descricao, 160) || null : null, conv_qtd: cq, conv_preco_unitario: cid ? p.get(cid) ?? null : null,
-      observacao: txt(b.observacao, 300) || null, dispositivo: s.d,
-    }))
+      observacao: obs, dispositivo: s.d,
+    }
+    try { await db.insertMinimal('falta_registro', { ...linha, cliente_nome: clienteNome, cliente_whatsapp: zap || null }) }
+    catch (e) {
+      // Colunas do contato ainda não criadas no banco: guarda o contato na observação para não perder o registro.
+      if (!(e instanceof SupabaseError && /cliente_(nome|whatsapp)|PGRST204/.test(e.message))) throw e
+      const contato = [clienteNome, zap && `WHATSAPP ${zap}`].filter(Boolean).join(' · ')
+      await inst(db.insertMinimal('falta_registro', { ...linha, observacao: [obs, contato && `CLIENTE: ${contato}`].filter(Boolean).join(' · ').slice(0, 400) || null }))
+    }
     return { ok: true }
   }
   if (metodo === 'GET' && rota === 'hoje') {
@@ -134,8 +146,12 @@ export async function definirPin(db: Supabase, pin: unknown, quem: string) {
 export async function relatorioFaltas(db: Supabase, de: string, ate: string) {
   const ini = new Date(`${de}T03:00:00Z`).toISOString(), fim = new Date(new Date(`${ate}T03:00:00Z`).getTime() + 86400_000).toISOString()
   const [rows, cfg] = await Promise.all([
-    inst(db.selectAll<{ id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; preco_unitario: number | null; convertido: boolean; conv_idmercadoriavariacao: number | null; conv_descricao: string | null; conv_qtd: number | null; conv_preco_unitario: number | null; observacao: string | null }>('falta_registro',
-      `criado_em=gte.${encodeURIComponent(ini)}&criado_em=lt.${encodeURIComponent(fim)}&apagado_em=is.null&select=id,criado_em,vendedora_nome,idmercadoriavariacao,descricao,qtd,preco_unitario,convertido,conv_idmercadoriavariacao,conv_descricao,conv_qtd,conv_preco_unitario,observacao&order=criado_em.desc,id.desc`)),
+    (async () => {
+      type Linha = { id: number; criado_em: string; vendedora_nome: string; idmercadoriavariacao: number | null; descricao: string; qtd: number; preco_unitario: number | null; convertido: boolean; conv_idmercadoriavariacao: number | null; conv_descricao: string | null; conv_qtd: number | null; conv_preco_unitario: number | null; observacao: string | null; cliente_nome?: string | null; cliente_whatsapp?: string | null }
+      const ler = (extra: string) => db.selectAll<Linha>('falta_registro', `criado_em=gte.${encodeURIComponent(ini)}&criado_em=lt.${encodeURIComponent(fim)}&apagado_em=is.null&select=id,criado_em,vendedora_nome,idmercadoriavariacao,descricao,qtd,preco_unitario,convertido,conv_idmercadoriavariacao,conv_descricao,conv_qtd,conv_preco_unitario,observacao${extra}&order=criado_em.desc,id.desc`)
+      // Antes da migração do contato existir no banco, lê sem as colunas novas.
+      return inst(ler(',cliente_nome,cliente_whatsapp').catch(e => { if (e instanceof SupabaseError && /cliente_(nome|whatsapp)|42703/.test(e.message)) return ler(''); throw e }))
+    })(),
     inst(db.select<{ pin_hash: string | null; atualizado_em: string }>('cfg_faltas', 'id=eq.1&select=pin_hash,atualizado_em')),
   ])
   const c = (v: unknown) => Math.round(Number(v ?? 0) * 100)

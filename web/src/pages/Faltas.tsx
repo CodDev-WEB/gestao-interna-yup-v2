@@ -37,6 +37,14 @@ const brl = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', {
 const num = (v: number | null) => (v === null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 3 }))
 const hora = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Belem' })
 
+/** (91) 98888-7777 enquanto digita. */
+function mascaraZap(v: string) {
+  const d = v.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '').slice(0, 11)
+  if (d.length <= 2) return d ? `(${d}` : ''
+  const resto = d.slice(2), meio = resto.length > 8 ? 5 : 4
+  return `(${d.slice(0, 2)}) ${resto.length > meio ? `${resto.slice(0, meio)}-${resto.slice(meio)}` : resto}`
+}
+
 async function chamar<T>(rota: string, s: Sessao | null, corpo?: object): Promise<T> {
   const r = await fetch(`/api/faltas/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(s ? { 'X-Faltas-Token': s.token } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined })
   const j = await r.json().catch(() => ({})) as T & { ok?: boolean; error?: string }
@@ -145,7 +153,7 @@ const nomeDe = (p: Escolha) => up(!p ? '' : 'livre' in p ? p.livre : p.descricao
 export default function Faltas() {
   const [s, setS] = useState<Sessao | null>(ler)
   const [prod, setProd] = useState<Escolha>(null), [qtd, setQtd] = useState(1), [conv, setConv] = useState<boolean | null>(null)
-  const [cprod, setCprod] = useState<Prod | null>(null), [cqtd, setCqtd] = useState(1), [obs, setObs] = useState('')
+  const [cprod, setCprod] = useState<Prod | null>(null), [cqtd, setCqtd] = useState(1), [obs, setObs] = useState(''), [cliNome, setCliNome] = useState(''), [cliZap, setCliZap] = useState('')
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [salvando, setSalvando] = useState(false)
   const [hoje, setHoje] = useState<{ minhas: Reg[]; total_loja: number } | null>(null)
   const topo = useRef<HTMLDivElement>(null)
@@ -159,16 +167,18 @@ export default function Faltas() {
   useEffect(() => { void carregar() }, [s]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!s) return <div className="vp"><Entrar onEntrou={setS} /></div>
 
-  const limpar = () => { setProd(null); setQtd(1); setConv(null); setCprod(null); setCqtd(1); setObs('') }
+  const limpar = () => { setProd(null); setQtd(1); setConv(null); setCprod(null); setCqtd(1); setObs(''); setCliNome(''); setCliZap('') }
   async function registrar() {
     setMsg(null)
     if (!prod) { setMsg({ ok: false, t: 'Escolha o produto que o cliente procurou.' }); return }
     if (conv === null) { setMsg({ ok: false, t: 'Responda: a conversão foi realizada?' }); return }
     if (conv && !cprod) { setMsg({ ok: false, t: 'Escolha o produto que o cliente levou no lugar.' }); return }
+    const zap = cliZap.replace(/\D/g, '')
+    if (zap && (zap.length < 10 || zap.length > 11)) { setMsg({ ok: false, t: 'WhatsApp incompleto: digite o DDD e o número.' }); return }
     setSalvando(true)
     try {
       await chamar('registrar', s, { idmercadoriavariacao: prod && !('livre' in prod) ? prod.idmercadoriavariacao : null, descricao: nomeDe(prod), qtd, convertido: conv,
-        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()), sugestao: !!prod && 'livre' in prod })
+        conv_idmercadoriavariacao: conv ? cprod?.idmercadoriavariacao : null, conv_descricao: conv && cprod ? up(cprod.descricao ?? '') : null, conv_qtd: conv ? cqtd : null, observacao: up(obs.trim()), cliente_nome: up(cliNome.trim()), cliente_whatsapp: cliZap.replace(/\D/g, ''), sugestao: !!prod && 'livre' in prod })
       setMsg({ ok: true, t: `Registrado: ${qtd}× ${nomeDe(prod)}${conv ? ` → vendeu ${cqtd}× ${up(cprod?.descricao ?? '')}` : ''}` })
       try { navigator.vibrate?.(60) } catch { /* */ }
       limpar(); void carregar(); topo.current?.scrollIntoView({ behavior: 'smooth' })
@@ -200,6 +210,11 @@ export default function Faltas() {
             <div className="vp-campo">Quantidade que levou<Qtd v={cqtd} set={setCqtd} /></div>
           </div>
         )}
+        <div className="vp-contato">
+          <p className="vp-hint">Para a loja avisar o cliente quando o produto chegar (opcional)</p>
+          <label className="vp-campo">Nome do cliente<input className="vp-input" value={cliNome} onChange={e => setCliNome(up(e.target.value))} autoComplete="off" placeholder="Ex.: MARIA SILVA" /></label>
+          <label className="vp-campo">WhatsApp<input className="vp-input" type="tel" inputMode="tel" autoComplete="off" value={cliZap} onChange={e => setCliZap(mascaraZap(e.target.value))} placeholder="(91) 98888-7777" /></label>
+        </div>
         <label className="vp-campo">Observação (opcional)<input className="vp-input" value={obs} onChange={e => setObs(up(e.target.value))} placeholder="Ex.: cliente volta semana que vem" /></label>
         <button className="vp-btn" disabled={salvando}>{salvando ? <><Girando />Registrando…</> : 'Registrar'}</button>
       </form>

@@ -1361,6 +1361,8 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 .vp-card h2 { font-size: 16px; margin: 0 0 4px; }
 .vp-form { display: grid; gap: 14px; }
 .vp-hint { color: var(--muted); font-size: 14px; margin: 0; }
+.vp-contato { display: grid; gap: 12px; padding: 12px; border: 1px dashed var(--line-2, #c8ccd2); border-radius: 12px; }
+.vp-contato .vp-hint { margin: 0; }
 .vp-campo { display: grid; gap: 6px; font-weight: 600; font-size: 15px; }
 .vp-input { min-height: 52px; font-size: 17px; padding: 0 14px; border: 1px solid var(--line-2, #c8ccd2); border-radius: 10px; background: #fff; width: 100%; box-sizing: border-box; font-family: inherit; }
 .vp-pin { font-size: 28px; letter-spacing: .4em; text-align: center; }
