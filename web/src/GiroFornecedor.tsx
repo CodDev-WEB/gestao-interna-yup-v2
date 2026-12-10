@@ -29,7 +29,7 @@ const dd = (v: number | null) => (v === null ? '—' : `${int(v)} ${v === 1 ? 'd
 // Valor de cada coluna para ordenar (texto, número ou data).
 const CHAVE: Record<string, (p: Prod) => string | number | null> = {
   descricao: p => p.descricao ?? '', comprado: p => p.fornecedor.valor, ultima: p => p.fornecedor.ultima, vendido: p => p.vendido.qtd, liquido: p => p.vendido.liquido,
-  cmv: p => p.vendido.cmv, margem: p => p.vendido.margem_pct, venda_dia: p => p.venda_dia, estoque: p => p.estoque.valor, giro: p => p.giro,
+  cmv: p => p.vendido.cmv, margem: p => p.vendido.margem_pct, venda_dia: p => p.venda_dia, disponivel: p => p.estoque.qtd, estoque: p => p.estoque.valor, giro: p => p.giro,
   prateleira: p => p.prateleira_dias, idade: p => p.idade_estoque_dias, cobertura: p => p.cobertura_dias, renovar: p => p.renovar_a_cada_dias,
   sem_venda: p => p.dias_sem_venda, situacao: p => p.situacao, viabilidade: p => ({ tirar: 0, rever: 1, manter: 2 })[p.viabilidade],
 }
@@ -56,6 +56,9 @@ export default function GiroFornecedor() {
 
   const cols: Col<Prod>[] = [
     { key: 'descricao', label: 'Produto', wrap: true, sort: true, tipo: 'texto', render: p => <><ItemLink id={p.id}>{p.id} · {p.descricao ?? `Item ${p.id}`}</ItemLink><small>{p.setor ?? 'Sem setor'}{p.outros_fornecedores_qtd > 0 ? ` · +${dec(p.outros_fornecedores_qtd)} un. de outros fornecedores` : ''}</small></> },
+    { key: 'disponivel', label: 'Disponível em estoque', right: true, sort: true, tipo: 'numero', render: p => p.estoque.qtd > 0
+      ? <><b>{dec(p.estoque.qtd)} un.</b><small>{brl(p.estoque.valor)} a custo</small></>
+      : <><span className="pill bad">Sem estoque</span>{p.estoque.qtd < 0 ? <small>saldo no ERP: {dec(p.estoque.qtd)} un.</small> : null}</> },
     { key: 'comprado', label: 'Comprado deste fornecedor', right: true, sort: true, tipo: 'numero', render: p => <>{brl(p.fornecedor.valor)}<small>{dec(p.fornecedor.qtd)} un. em {int(p.fornecedor.compras)} {p.fornecedor.compras === 1 ? 'compra' : 'compras'}{p.fornecedor.custo_unitario !== null ? ` · ${brl(p.fornecedor.custo_unitario)}/un.` : ''}</small></> },
     { key: 'ultima', label: 'Última compra', right: true, sort: true, tipo: 'data', render: p => <>{data(p.fornecedor.ultima)}<small>{p.fornecedor.intervalo_dias !== null ? `compra a cada ${dd(p.fornecedor.intervalo_dias)}` : 'uma compra'}</small></> },
     { key: 'vendido', label: 'Vendido', right: true, sort: true, tipo: 'numero', render: p => <>{dec(p.vendido.qtd)} un.<small>em {int(p.vendido.dias_com_venda)} dias com venda</small></> },
@@ -63,7 +66,6 @@ export default function GiroFornecedor() {
     { key: 'cmv', label: 'Custo do giro (CMV)', right: true, sort: true, tipo: 'numero', className: 'money', render: p => <>{brl(p.vendido.cmv)}<small>lucro {brl(p.vendido.lucro)}</small></> },
     { key: 'margem', label: 'Margem', right: true, sort: true, tipo: 'numero', render: p => <span className={p.vendido.margem_pct !== null && p.vendido.margem_pct < 15 ? 'down' : ''}>{pct(p.vendido.margem_pct)}</span> },
     { key: 'venda_dia', label: 'Venda por dia', right: true, sort: true, tipo: 'numero', extra: true, render: p => dec(p.venda_dia) },
-    { key: 'estoque', label: 'Estoque hoje', right: true, sort: true, tipo: 'numero', render: p => <>{dec(p.estoque.qtd)} un.<small>{brl(p.estoque.valor)} a custo</small></> },
     { key: 'giro', label: 'Giro', right: true, sort: true, tipo: 'numero', render: p => <>{p.giro === null ? '—' : `${dec(p.giro)}×`}<small>{p.dias_para_girar !== null ? `gira a cada ${dd(p.dias_para_girar)}` : ''}</small></> },
     { key: 'prateleira', label: 'Tempo de prateleira', right: true, sort: true, tipo: 'numero', render: p => <>{dd(p.prateleira_dias)}<small>da entrada até a venda</small></> },
     { key: 'idade', label: 'Idade do estoque', right: true, sort: true, tipo: 'numero', extra: true, render: p => <>{dd(p.idade_estoque_dias)}<small>há quanto tempo o que sobrou entrou</small></> },
