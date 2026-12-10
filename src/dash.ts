@@ -87,6 +87,31 @@ async function comUltimaCompra(db: Supabase, rows: Record<string, unknown>[]) {
   })
 }
 
+/** Último fornecedor (última compra com valor) de cada item: agrupa a sugestão de compra por fornecedor. 0 = sem compra registrada. */
+async function ultimoFornecedorDe(db: Supabase, ids: number[]) {
+  const ult = new Map<number, number>()
+  const blocos: number[][] = []
+  for (let i = 0; i < ids.length; i += 150) blocos.push(ids.slice(i, i + 150))
+  const partes = await Promise.all(blocos.map(b => db.selectAll<{ idmercadoriavariacao: number; idfornecedor: number | null }>('vw_compra_item', `idmercadoriavariacao=in.(${b.join(',')})&valtotalliquido=gt.0&select=idmercadoriavariacao,idfornecedor&order=datahora.desc`)))
+  for (const cs of partes) for (const c of cs) { const id = Number(c.idmercadoriavariacao); if (!ult.has(id) && Number(c.idfornecedor) > 0) ult.set(id, Number(c.idfornecedor)) }
+  return ult
+}
+
+async function nomesPessoas(db: Supabase, ids: number[]) {
+  const nome = new Map<number, string>()
+  for (let i = 0; i < ids.length; i += 150) {
+    const ps = await db.select<Record<string, string | number | null>>('erp_pessoa', `_idpessoa=in.(${ids.slice(i, i + 150).join(',')})&select=_idpessoa,nome,sobrenome`)
+    for (const p of ps) nome.set(Number(p._idpessoa), [p.nome, p.sobrenome].map(x => String(x ?? '').trim()).filter(Boolean).join(' '))
+  }
+  return nome
+}
+
+/** Filtros comuns da sugestão de compra (classe, só em falta, busca). */
+function filtroReposicao(q: URLSearchParams) {
+  const cls = pick(q.get('classe'), CLASSES), s = busca(q.get('busca'))
+  return (q.get('todos') === '1' ? '' : '&sugestao_compra=gt.0') + (cls ? `&classe=eq.${cls}` : '') + (q.get('ruptura') === '1' ? '&em_ruptura=is.true' : '') + (s ? ilike('descricao', s) : '')
+}
+
 const CLASSES = ['A', 'B', 'C']
 const PROBLEMAS = ['estoque_negativo', 'sem_custo', 'sem_codigo_barras', 'ncm_invalido', 'lote_vencido']
 const MOTIVOS = ['furto', 'avaria', 'erro_entrada', 'erro_venda', 'vencimento', 'outro']
@@ -663,16 +688,42 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     // Sugestão de compra: itens no ponto de pedido ou abaixo, com último preço e fornecedor.
     case 'reposicao': {
       const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
-      const cls = pick(q.get('classe'), CLASSES), s = busca(q.get('busca'))
-      const filtro = (q.get('todos') === '1' ? '' : '&sugestao_compra=gt.0') + (cls ? `&classe=eq.${cls}` : '') + (q.get('ruptura') === '1' ? '&em_ruptura=is.true' : '') + (s ? ilike('descricao', s) : '')
+      const filtro = filtroReposicao(q)
       const ord = pick(q.get('ordem'), ['valor_sugestao', 'sugestao_compra', 'venda_media_diaria', 'cobertura_dias', 'estoque', 'descricao', 'classe', 'ponto_pedido', 'estoque_maximo'])
       const ordem = ord ? `&order=${ord}.${q.get('dir') === 'asc' ? 'asc' : 'desc'}.nullslast` : '&order=classe.asc,em_ruptura.desc,venda_media_diaria.desc'
+      const fq = q.get('fornecedor'), forn = fq !== null && /^\d{1,10}$/.test(fq) ? Number(fq) : null
+      const pagina = forn === null
+        ? db.selectPage<Record<string, unknown>>('vw_reposicao', `select=*${filtro}${ordem}`, limit, offset)
+        // Um fornecedor (pela última compra de cada item): lê a sugestão inteira e filtra aqui.
+        : db.selectAll<Record<string, unknown>>('vw_reposicao', `select=*${filtro}${ordem}`).then(async todas => {
+            const ult = await ultimoFornecedorDe(db, todas.map(r => Number(r.idmercadoriavariacao)))
+            const dele = todas.filter(r => (ult.get(Number(r.idmercadoriavariacao)) ?? 0) === forn)
+            return { rows: dele.slice(offset, offset + limit), total: dele.length }
+          })
       const [page, carga, cfg] = await Promise.all([
-        db.selectPage<Record<string, unknown>>('vw_reposicao', `select=*${filtro}${ordem}`, limit, offset).catch(e => { throw faltaGestao(e) }),
+        pagina.catch(e => { throw faltaGestao(e) }),
         cargaVendas(db),
         db.select('cfg_reposicao', 'select=*&order=classe.asc').catch(() => []),
       ])
       return { ...page, rows: await comUltimaCompra(db, page.rows), carga, parametros: cfg }
+    }
+
+    // Sugestão de compra somada por fornecedor (o da última compra de cada item), com os mesmos filtros da lista.
+    case 'reposicao-fornecedores': {
+      const todas = await db.selectAll<{ idmercadoriavariacao: number; valor_sugestao: Num; em_ruptura: boolean; classe: string }>('vw_reposicao', `select=idmercadoriavariacao,valor_sugestao,em_ruptura,classe${filtroReposicao(q)}&order=idmercadoriavariacao.asc`).catch(e => { throw faltaGestao(e) })
+      const ult = await ultimoFornecedorDe(db, todas.map(r => Number(r.idmercadoriavariacao)))
+      const g = new Map<number, { idfornecedor: number; itens: number; valor: number; sem_custo: number; em_falta: number; classe_a: number }>()
+      for (const r of todas) {
+        const f = ult.get(Number(r.idmercadoriavariacao)) ?? 0
+        const x = g.get(f) ?? { idfornecedor: f, itens: 0, valor: 0, sem_custo: 0, em_falta: 0, classe_a: 0 }
+        x.itens++; if (r.valor_sugestao === null) x.sem_custo++; else x.valor += n(r.valor_sugestao)
+        if (r.em_ruptura) x.em_falta++; if (r.classe === 'A') x.classe_a++
+        g.set(f, x)
+      }
+      const nome = await nomesPessoas(db, [...g.keys()].filter(f => f > 0))
+      const rows = [...g.values()].map(x => ({ ...x, valor: Math.round(x.valor * 100) / 100, nome: x.idfornecedor ? nome.get(x.idfornecedor) || `Fornecedor ${x.idfornecedor}` : 'Sem compra registrada' }))
+        .sort((a, b) => (a.idfornecedor === 0 ? 1 : 0) - (b.idfornecedor === 0 ? 1 : 0) || b.valor - a.valor)
+      return { rows, itens: todas.length, valor: Math.round(rows.reduce((a, r) => a + r.valor, 0) * 100) / 100 }
     }
 
     // Contagem cíclica: lista do dia (A, depois B, depois C) e o que falta por classe.

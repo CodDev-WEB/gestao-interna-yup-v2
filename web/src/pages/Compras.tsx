@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { type Page, useApi } from '../api'
 import { brl, data, dec, int, pct } from '../format'
 import { AvisoCarga, type Carga, CLASSES, ClasseTag } from '../gestao'
@@ -13,17 +14,28 @@ type Item = {
 }
 type Param = { classe: string; nivel_servico: number | string; prazo_entrega_dias: number; revisao_dias: number }
 type Resp = Page<Item> & { carga: Carga; parametros: Param[] }
+type Forn = { idfornecedor: number; nome: string; itens: number; valor: number; sem_custo: number; em_falta: number; classe_a: number }
+type RespForn = { rows: Forn[]; itens: number; valor: number }
 
 
 export default function Compras() {
   const [classe, setClasse] = useParam('classe')
   const [ruptura, setRuptura] = useParam('ruptura')
   const [busca, setBusca] = useParam('busca')
+  const [forn, setForn] = useParam('fornecedor')
+  const [verTodos, setVerTodos] = useState(false)
   // Sem ordem escolhida, a API ordena por prioridade: classe A primeiro, itens em falta, maior venda.
   const t = useTableState('prioridade')
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
-  if (classe) qs.set('classe', classe); if (ruptura) qs.set('ruptura', '1'); if (busca) qs.set('busca', busca)
+  const fs = new URLSearchParams()
+  if (classe) fs.set('classe', classe); if (ruptura) fs.set('ruptura', '1'); if (busca) fs.set('busca', busca)
+  fs.forEach((v, k) => qs.set(k, v)); if (forn) qs.set('fornecedor', forn)
   const { data: p, error, loading, reload } = useApi<Resp>(`dash/reposicao?${qs}`)
+  const fr = useApi<RespForn>(`dash/reposicao-fornecedores?${fs}`)
+  const fornecedores = fr.data?.rows ?? []
+  const escolhido = fornecedores.find(f => String(f.idfornecedor) === forn)
+  const escolher = (id: string) => { setForn(id); t.onPage(1) }
+  const visiveis = verTodos ? fornecedores : fornecedores.slice(0, 12)
 
   const cols: Col<Item>[] = [
     { key: 'descricao', label: 'Produto', wrap: true, sort: true, render: r => <><ItemLink id={r.idmercadoriavariacao}>{r.descricao || `Variação ${r.idmercadoriavariacao}`}</ItemLink><small>{r.codigobarras || 'sem código de barras'} · {r.secao || 'sem seção'}</small></> },
@@ -53,8 +65,46 @@ export default function Compras() {
           <button className="chip" aria-pressed={!ruptura} onClick={() => setRuptura('')}>Tudo que chegou ao ponto</button>
           <button className="chip" aria-pressed={!!ruptura} onClick={() => setRuptura('1')}>Só os que estão em falta</button>
         </div>
+        <label className="pager-size">Fornecedor
+          <select className="select" value={forn} onChange={e => escolher(e.target.value)} aria-label="Fornecedor">
+            <option value="">Todos os fornecedores{fr.data ? ` (${int(fornecedores.length)})` : ''}</option>
+            {fornecedores.map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome} — {int(f.itens)} {f.itens === 1 ? 'item' : 'itens'} · {brl(f.valor)}</option>)}
+          </select>
+        </label>
         <SearchBox value={busca} onChange={setBusca} placeholder="Buscar produto" />
       </div>
+      <section className="panel section" aria-labelledby="forn-h">
+        <div className="group-title"><h2 id="forn-h">Sugestão por fornecedor</h2><span>{fr.data ? `${int(fr.data.itens)} itens · ${brl(fr.data.valor)} a custo · ${int(fornecedores.length)} fornecedores` : ''}</span></div>
+        <p className="hint">Cada item conta no fornecedor da sua última compra. Clique num fornecedor para ver só os itens dele.</p>
+        {fr.error ? <ErrorState message={fr.error} onRetry={fr.reload} /> : !fr.data ? <Loading rows={4} /> : fornecedores.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
+          <>
+            <div className="table-wrap">
+              <table>
+                <caption className="sr-only">Sugestão de compra por fornecedor</caption>
+                <thead><tr><th>Fornecedor</th><th className="r">Itens</th><th className="r">Em falta</th><th className="r">Classe A</th><th className="r">Valor (custo)</th></tr></thead>
+                <tbody>
+                  {visiveis.map(f => (
+                    <tr key={f.idfornecedor} className={String(f.idfornecedor) === forn ? 'sel' : undefined}>
+                      <td className="wrap"><button type="button" className="vp-link" aria-pressed={String(f.idfornecedor) === forn} onClick={() => escolher(String(f.idfornecedor) === forn ? '' : String(f.idfornecedor))}>{f.nome}</button></td>
+                      <td className="r">{int(f.itens)}</td>
+                      <td className="r">{f.em_falta ? <span className="status-bad">{int(f.em_falta)}</span> : '—'}</td>
+                      <td className="r">{f.classe_a ? int(f.classe_a) : '—'}</td>
+                      <td className="r money">{brl(f.valor)}{f.sem_custo > 0 && <small>{int(f.sem_custo)} sem custo</small>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {fornecedores.length > 12 && <button type="button" className="ver-mais" onClick={() => setVerTodos(v => !v)} aria-expanded={verTodos}>{verTodos ? 'mostrar só os 12 maiores' : `ver todos os ${int(fornecedores.length)} fornecedores`}</button>}
+          </>
+        )}
+      </section>
+      {forn && (
+        <div className="controls">
+          <span className="chip" aria-pressed="true">Fornecedor: {escolhido?.nome ?? forn}</span>
+          <button type="button" className="ver-mais" onClick={() => escolher('')}>ver todos os fornecedores</button>
+        </div>
+      )}
       {error ? <ErrorState message={error} onRetry={reload} /> : !p ? <Loading /> : p.rows.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
         <DataTable busy={loading} caption="Compras sugeridas" cols={cols} rows={p.rows} total={p.total} page={t.page} pageSize={t.pageSize} onPage={t.onPage} onPageSize={t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={r => String(r.idmercadoriavariacao)} />
       )}
