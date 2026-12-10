@@ -29,7 +29,9 @@ export default function Compras() {
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
   const fs = new URLSearchParams()
   if (classe) fs.set('classe', classe); if (ruptura) fs.set('ruptura', '1'); if (busca) fs.set('busca', busca)
-  fs.forEach((v, k) => qs.set(k, v)); if (forn) qs.set('fornecedor', forn)
+  fs.forEach((v, k) => qs.set(k, v))
+  // Com um fornecedor escolhido, a lista dele vem inteira (vira o pedido ao exportar).
+  if (forn) { qs.set('fornecedor', forn); qs.set('limit', '1000'); qs.set('offset', '0') }
   const { data: p, error, loading, reload } = useApi<Resp>(`dash/reposicao?${qs}`)
   const fr = useApi<RespForn>(`dash/reposicao-fornecedores?${fs}`)
   const fornecedores = fr.data?.rows ?? []
@@ -73,7 +75,7 @@ export default function Compras() {
         </label>
         <SearchBox value={busca} onChange={setBusca} placeholder="Buscar produto" />
       </div>
-      <section className="panel section" aria-labelledby="forn-h">
+      <section className="panel section" aria-labelledby="forn-h" data-exportar={forn ? 'nao' : undefined}>
         <div className="group-title"><h2 id="forn-h">Sugestão por fornecedor</h2><span>{fr.data ? `${int(fr.data.itens)} itens · ${brl(fr.data.valor)} a custo · ${int(fornecedores.length)} fornecedores` : ''}</span></div>
         <p className="hint">Cada item conta no fornecedor da sua última compra. Clique num fornecedor para ver só os itens dele.</p>
         {fr.error ? <ErrorState message={fr.error} onRetry={fr.reload} /> : !fr.data ? <Loading rows={4} /> : fornecedores.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
@@ -100,13 +102,13 @@ export default function Compras() {
         )}
       </section>
       {forn && (
-        <div className="controls">
+        <div className="controls" data-exportar-titulo={escolhido?.nome ?? `Fornecedor ${forn}`}>
           <span className="chip" aria-pressed="true">Fornecedor: {escolhido?.nome ?? forn}</span>
           <button type="button" className="ver-mais" onClick={() => escolher('')}>ver todos os fornecedores</button>
         </div>
       )}
       {error ? <ErrorState message={error} onRetry={reload} /> : !p ? <Loading /> : p.rows.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
-        <DataTable busy={loading} caption="Compras sugeridas" cols={cols} rows={p.rows} total={p.total} page={t.page} pageSize={t.pageSize} onPage={t.onPage} onPageSize={t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={r => String(r.idmercadoriavariacao)} />
+        <DataTable busy={loading} caption="Compras sugeridas" cols={cols} rows={p.rows} total={p.total} page={forn ? 1 : t.page} pageSize={forn ? Math.max(p.total, 1) : t.pageSize} onPage={t.onPage} onPageSize={forn ? undefined : t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={r => String(r.idmercadoriavariacao)} />
       )}
       {p && p.parametros.length > 0 && (
         <section className="panel section" aria-labelledby="param-h">

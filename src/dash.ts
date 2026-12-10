@@ -73,7 +73,10 @@ const n = (v: Num) => (v === null || v === undefined ? 0 : Number(v))
 async function comUltimaCompra(db: Supabase, rows: Record<string, unknown>[]) {
   const ids = [...new Set(rows.map(r => Number(r.idmercadoriavariacao)).filter(Number.isSafeInteger))]
   if (!ids.length) return rows
-  const compras = await db.select<Record<string, Num>>('vw_compra_item', `idmercadoriavariacao=in.(${ids.join(',')})&select=idmercadoriavariacao,data,idfornecedor,qtd,qtdestoque,valtotalliquido&order=datahora.desc&limit=2000`)
+  // Em blocos de 100 itens: a lista de um fornecedor inteiro pode ter centenas de itens.
+  const blocos: number[][] = []
+  for (let i = 0; i < ids.length; i += 100) blocos.push(ids.slice(i, i + 100))
+  const compras = (await Promise.all(blocos.map(b => db.select<Record<string, Num>>('vw_compra_item', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,data,idfornecedor,qtd,qtdestoque,valtotalliquido&order=datahora.desc&limit=2000`)))).flat()
   const ultima = new Map<number, Record<string, Num>>()
   for (const c of compras) if (!ultima.has(Number(c.idmercadoriavariacao)) && n(c.valtotalliquido) > 0) ultima.set(Number(c.idmercadoriavariacao), c)
   const idsForn = [...new Set([...ultima.values()].map(c => Number(c.idfornecedor)).filter(x => x > 0))]
@@ -687,7 +690,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
 
     // Sugestão de compra: itens no ponto de pedido ou abaixo, com último preço e fornecedor.
     case 'reposicao': {
-      const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
+      const limit = int(q.get('limit'), 50, 1, q.get('fornecedor') ? 1000 : 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
       const filtro = filtroReposicao(q)
       const ord = pick(q.get('ordem'), ['valor_sugestao', 'sugestao_compra', 'venda_media_diaria', 'cobertura_dias', 'estoque', 'descricao', 'classe', 'ponto_pedido', 'estoque_maximo'])
       const ordem = ord ? `&order=${ord}.${q.get('dir') === 'asc' ? 'asc' : 'desc'}.nullslast` : '&order=classe.asc,em_ruptura.desc,venda_media_diaria.desc'

@@ -317,7 +317,8 @@ function textoDe(el: Element) {
   return { principal: textoVisivel(el, '.cod, small'), apoio: apoio.join(' · '), codigo: normalizar(el.querySelector('.cod')?.textContent ?? '') }
 }
 
-const visivel = (el: Element) => !el.closest('[aria-hidden="true"], [hidden], .export-bar') && (el as HTMLElement).getClientRects().length > 0
+// data-exportar="nao": parte da tela que não vai para o arquivo (ex.: resumo de outros fornecedores quando um foi escolhido).
+const visivel = (el: Element) => !el.closest('[aria-hidden="true"], [hidden], .export-bar, [data-exportar="nao"]') && (el as HTMLElement).getClientRects().length > 0
 
 /** Texto de um título com as partes internas (nome, complemento em cinza) separadas por " · ". */
 function textoTitulo(h: Element): string {

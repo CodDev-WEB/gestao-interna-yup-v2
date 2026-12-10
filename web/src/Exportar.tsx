@@ -14,12 +14,14 @@ export function ExportarPagina({ titulo }: { titulo?: string }) {
     const secoes = lerPagina(main)
     if (!secoes.length) { setAviso('Nada para exportar nesta tela ainda.'); return }
     const ctx = lerContexto(main)
-    const tituloDoc = ctx.aba && ctx.aba.toUpperCase() !== nome.toUpperCase() ? `${nome} · ${ctx.aba}` : nome
+    // data-exportar-titulo: complemento do título e do nome do arquivo (ex.: o fornecedor escolhido).
+    const extra = Array.from(main.querySelectorAll('[data-exportar-titulo]')).map(e => (e.getAttribute('data-exportar-titulo') ?? '').trim()).filter(Boolean)
+    const tituloDoc = [ctx.aba && ctx.aba.toUpperCase() !== nome.toUpperCase() ? `${nome} · ${ctx.aba}` : nome, ...extra].join(' · ')
     // Tabelas paginadas: o arquivo traz a página que está na tela; avisa quais linhas vieram.
     const pagina = Array.from(main.querySelectorAll('.pager-top .pager-count')).filter(p => (p as HTMLElement).getClientRects().length > 0).map(p => (p.textContent ?? '').replace(/\s+/g, ' ').trim()).find(t => /de [\d.]+$/.test(t) && !/de (\d+)–\1 de \1/.test(t))
     const cheia = pagina && /^Linhas 1–([\d.]+) de \1$/.test(pagina)
     const linhas = [...ctx.linhas, ...(pagina && !cheia ? [`${pagina} (a página que está na tela). Para a lista completa, aumente "Por página" ou use Relatórios.`] : [])]
-    const doc = { titulo: tituloDoc, subtitulo: linhas.join('\n'), secoes, arquivo: `${tituloDoc} ${new Date().toISOString().slice(0, 10)}` }
+    const doc = { titulo: tituloDoc, subtitulo: linhas.join('\n'), secoes, arquivo: `${tituloDoc.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()} ${new Date().toISOString().slice(0, 10)}` }
     setOcupado(tipo); setAviso('')
     try { await (tipo === 'xlsx' ? baixarExcel(doc) : baixarPdf(doc)) }
     catch (e) { setAviso('Não deu para gerar o arquivo: ' + (e instanceof Error ? e.message : String(e))) }
