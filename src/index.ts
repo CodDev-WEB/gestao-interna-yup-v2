@@ -26,6 +26,7 @@ import { acaoPrateleira } from './prateleiras'
 import { acaoMovel } from './gondolas'
 import { definirPin, FaltaErro, rotaFaltas } from './faltas'
 import { excluirNota, salvarNota } from './controleNotas'
+import { excluirPedido, salvarPedido, situacaoPedido } from './pedidosSalvos'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
@@ -230,6 +231,12 @@ export default {
         try {
           const b = await body(req)
           return json(route.endsWith('excluir') ? await excluirNota(new Supabase(env), String(b.chave ?? '')) : await salvarNota(new Supabase(env), b, auth.who ? String(auth.who) : null))
+        } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+      }
+      if (route === 'POST /api/dash/pedido-salvar' || route === 'POST /api/dash/pedido-situacao' || route === 'POST /api/dash/pedido-excluir') {
+        try {
+          const b = await body(req), quem = auth.who ? String(auth.who) : null
+          return json(route.endsWith('salvar') ? await salvarPedido(new Supabase(env), b, quem) : route.endsWith('situacao') ? await situacaoPedido(new Supabase(env), b, quem) : await excluirPedido(new Supabase(env), b))
         } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/faltas-pin') {

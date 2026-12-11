@@ -1,8 +1,9 @@
 // Sugestivo de pedido: escolhe o fornecedor, adiciona os itens (pela busca ou trazendo os do fornecedor), digita a
 // quantidade e vê custo, total e quanto o estoque vai durar. Exporta em Excel/PDF ou copia o texto do pedido.
-// O rascunho fica guardado neste navegador até limpar.
+// Cada pedido é de um único fornecedor e fica salvo no sistema (lista "Pedidos salvos"): a equipe abre, altera,
+// marca como enviado, cancela ou exclui. O que ainda não foi salvo fica guardado neste navegador.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Boxes, ClipboardCopy, Package, Plus, Trash2, TrendingDown, Wallet, Wand2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Ban, Boxes, ClipboardCopy, FolderOpen, Package, Plus, RotateCcw, Save, Send, Trash2, TrendingDown, Wallet, Wand2, X } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, data, dec, int } from '../format'
 import { registrarExportacaoCompleta } from '../exportar'
@@ -36,7 +37,20 @@ const margemDe = (l: Linha, custo: number) => (l.preco_venda && custo > 0 ? (l.p
 const valorCol = (l: Linha, c: Col, forn = ''): number | string | null => c === 'melhor' ? comparar(l, forn).economiaUn : c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
   : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
 const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Preço nos fornecedores' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
-type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string; custoManual?: boolean }[] }
+type ItemRascunho = { id: number; qtd: string; custoTxt?: string; custoManual?: boolean }
+type Situacao = 'aberto' | 'enviado' | 'cancelado'
+type Atual = { id: number | null; versao: string | null; status: Situacao; alteradoPor?: string | null }
+// O que fica neste navegador: o pedido da tela (salvo ou não) e se tem alteração ainda não salva.
+type Rascunho = { id?: number | null; versao?: string | null; status?: Situacao; sujo?: boolean; forn: string; obs: string; itens: ItemRascunho[] }
+type Salvo = {
+  id: number; idfornecedor: number; fornecedor: string; status: Situacao; obs: string; qtd_itens: number; unidades: number; total: number
+  criado_por: string | null; criado_em: string; alterado_por: string | null; alterado_em: string
+  itens?: { id: number; descricao: string; qtd: number; custo?: number; manual?: boolean }[]
+}
+const SITUACAO: Record<Situacao, string> = { aberto: 'Em aberto', enviado: 'Enviado', cancelado: 'Cancelado' }
+const NOVO: Atual = { id: null, versao: null, status: 'aberto' }
+const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
+const qtdTxt = (q: number) => (q > 0 ? String(q).replace('.', ',') : '')
 
 const CHAVE = 'yup.pedido.rascunho'
 const num = (v: string) => { const x = Number(v.replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return Number.isFinite(x) ? x : NaN }
@@ -75,43 +89,91 @@ async function copiarTexto(t: string) {
 
 export default function Pedido() {
   const inicial = useRef(lerRascunho())
+  const [atual, setAtual] = useState<Atual>(inicial.current?.id ? { id: inicial.current.id, versao: inicial.current.versao ?? null, status: inicial.current.status ?? 'aberto' } : NOVO)
+  const [sujo, setSujo] = useState(!!inicial.current?.sujo || (!inicial.current?.id && !!inicial.current?.itens.length))
   const [forn, setForn] = useState(inicial.current?.forn ?? '')
   const [obs, setObs] = useState(inicial.current?.obs ?? '')
   const [linhas, setLinhas] = useState<Linha[]>([])
   const [carregando, setCarregando] = useState('')
+  const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [q, setQ] = useState('')
+  const [filtro, setFiltro] = useState<Situacao | ''>('aberto')
   // Ordem da tabela: clicar no título ordena do menor para o maior; clicar de novo, do maior para o menor.
   // A ordem é fixada no clique: digitar uma quantidade não faz a linha mudar de lugar.
   const [ordem, setOrdem] = useState<{ col: Col; dir: 'asc' | 'desc'; ids: number[] } | null>(null)
   const [achados, setAchados] = useState<Achado[]>([])
   const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
   const fornecedores = lista.data?.rows ?? []
-  const nomeForn = fornecedores.find(f => String(f.idfornecedor) === forn)?.nome ?? (forn ? `Fornecedor ${forn}` : '')
+  const salvos = useApi<{ rows: Salvo[] }>(`dash/pedidos${filtro ? `?status=${filtro}` : ''}`)
+  const nomeDe = (f: string) => fornecedores.find(x => String(x.idfornecedor) === f)?.nome ?? (f ? `Fornecedor ${f}` : '')
+  const nomeForn = nomeDe(forn)
+  // Pedido enviado ou cancelado só é alterado depois de reaberto.
+  const travado = atual.status !== 'aberto'
 
+  // Toda alteração no pedido da tela marca "não salvo".
+  const editar = (f: (ls: Linha[]) => Linha[]) => { setLinhas(f); setSujo(true) }
+  // Busca os dados de hoje dos itens (estoque, venda, custo) para o fornecedor; mantém quantidade e custo digitado.
+  const montar = async (f: string, itens: ItemRascunho[]) => {
+    if (!itens.length) return { linhas: [] as Linha[], faltam: 0 }
+    const r = await api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${itens.map(i => i.id).join(',')}${f ? `&fornecedor=${f}` : ''}`)
+    const por = new Map(r.itens.map(i => [i.id, i]))
+    const ok = itens.filter(x => por.has(x.id))
+    return { linhas: ok.map(x => { const i = por.get(x.id)!; return { ...i, qtd: x.qtd, custoManual: !!x.custoManual, custoTxt: x.custoManual && x.custoTxt !== undefined ? x.custoTxt : din(i.custo) } }), faltam: itens.length - ok.length }
+  }
   const buscarItens = (params: string) => api<{ itens: ItemApi[] }>(`dash/pedido-itens?${params}${forn ? `&fornecedor=${forn}` : ''}`).then(r => r.itens)
   // Junta itens novos à lista; os que já estão mantêm a quantidade digitada.
-  const juntar = (novos: ItemApi[], qtdPadrao: (i: ItemApi) => string) => setLinhas(ls => {
+  const juntar = (novos: ItemApi[], qtdPadrao: (i: ItemApi) => string) => editar(ls => {
     const tem = new Set(ls.map(l => l.id))
     return [...ls, ...novos.filter(i => !tem.has(i.id)).map(i => ({ ...i, qtd: qtdPadrao(i), custoTxt: din(i.custo) }))]
   })
   const sugestaoTxt = (i: ItemApi) => (i.sugestao > 0 ? String(Math.ceil(i.sugestao)) : '')
 
-  // Abre o rascunho guardado: busca de novo os dados dos itens (estoque e custo de hoje) e mantém o que foi digitado.
+  const novo = (f = '') => { setAtual(NOVO); setForn(f); setObs(''); setLinhas([]); setSujo(false); setOrdem(null); setQ('') }
+  /** Abre um pedido salvo (sempre a versão do banco). */
+  const abrir = async (id: number, avisoFim?: string) => {
+    setErro(''); setAviso(''); setCarregando('Abrindo o pedido…')
+    try {
+      const p = await api<Salvo>(`dash/pedido?id=${id}`)
+      const m = await montar(String(p.idfornecedor), (p.itens ?? []).map(i => ({ id: i.id, qtd: qtdTxt(i.qtd), custoManual: !!i.manual, custoTxt: i.manual && i.custo !== undefined ? din(i.custo) : undefined })))
+      setAtual({ id: p.id, versao: p.alterado_em, status: p.status, alteradoPor: p.alterado_por }); setForn(String(p.idfornecedor)); setObs(p.obs ?? '')
+      setLinhas(m.linhas); setSujo(false); setOrdem(null)
+      setAviso([avisoFim ?? `Pedido nº ${p.id} aberto.`, m.faltam ? `${int(m.faltam)} itens não existem mais no cadastro e ficaram de fora.` : ''].filter(Boolean).join(' '))
+      return true
+    } catch (e) { setErro((e as Error).message); return false } finally { setCarregando('') }
+  }
+  /** Ir para outro fornecedor: abre o pedido em aberto dele, se houver; senão começa um pedido novo. */
+  const irPara = async (f: string) => {
+    if (!f) { novo(''); return }
+    try {
+      const r = await api<{ rows: Salvo[] }>(`dash/pedidos?status=aberto&fornecedor=${f}`)
+      if (r.rows[0]) { await abrir(r.rows[0].id, `${nomeDe(f)} já tinha o pedido nº ${r.rows[0].id} em aberto; ele foi aberto para você continuar.`); return }
+    } catch { /* sem a lista, começa um novo */ }
+    novo(f)
+  }
+
+  // Ao entrar: o pedido salvo que estava na tela é aberto de novo do banco (versão atual); o que não estava salvo
+  // volta deste navegador, com os dados de hoje dos itens.
   useEffect(() => {
     const r = inicial.current
-    if (!r?.itens.length) return
+    if (!r) return
+    if (r.id && !r.sujo) { abrir(r.id).then(ok => { if (!ok) novo('') }); return }
+    if (!r.itens.length) return
     setCarregando('Abrindo o pedido guardado…')
-    api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${r.itens.map(i => i.id).join(',')}${r.forn ? `&fornecedor=${r.forn}` : ''}`)
-      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(r.itens.filter(x => por.has(x.id)).map(x => ({ ...por.get(x.id)!, qtd: x.qtd, custoManual: !!x.custoManual, custoTxt: x.custoManual ? x.custoTxt : din(por.get(x.id)!.custo) }))) })
-      .catch(e => setErro(e.message)).finally(() => setCarregando(''))
+    montar(r.forn, r.itens).then(m => setLinhas(m.linhas)).catch(e => setErro(e.message)).finally(() => setCarregando(''))
   }, [])
 
-  // Guarda o rascunho neste navegador.
+  // Guarda o pedido da tela neste navegador.
   useEffect(() => {
-    try { localStorage.setItem(CHAVE, JSON.stringify({ forn, obs, itens: linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt, ...(l.custoManual ? { custoManual: true } : {}) })) } satisfies Rascunho)) } catch { /* sem storage */ }
-  }, [forn, obs, linhas])
+    try { localStorage.setItem(CHAVE, JSON.stringify({ id: atual.id, versao: atual.versao, status: atual.status, sujo, forn, obs, itens: linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt, ...(l.custoManual ? { custoManual: true } : {}) })) } satisfies Rascunho)) } catch { /* sem storage */ }
+  }, [atual, sujo, forn, obs, linhas])
+  // Avisa ao fechar a aba com alteração não salva.
+  useEffect(() => {
+    if (!sujo) return
+    const f = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f)
+  }, [sujo])
 
   // Busca de produto (nome, código ou código de barras).
   useEffect(() => {
@@ -135,18 +197,74 @@ export default function Pedido() {
       setAviso(n.length ? `${int(n.length)} itens encontrados${antes ? ' (os que já estavam no pedido ficaram como estavam)' : ''}.` : modo === 'sugestao' ? 'Nenhum item deste fornecedor chegou ao ponto de pedido.' : 'Nenhuma compra deste fornecedor nos últimos 12 meses.')
     }).catch(e => setErro(e.message)).finally(() => setCarregando(''))
   }
-  // Trocar o fornecedor refaz custo e código do fornecedor dos itens que já estão no pedido.
-  const trocarForn = (f: string) => {
-    setForn(f); setAviso(''); setErro('')
-    if (!linhas.length) return
-    setCarregando('Atualizando custos para o fornecedor…')
-    api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${linhas.map(l => l.id).join(',')}${f ? `&fornecedor=${f}` : ''}`)
-      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(ls => ls.map(l => por.has(l.id) ? { ...por.get(l.id)!, qtd: l.qtd, custoManual: false, custoTxt: din(por.get(l.id)!.custo) } : l)) })
-      .catch(e => setErro(e.message)).finally(() => setCarregando(''))
+
+  /** Salva no sistema. Devolve true se salvou. */
+  const salvar = async (): Promise<boolean> => {
+    setErro(''); setAviso('')
+    if (!forn) { setErro('Escolha o fornecedor antes de salvar.'); return false }
+    setSalvando(true)
+    try {
+      const p = await api<Salvo>('dash/pedido-salvar', { method: 'POST', body: JSON.stringify({
+        id: atual.id, alterado_em: atual.versao, idfornecedor: Number(forn), obs,
+        itens: linhas.map(l => ({ id: l.id, descricao: l.descricao, qtd: qtdDe(l), custo: custoDe(l) || null, manual: !!l.custoManual })),
+      }) })
+      setAtual({ id: p.id, versao: p.alterado_em, status: p.status, alteradoPor: p.alterado_por }); setSujo(false)
+      setAviso(`Pedido nº ${p.id} salvo.`); salvos.reload(); return true
+    } catch (e) {
+      const m = (e as Error).message
+      if (/foi excluído/.test(m)) setAtual(NOVO)
+      setErro(m); return false
+    } finally { setSalvando(false) }
   }
-  const muda = (id: number, campo: 'qtd' | 'custoTxt', v: string) => setLinhas(ls => ls.map(l => (l.id === id ? { ...l, [campo]: v, ...(campo === 'custoTxt' ? { custoManual: true } : {}) } : l)))
-  const remover = (id: number) => setLinhas(ls => ls.filter(l => l.id !== id))
-  const limpar = () => { if (!linhas.length || confirm('Limpar o pedido inteiro?')) { setLinhas([]); setObs(''); setAviso('') } }
+  /** Fornecedor trocado no seletor: um pedido é de um fornecedor só, então outro fornecedor é outro pedido. */
+  const escolherForn = async (f: string) => {
+    setAviso(''); setErro('')
+    if (f === forn) return
+    if (forn && (atual.id !== null || linhas.length > 0)) {
+      if (sujo) {
+        if (confirm(`O pedido de ${nomeForn} tem alterações não salvas.\n\nOK: salvar e ir para ${nomeDe(f) || 'um pedido novo'}.\nCancelar: continuar neste pedido.`)) { if (!(await salvar())) return }
+        else return
+      }
+      await irPara(f); return
+    }
+    // Itens escolhidos antes do fornecedor: viram o pedido dele, com o custo dele.
+    if (!forn && linhas.length) {
+      try {
+        const r = await api<{ rows: Salvo[] }>(`dash/pedidos?status=aberto&fornecedor=${f}`)
+        if (r.rows[0]) { setErro(`${nomeDe(f)} já tem o pedido nº ${r.rows[0].id} em aberto. Abra ele na lista "Pedidos salvos" e adicione os itens lá, ou limpe esta lista antes.`); return }
+      } catch { /* segue */ }
+      setForn(f); setSujo(true); setCarregando('Atualizando custos para o fornecedor…')
+      montar(f, linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt, custoManual: l.custoManual }))).then(m => setLinhas(m.linhas)).catch(e => setErro(e.message)).finally(() => setCarregando(''))
+      return
+    }
+    await irPara(f)
+  }
+  const pedirNovo = () => { if (!sujo || confirm('Descartar as alterações não salvas deste pedido e começar outro?')) { novo(''); setAviso(''); setErro('') } }
+  const pedirAbrir = (id: number) => { if (id === atual.id && !sujo) return; if (!sujo || confirm('O pedido da tela tem alterações não salvas. Descartar e abrir o outro?')) abrir(id) }
+  const mudarSituacao = async (id: number, st: Situacao) => {
+    setErro(''); setAviso('')
+    const daTela = id === atual.id
+    if (st === 'cancelado' && !confirm(`Cancelar o pedido nº ${id}? Ele continua na lista como cancelado e pode ser reaberto.`)) return
+    if (daTela && st === 'enviado' && sujo && !(await salvar())) return
+    try {
+      const p = await api<Salvo>('dash/pedido-situacao', { method: 'POST', body: JSON.stringify({ id, status: st }) })
+      if (daTela) setAtual({ id: p.id, versao: p.alterado_em, status: p.status, alteradoPor: p.alterado_por })
+      setAviso(`Pedido nº ${id}: ${st === 'aberto' ? 'reaberto, já pode alterar' : st === 'enviado' ? 'marcado como enviado' : 'cancelado'}.`); salvos.reload()
+    } catch (e) { setErro((e as Error).message) }
+  }
+  const excluir = async (id: number | null) => {
+    setErro(''); setAviso('')
+    if (id === null) { if (!linhas.length || confirm('Descartar este pedido (ainda não salvo)?')) novo(''); return }
+    if (!confirm(`Excluir o pedido nº ${id} de vez? Não dá para desfazer.`)) return
+    try {
+      await api('dash/pedido-excluir', { method: 'POST', body: JSON.stringify({ id }) })
+      if (id === atual.id) novo('')
+      setAviso(`Pedido nº ${id} excluído.`); salvos.reload()
+    } catch (e) { setErro((e as Error).message) }
+  }
+  const muda = (id: number, campo: 'qtd' | 'custoTxt', v: string) => editar(ls => ls.map(l => (l.id === id ? { ...l, [campo]: v, ...(campo === 'custoTxt' ? { custoManual: true } : {}) } : l)))
+  const remover = (id: number) => editar(ls => ls.filter(l => l.id !== id))
+  const limpar = () => { if (!linhas.length || confirm('Tirar todos os itens deste pedido?')) { editar(() => []); setAviso('') } }
 
   const comQtd = linhas.filter(l => qtdDe(l) > 0)
   const total = comQtd.reduce((a, l) => a + qtdDe(l) * custoDe(l), 0)
@@ -207,30 +325,84 @@ export default function Pedido() {
   return (
     <>
       <PageHead section="COMPRAS" title="Sugestivo de pedido">
-        Escolha o fornecedor, adicione os itens e digite a quantidade. O custo vem da última compra com esse fornecedor (ou da última compra, ou do cadastro) e pode ser alterado. O pedido fica guardado neste navegador até você limpar.
+        Cada pedido é de um fornecedor só. Escolha o fornecedor, adicione os itens, digite a quantidade e clique em Salvar: o pedido fica na lista de pedidos salvos para a equipe abrir, alterar, marcar como enviado, cancelar ou excluir.
       </PageHead>
 
-      <section className="panel section" aria-labelledby="ped-forn" data-exportar-titulo={nomeForn || undefined}>
+      <section className="panel section" aria-labelledby="ped-salvos" data-exportar="nao">
+        <div className="group-title">
+          <h2 id="ped-salvos">Pedidos salvos</h2>
+          <div className="cn-acoes">
+            <select className="select" value={filtro} onChange={e => setFiltro(e.target.value as Situacao | '')} aria-label="Situação dos pedidos">
+              <option value="aberto">Em aberto</option><option value="enviado">Enviados</option><option value="cancelado">Cancelados</option><option value="">Todos</option>
+            </select>
+            <button type="button" className="btn secondary small" onClick={pedirNovo}><Plus size={14} aria-hidden />Novo pedido</button>
+          </div>
+        </div>
+        {salvos.error ? <ErrorState message={salvos.error} />
+          : !salvos.data ? <p className="hint">Carregando…</p>
+          : salvos.data.rows.length === 0 ? <p className="hint">{filtro === 'aberto' ? 'Nenhum pedido em aberto.' : 'Nenhum pedido nesta situação.'} O pedido montado abaixo entra aqui quando você clica em Salvar.</p>
+          : (
+            <div className="table-wrap">
+              <table className="nf-tabela ped-salvos" data-ordenar="nao">
+                <caption className="sr-only">Pedidos salvos</caption>
+                <thead><tr><th className="r">Nº</th><th>Fornecedor</th><th>Situação</th><th className="r">Itens</th><th className="r">Total</th><th>Última alteração</th><th><span className="sr-only">Ações</span></th></tr></thead>
+                <tbody>
+                  {salvos.data.rows.map(p => (
+                    <tr key={p.id} className={p.id === atual.id ? 'ped-atual' : undefined} aria-current={p.id === atual.id ? 'true' : undefined}>
+                      <td className="r">{p.id}</td>
+                      <td title={p.fornecedor}>{curto(p.fornecedor)}</td>
+                      <td><span className={`ped-sit ped-sit-${p.status}`}>{SITUACAO[p.status]}</span></td>
+                      <td className="r">{int(p.qtd_itens)}</td>
+                      <td className="r">{brl(p.total)}</td>
+                      <td>{dataHora(p.alterado_em)}{p.alterado_por && <small>{p.alterado_por}</small>}</td>
+                      <td className="ped-acoes-linha">
+                        <button type="button" className="btn secondary small" onClick={() => pedirAbrir(p.id)} disabled={p.id === atual.id && !sujo}><FolderOpen size={14} aria-hidden />{p.id === atual.id ? 'Na tela' : 'Abrir'}</button>
+                        <button type="button" className="icon-btn" onClick={() => excluir(p.id)} aria-label={`Excluir o pedido nº ${p.id}`} title="Excluir"><Trash2 size={15} aria-hidden /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+      </section>
+
+      <section className="panel section" aria-labelledby="ped-forn" data-exportar-titulo={nomeForn ? `${nomeForn}${atual.id ? ` · pedido nº ${atual.id}` : ""}` : undefined}>
         <h2 id="ped-forn" className="sr-only">Fornecedor e itens</h2>
+        <div className="ped-barra" data-exportar="nao">
+          <div className="ped-barra-info">
+            <strong>{atual.id ? `Pedido nº ${atual.id}` : 'Pedido novo'}</strong>
+            {atual.id ? <span className={`ped-sit ped-sit-${atual.status}`}>{SITUACAO[atual.status]}</span> : <span className="ped-sit">ainda não salvo</span>}
+            {sujo ? <span className="ped-sujo">alterações não salvas</span> : atual.versao && <small>salvo em {dataHora(atual.versao)}{atual.alteradoPor ? ` por ${atual.alteradoPor}` : ''}</small>}
+          </div>
+          <div className="cn-acoes">
+            {!travado && <button type="button" className="btn small" onClick={salvar} disabled={salvando || !forn || (!sujo && atual.id !== null)}><Save size={14} aria-hidden />{salvando ? 'Salvando…' : 'Salvar'}</button>}
+            {atual.id !== null && atual.status === 'aberto' && <button type="button" className="btn secondary small" onClick={() => mudarSituacao(atual.id!, 'enviado')} disabled={salvando}><Send size={14} aria-hidden />Marcar como enviado</button>}
+            {atual.id !== null && atual.status !== 'aberto' && <button type="button" className="btn secondary small" onClick={() => mudarSituacao(atual.id!, 'aberto')}><RotateCcw size={14} aria-hidden />Reabrir para alterar</button>}
+            {atual.id !== null && atual.status !== 'cancelado' && <button type="button" className="btn secondary small" onClick={() => mudarSituacao(atual.id!, 'cancelado')}><Ban size={14} aria-hidden />Cancelar pedido</button>}
+            <button type="button" className="btn secondary small" onClick={() => excluir(atual.id)}><Trash2 size={14} aria-hidden />{atual.id ? 'Excluir' : 'Descartar'}</button>
+          </div>
+        </div>
+        {travado && <p className="hint ped-travado" role="status">Este pedido está {atual.status === 'enviado' ? 'marcado como enviado' : 'cancelado'}. Para mudar quantidade ou itens, clique em "Reabrir para alterar".</p>}
         <div className="controls" data-exportar="nao">
           <label className="pager-size">Fornecedor
-            <select className="select" value={forn} onChange={e => trocarForn(e.target.value)} aria-label="Fornecedor">
-              <option value="">Sem fornecedor definido</option>
+            <select className="select" value={forn} onChange={e => escolherForn(e.target.value)} aria-label="Fornecedor" disabled={travado || salvando || !!carregando}>
+              <option value="">Escolha o fornecedor</option>
               {forn && !fornecedores.some(f => String(f.idfornecedor) === forn) && <option value={forn}>Fornecedor {forn}</option>}
               {fornecedores.map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome || `Pessoa ${f.idfornecedor}`}</option>)}
             </select>
           </label>
-          <button type="button" className="btn secondary small" disabled={!forn || !!carregando} onClick={() => trazer('sugestao')} title="Itens que chegaram ao ponto de pedido e cuja última compra foi com este fornecedor"><Wand2 size={15} aria-hidden />Trazer os que precisam de compra</button>
-          <button type="button" className="btn secondary small" disabled={!forn || !!carregando} onClick={() => trazer('todos')} title="Tudo o que foi comprado deste fornecedor nos últimos 12 meses"><Boxes size={15} aria-hidden />Trazer todos os itens dele</button>
+          <button type="button" className="btn secondary small" disabled={!forn || !!carregando || travado} onClick={() => trazer('sugestao')} title="Itens que chegaram ao ponto de pedido e cuja última compra foi com este fornecedor"><Wand2 size={15} aria-hidden />Trazer os que precisam de compra</button>
+          <button type="button" className="btn secondary small" disabled={!forn || !!carregando || travado} onClick={() => trazer('todos')} title="Tudo o que foi comprado deste fornecedor nos últimos 12 meses"><Boxes size={15} aria-hidden />Trazer todos os itens dele</button>
         </div>
-        <div className="nf-busca" data-exportar="nao">
+        {!travado && <div className="nf-busca" data-exportar="nao">
           <input className="input" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar item: nome, código ou código de barras" aria-label="Buscar item para o pedido" />
           {achados.length > 0 && (
             <ul className="nf-achados" role="listbox">
               {achados.map(a => <li key={a.idmercadoriavariacao}><button type="button" onClick={() => adicionar(a)}><b>{a.idmercadoriavariacao}</b> {a.descricao}<small>estoque {dec(a.estoque_atual ?? 0)}</small></button></li>)}
             </ul>
           )}
-        </div>
+        </div>}
         {carregando && <p className="hint" role="status">{carregando}</p>}
         {aviso && <p className="hint" role="status">{aviso}</p>}
         {erro && <ErrorState message={erro} />}
@@ -247,15 +419,15 @@ export default function Pedido() {
         </div>
       )}
 
-      {linhas.length === 0 ? (!carregando && <Empty>Nenhum item no pedido ainda. Escolha o fornecedor e use "Trazer os que precisam de compra", ou busque um item acima.</Empty>) : (
+      {linhas.length === 0 ? (!carregando && <Empty>Nenhum item neste pedido. Escolha o fornecedor e use "Trazer os que precisam de compra", ou busque um item acima.</Empty>) : (
         <section className="panel section" aria-labelledby="ped-itens">
           <div className="group-title">
             <h2 id="ped-itens">Itens do pedido</h2>
             <div className="cn-acoes" data-exportar="nao">
-              <button type="button" className="btn secondary small" onClick={() => setLinhas(ls => ls.map(l => ({ ...l, qtd: sugestaoTxt(l) || l.qtd })))}><Wand2 size={14} aria-hidden />Usar a sugestão em todos</button>
-              <button type="button" className="btn secondary small" onClick={() => setLinhas(ls => ls.filter(l => qtdDe(l) > 0))}><X size={14} aria-hidden />Tirar os sem quantidade</button>
+              {!travado && <button type="button" className="btn secondary small" onClick={() => editar(ls => ls.map(l => ({ ...l, qtd: sugestaoTxt(l) || l.qtd })))}><Wand2 size={14} aria-hidden />Usar a sugestão em todos</button>}
+              {!travado && <button type="button" className="btn secondary small" onClick={() => editar(ls => ls.filter(l => qtdDe(l) > 0))}><X size={14} aria-hidden />Tirar os sem quantidade</button>}
               <button type="button" className="btn secondary small" onClick={copiar} disabled={!comQtd.length}><ClipboardCopy size={14} aria-hidden />Copiar pedido</button>
-              <button type="button" className="btn secondary small" onClick={limpar}><Trash2 size={14} aria-hidden />Limpar</button>
+              {!travado && <button type="button" className="btn secondary small" onClick={limpar}><Trash2 size={14} aria-hidden />Tirar todos os itens</button>}
             </div>
           </div>
           <div className="table-wrap" data-exportar-completo="pedido">
@@ -281,9 +453,9 @@ export default function Pedido() {
                       </td>
                       <td className="r">{l.estoque <= 0 ? <span className="status-bad">{dec(l.estoque)}</span> : dec(l.estoque)}</td>
                       <td className="r">{l.venda_dia > 0 ? dec(l.venda_dia) : <span className="muted">sem venda</span>}{l.demanda_irregular && <small>irregular</small>}</td>
-                      <td className="r">{l.sugestao > 0 ? <button type="button" className="vp-link" onClick={() => muda(l.id, 'qtd', sugestaoTxt(l))} title="Usar a sugestão">{int(l.sugestao)}</button> : <span className="muted">—</span>}</td>
-                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
-                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
+                      <td className="r">{l.sugestao > 0 ? <button type="button" className="vp-link" onClick={() => muda(l.id, 'qtd', sugestaoTxt(l))} title="Usar a sugestão" disabled={travado}>{int(l.sugestao)}</button> : <span className="muted">—</span>}</td>
+                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} disabled={travado} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
+                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} disabled={travado} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
                         {(() => { const o = origemCusto(l, nomeForn); return <small className={o.alerta ? 'ped-origem-alerta' : undefined}>{o.txt}</small> })()}{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
                       <td className={`ped-melhor${cmp.outro ? ' ped-outro' : ''}`}>
                         {l.fornecedores.length === 0 ? <span className="muted">sem compra registrada</span> : (
@@ -304,7 +476,7 @@ export default function Pedido() {
                       </td>
                       <td className="r">{qtd ? brl(qtd * custo) : <span className="muted">—</span>}</td>
                       <td className="r">{dura === null ? <span className="muted">—</span> : `${int(dura)} dias`}</td>
-                      <td><button type="button" className="icon-btn" onClick={() => remover(l.id)} aria-label={`Remover ${l.descricao}`}><Trash2 size={15} aria-hidden /></button></td>
+                      <td><button type="button" className="icon-btn" onClick={() => remover(l.id)} disabled={travado} aria-label={`Remover ${l.descricao}`}><Trash2 size={15} aria-hidden /></button></td>
                     </tr>
                   )
                 })}
@@ -313,9 +485,9 @@ export default function Pedido() {
             </table>
           </div>
           <label className="ped-obs">Observação do pedido
-            <textarea className="input" rows={2} value={obs} onChange={e => setObs(e.target.value)} placeholder="Ex.: prazo de pagamento, entrega, condição combinada" />
+            <textarea className="input" rows={2} value={obs} disabled={travado} onChange={e => { setObs(e.target.value); setSujo(true) }} placeholder="Ex.: prazo de pagamento, entrega, condição combinada" />
           </label>
-          <button type="button" className="btn secondary small" onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Buscar item para o pedido"]')?.focus()} data-exportar="nao"><Plus size={14} aria-hidden />Adicionar mais itens</button>
+          {!travado && <button type="button" className="btn secondary small" onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Buscar item para o pedido"]')?.focus()} data-exportar="nao"><Plus size={14} aria-hidden />Adicionar mais itens</button>}
           <div className="ped-legenda" data-exportar="nao">
             <h3>Legenda</h3>
             <dl>

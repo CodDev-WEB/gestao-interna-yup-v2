@@ -14,6 +14,7 @@ import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { controleEmpresa, controleNota, lerNota } from './controleNotas'
 import { pedidoItens } from './pedido'
+import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
@@ -632,6 +633,10 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     // Sugestivo de pedido: dados dos itens escolhidos (ou dos itens de um fornecedor) para montar o pedido.
     case 'pedido-itens':
       return pedidoItens(db, q, hojeBelem())
+    case 'pedidos':
+      return listarPedidos(db, q)
+    case 'pedido':
+      return lerPedido(db, q)
 
     // Números por setor comercial para o mapa 3D da loja (venda, margem, estoque, parado, falta, validade).
     case 'mapa-loja': {
