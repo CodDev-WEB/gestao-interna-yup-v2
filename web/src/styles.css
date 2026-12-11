@@ -1540,3 +1540,10 @@ td .vp-link { text-align: left; padding: 0; min-height: 0; font-size: inherit; }
 .ped-tabela td small { display: block; }
 .ped-obs { display: grid; gap: 4px; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ped-obs textarea { width: 100%; min-height: 60px; padding: 8px 10px; font: inherit; color: var(--ink, inherit); }
+
+/* Ordenação pelo cabeçalho em qualquer tabela (ordenarTabelas.ts) */
+th[data-ordenar="sim"] { cursor: pointer; user-select: none; }
+th[data-ordenar="sim"]:hover { color: var(--turquoise-dark, var(--turquoise)); }
+th[data-ordenar="sim"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+th[data-ordenar="sim"][aria-sort="ascending"]::after { content: " ↑"; }
+th[data-ordenar="sim"][aria-sort="descending"]::after { content: " ↓"; }

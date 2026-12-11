@@ -95,11 +95,11 @@ export function useParamsSet() {
  *  (texto A→Z, número do menor para o maior, data da mais nova para a mais antiga); sem tipo, deduz pelo nome. */
 export type Col<T> = { key: string; label: string; right?: boolean; wrap?: boolean; sort?: boolean; ordem?: string; tipo?: 'texto' | 'numero' | 'data'; sm?: false; extra?: boolean; className?: string; render: (r: T) => ReactNode }
 
-const DATA = /(^|_)(data|dt|ultima|ultimo_|primeira|prevista|quando|datahora|entrada|compra$)/
 /** Sentido do primeiro clique num cabeçalho. */
 export function primeiraOrdem(c: { key: string; ordem?: string; tipo?: 'texto' | 'numero' | 'data'; right?: boolean }): 'asc' | 'desc' {
-  const t = c.tipo ?? (DATA.test(c.ordem ?? c.key) && !/preco|valor/.test(c.ordem ?? c.key) ? 'data' : c.right ? 'numero' : 'texto')
-  return t === 'data' ? 'desc' : 'asc'
+  // Padrão do sistema: o 1º clique é sempre do menor para o maior (A→Z, mais antiga→mais nova); o 2º inverte.
+  void c
+  return 'asc'
 }
 
 /** Quantas linhas por página a pessoa pode escolher (a API aceita até 200). */
@@ -191,8 +191,8 @@ export function useTableState(defSort: string, defDir: 'asc' | 'desc' = 'desc') 
     }
     return n
   }, { replace: true })
-  // Mesmo cabeçalho: inverte. Outro: começa pelo sentido natural da coluna (texto A→Z, número crescente, data mais nova).
-  const onSort = (k: string, primeira: 'asc' | 'desc' = 'desc') =>
+  // Mesmo cabeçalho: inverte. Outro: começa do menor para o maior.
+  const onSort = (k: string, primeira: 'asc' | 'desc' = 'asc') =>
     mudar(k === sort ? { dir: dir === 'asc' ? 'desc' : 'asc', pagina: null } : { ordem: k, dir: primeira, pagina: null })
   return { sort, dir, page, pageSize, onSort, onPage: (p: number) => mudar({ pagina: String(p) }), onPageSize: (n: number) => mudar({ linhas: String(n), pagina: null }) }
 }

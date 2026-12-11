@@ -21,6 +21,9 @@ import SetoresRegras from './pages/SetoresRegras'
 import Sincronizacao from './pages/Sincronizacao'
 import Compras from './pages/Compras'
 import Pedido from './pages/Pedido'
+import { instalarOrdenacaoTabelas } from './ordenarTabelas'
+
+instalarOrdenacaoTabelas()
 import Conciliacao from './pages/Conciliacao'
 import Qualidade from './pages/Qualidade'
 import Vendedoras from './pages/Vendedoras'
