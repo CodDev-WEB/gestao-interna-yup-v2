@@ -9,14 +9,15 @@
 //  - Dura: (saldo de notas mais antigas do produto + saldo desta) ÷ ritmo do produto. Ritmo = média desde a entrada com
 //    peso que cresce até 30 dias, completada pela média dos últimos 90 dias. Pedir até = fim previsto − prazo de entrega (PRAZO_PEDIDO).
 //  - Parcelas (quando a nota tem): vendas acumuladas comparadas com o que vence, e previsão no ritmo atual.
-// As notas ficam na tabela controle_nota (uma linha por nota, com itens e parcelas em JSON).
+// As notas ficam na tabela controle_nota (uma linha por nota, com itens e parcelas em JSON), agrupadas por empresa
+// (a parceira que acompanha a nota). São cadastradas e editadas pela própria tela.
 
 import { SupabaseError, type Supabase } from './supabase/client'
 import { DashError } from './dash'
 
 type ItemNota = { id: number | null; codigo_fornecedor?: string; descricao: string; ean?: string; qtd: number; custo: number }
 export type Nota = {
-  chave: string; titulo: string; fornecedor: string; destinatario?: string; numero?: string; entrada: string
+  chave: string; empresa: string; titulo: string; fornecedor: string; destinatario?: string; numero?: string; entrada: string
   valor_nota?: number; observacao?: string; parcelas?: { vencimento: string; valor: number }[]; itens: ItemNota[]
 }
 
@@ -24,7 +25,8 @@ export type Nota = {
 async function lerNotas(db: Supabase): Promise<Nota[]> {
   try {
     const rows = await db.select<{ chave: string; dados: Omit<Nota, 'chave'> }>('controle_nota', 'select=chave,dados&order=entrada.desc')
-    return rows.map(r => ({ ...r.dados, chave: r.chave }))
+    // Notas antigas sem empresa: a empresa é a 1ª parte do título ("Empresa · Fornecedor" → Empresa).
+    return rows.map(r => ({ ...r.dados, chave: r.chave, empresa: (r.dados.empresa || r.dados.titulo?.split(' · ')[0] || 'Sem empresa').trim() }))
   } catch (e) {
     if (e instanceof SupabaseError && /PGRST205|42P01|Could not find|does not exist/.test(e.message)) throw new DashError('O controle por nota ainda não foi instalado no banco: falta criar a tabela controle_nota (migração 20261211000000_controle_nota.sql).')
     throw e
@@ -38,13 +40,17 @@ const dias = (a: string, b: string) => Math.round((new Date(`${b}T12:00:00Z`).ge
 const soma = (d: string, n: number) => new Date(new Date(`${d}T12:00:00Z`).getTime() + n * 86400_000).toISOString().slice(0, 10)
 
 function listaNotas(NOTAS: Nota[]) {
-  return NOTAS.map(n => ({ chave: n.chave, titulo: n.titulo, fornecedor: n.fornecedor, numero: n.numero ?? null, entrada: n.entrada, itens: n.itens.length }))
+  return NOTAS.map(n => ({ chave: n.chave, empresa: n.empresa, titulo: n.titulo, fornecedor: n.fornecedor, numero: n.numero ?? null, entrada: n.entrada, itens: n.itens.length }))
 }
 
 export async function controleNota(db: Supabase, chave: string, hoje: string) {
   const NOTAS = await lerNotas(db)
-  if (!NOTAS.length) throw new DashError('Nenhuma nota cadastrada no controle ainda.')
-  const nota = NOTAS.find(n => n.chave === chave) ?? NOTAS[0]
+  const nota = NOTAS.find(n => n.chave === chave)
+  if (!nota) throw new DashError('Nota não encontrada no controle.')
+  return calcular(db, NOTAS, nota, hoje)
+}
+
+async function calcular(db: Supabase, NOTAS: Nota[], nota: Nota, hoje: string) {
   const ids = [...new Set(nota.itens.map(i => i.id).filter((x): x is number => x !== null))]
   // Todas as notas cadastradas com esses produtos entram no PEPS (uma venda abate a nota mais antiga primeiro).
   const entradas = NOTAS.flatMap(n => n.itens.filter(i => i.id !== null && ids.includes(i.id)).map(i => ({ nota: n.chave, data: n.entrada, id: i.id as number, qtd: i.qtd, saida: 0, venda: 0, somaDias: 0, ultima: null as string | null })))
@@ -130,7 +136,7 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
       previsao: coberta ? null : vendaDia > 0 ? soma(hoje, Math.ceil((acum - venda) / vendaDia)) : null }
   })
   return {
-    nota: { chave: nota.chave, titulo: nota.titulo, fornecedor: nota.fornecedor, destinatario: nota.destinatario ?? null, numero: nota.numero ?? null, entrada: nota.entrada, valor_nota: nota.valor_nota ?? custoEntrada, observacao: nota.observacao ?? null },
+    nota: { chave: nota.chave, empresa: nota.empresa, titulo: nota.titulo, fornecedor: nota.fornecedor, destinatario: nota.destinatario ?? null, numero: nota.numero ?? null, entrada: nota.entrada, valor_nota: nota.valor_nota ?? custoEntrada, observacao: nota.observacao ?? null },
     hoje, dias: decorridos, notas: listaNotas(NOTAS), itens, parcelas,
     total: {
       entrada: t(x => x.entrada), saida: t(x => x.saida), saldo: t(x => x.saldo), custo_entrada: custoEntrada, custo_saida: custoSaida,
@@ -142,4 +148,93 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
       dura_dias: duraNota, acaba_em: duraNota !== null ? soma(hoje, duraNota) : null, situacoes: sit, prazo_pedido: PRAZO_PEDIDO,
     },
   }
+}
+
+/** Empresas do controle e, da empresa escolhida, a lista das notas de entrada com o resumo de cada uma. */
+export async function controleEmpresa(db: Supabase, empresa: string, hoje: string) {
+  const NOTAS = await lerNotas(db)
+  const cont = new Map<string, number>()
+  for (const n of NOTAS) cont.set(n.empresa, (cont.get(n.empresa) ?? 0) + 1)
+  const empresas = [...cont.entries()].map(([nome, notas]) => ({ nome, notas })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+  // Sem empresa escolhida: a da nota mais recente (NOTAS vem por entrada, da mais nova para a mais antiga).
+  const escolhida = empresas.find(e => e.nome.toLowerCase() === empresa.trim().toLowerCase())?.nome ?? NOTAS[0]?.empresa ?? null
+  const dela = NOTAS.filter(n => n.empresa === escolhida)
+  const notas = await Promise.all(dela.map(async n => {
+    const c = await calcular(db, NOTAS, n, hoje)
+    const prox = c.parcelas.find(p => !p.coberta) ?? null
+    return {
+      chave: n.chave, numero: n.numero ?? null, fornecedor: n.fornecedor, titulo: n.titulo, entrada: n.entrada, valor_nota: c.nota.valor_nota, itens: n.itens.length, dias: c.dias,
+      entrada_un: c.total.entrada, saida_un: c.total.saida, giro_pct: c.total.giro_pct, venda: c.total.venda, lucro: c.total.lucro, margem: c.total.margem,
+      custo_saldo: c.total.custo_saldo, dura_dias: c.total.dura_dias, acaba_em: c.total.acaba_em, prateleira_dias: c.total.prateleira_dias,
+      parcelas: c.parcelas.length, parcelas_cobertas: c.parcelas.filter(p => p.coberta).length, proxima_parcela: prox,
+    }
+  }))
+  notas.sort((a, b) => b.entrada.localeCompare(a.entrada))
+  return { empresas, empresa: escolhida, notas }
+}
+
+/** Nota como foi cadastrada (para editar na tela). */
+export async function lerNota(db: Supabase, chave: string) {
+  const n = (await lerNotas(db)).find(x => x.chave === chave)
+  if (!n) throw new DashError('Nota não encontrada no controle.')
+  return n
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/
+const texto = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+const numero = (v: unknown) => { const x = typeof v === 'number' ? v : Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(x) ? x : NaN }
+
+/** Cria ou altera uma nota do controle (cadastro pela tela). */
+export async function salvarNota(db: Supabase, b: Record<string, unknown>, quem: string | null) {
+  const empresa = texto(b.empresa, 60), fornecedor = texto(b.fornecedor, 120), num = texto(b.numero, 60), entrada = String(b.entrada ?? '')
+  if (empresa.length < 2) throw new DashError('Informe a empresa.')
+  if (fornecedor.length < 2) throw new DashError('Informe o fornecedor da nota.')
+  if (!ISO.test(entrada)) throw new DashError('Data de entrada inválida.')
+  const itensIn = Array.isArray(b.itens) ? b.itens as Record<string, unknown>[] : []
+  if (!itensIn.length || itensIn.length > 300) throw new DashError('A nota precisa ter de 1 a 300 produtos.')
+  const itens: ItemNota[] = itensIn.map((i, k) => {
+    const id = i.id === null || i.id === undefined || i.id === '' ? null : Number(i.id)
+    if (id !== null && !(Number.isSafeInteger(id) && id > 0)) throw new DashError(`Produto ${k + 1}: código inválido.`)
+    const qtd = numero(i.qtd), custo = numero(i.custo), descricao = texto(i.descricao, 120)
+    if (!descricao) throw new DashError(`Produto ${k + 1}: falta a descrição.`)
+    if (!(qtd > 0)) throw new DashError(`${descricao}: quantidade inválida.`)
+    if (!(custo >= 0)) throw new DashError(`${descricao}: custo inválido.`)
+    const it: ItemNota = { id, descricao, qtd: Math.round(qtd * 1000) / 1000, custo: Math.round(custo * 10000) / 10000 }
+    const cf = texto(i.codigo_fornecedor, 30), ean = texto(i.ean, 20)
+    if (cf) it.codigo_fornecedor = cf
+    if (ean) it.ean = ean
+    return it
+  })
+  const parcelasIn = Array.isArray(b.parcelas) ? b.parcelas as Record<string, unknown>[] : []
+  if (parcelasIn.length > 60) throw new DashError('No máximo 60 parcelas.')
+  const parcelas = parcelasIn.map((p, k) => {
+    const venc = String(p.vencimento ?? ''), valor = numero(p.valor)
+    if (!ISO.test(venc)) throw new DashError(`Parcela ${k + 1}: vencimento inválido.`)
+    if (!(valor > 0)) throw new DashError(`Parcela ${k + 1}: valor inválido.`)
+    return { vencimento: venc, valor: r2(valor) }
+  }).sort((a, c) => a.vencimento.localeCompare(c.vencimento))
+  const total = r2(itens.reduce((a, i) => a + i.qtd * i.custo, 0))
+  const valorNota = b.valor_nota === null || b.valor_nota === undefined || b.valor_nota === '' ? total : r2(numero(b.valor_nota))
+  if (!(valorNota >= 0)) throw new DashError('Valor da nota inválido.')
+  const destinatario = texto(b.destinatario, 120), observacao = texto(b.observacao, 400)
+  const dados: Omit<Nota, 'chave'> & { cadastrado_por?: string } = {
+    empresa, titulo: `${empresa} · ${fornecedor.split(/\s+/).slice(0, 2).join(' ')}`, fornecedor, entrada, valor_nota: valorNota, itens,
+    ...(num ? { numero: num } : {}), ...(destinatario ? { destinatario } : {}), ...(observacao ? { observacao } : {}), ...(parcelas.length ? { parcelas } : {}),
+    ...(quem ? { cadastrado_por: quem } : {}),
+  }
+  const existente = texto(b.chave, 120)
+  const slug = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+  const chave = existente || [slug(empresa), slug(fornecedor.split(/\s+/)[0] ?? ''), slug(num) || entrada, Date.now().toString(36).slice(-4)].filter(Boolean).join('-')
+  if (existente) {
+    const r = await db.update('controle_nota', `chave=eq.${encodeURIComponent(existente)}`, { entrada, dados, alterado_em: new Date().toISOString() })
+    if (!r.length) throw new DashError('Nota não encontrada para alterar.')
+  } else await db.insert('controle_nota', { chave, entrada, dados })
+  return { ok: true, chave, empresa }
+}
+
+export async function excluirNota(db: Supabase, chave: string) {
+  const c = texto(chave, 120)
+  if (!c) throw new DashError('Nota inválida.')
+  await db.deleteWhere('controle_nota', `chave=eq.${encodeURIComponent(c)}`)
+  return { ok: true }
 }

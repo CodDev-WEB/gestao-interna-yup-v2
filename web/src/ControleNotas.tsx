@@ -1,10 +1,12 @@
 // Controle de saída por nota de entrada (Fornecedores → Controle por nota): o que entrou na nota, quanto já saiu
 // (vendas desde a entrada, PEPS), custo, venda, lucro, o que recomprar e, quando a nota tem, as parcelas.
-import { Banknote, CalendarClock, Clock, Hourglass, PackageCheck, RefreshCw, RotateCw, TrendingUp, Wallet } from 'lucide-react'
-import { useApi } from './api'
+import { ArrowLeft, Banknote, CalendarClock, Clock, Hourglass, PackageCheck, Pencil, Plus, RefreshCw, RotateCw, Trash2, TrendingUp, Wallet } from 'lucide-react'
+import NotaForm from './NotaForm'
+import { useState } from 'react'
+import { api, useApi } from './api'
 import { brl, data, dec, int, pct } from './format'
 import { ItemLink } from './ProdutoPainel'
-import { Empty, ErrorState, Loading, Metric, useParam } from './ui'
+import { Empty, ErrorState, Loading, Metric, useParam, useParamsSet } from './ui'
 
 type Item = {
   id: number | null; codigo_fornecedor: string | null; descricao: string; descricao_sistema: string | null; ean: string | null; cadastrado: boolean
@@ -30,9 +32,10 @@ const SIT: Record<string, { nome: string; cls: string }> = {
 const curta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}`
 const dd = (v: number | null) => (v === null ? '—' : `${int(v)} ${v === 1 ? 'dia' : 'dias'}`)
 
-export default function ControleNotas() {
-  const [nota, setNota] = useParam('nota')
+/** Controle de uma nota: entrada x saída, giro e parcelas. */
+function ControleDaNota({ nota, onEditar, onExcluida }: { nota: string; onEditar: () => void; onExcluida: () => void }) {
   const { data: r, error, loading, reload } = useApi<Resp>(`dash/controle-nota?nota=${encodeURIComponent(nota)}`)
+  const [excluindo, setExcluindo] = useState(false)
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (!r) return <Loading rows={8} />
   const t = r.total, n = r.nota
@@ -40,12 +43,18 @@ export default function ControleNotas() {
 
   return (
     <div aria-busy={loading || undefined}>
-      <div className="controls">
-        <div className="chips" role="group" aria-label="Nota">
-          {r.notas.map(x => <button key={x.chave} className="chip" aria-pressed={x.chave === n.chave} onClick={() => setNota(x.chave)}>{x.titulo} · {data(x.entrada)}</button>)}
+      <div className="group-title">
+        <h2 className="fech-sub" data-exportar-titulo={`${n.titulo} ${data(n.entrada)}`}>{n.fornecedor}{n.destinatario ? ` → ${n.destinatario}` : ''}</h2>
+        <div className="cn-acoes">
+          <button type="button" className="btn secondary small" onClick={onEditar}><Pencil size={14} aria-hidden />Editar nota</button>
+          <button type="button" className="btn secondary small" disabled={excluindo} onClick={async () => {
+            if (!window.confirm(`Excluir a nota ${n.numero ?? ''} de ${n.fornecedor} do controle? Os produtos e as vendas não mudam.`)) return
+            setExcluindo(true)
+            try { await api('dash/controle-nota-excluir', { method: 'POST', body: JSON.stringify({ chave: n.chave }) }); onExcluida() }
+            catch (e) { window.alert(e instanceof Error ? e.message : String(e)); setExcluindo(false) }
+          }}><Trash2 size={14} aria-hidden />Excluir</button>
         </div>
       </div>
-      <h2 className="fech-sub" data-exportar-titulo={`${n.titulo} ${data(n.entrada)}`}>{n.fornecedor}{n.destinatario ? ` → ${n.destinatario}` : ''}</h2>
       <p className="hint">{[n.numero, `entrada em ${data(n.entrada)}`, `${int(r.dias)} dias até ${data(r.hoje)}`, `nota de ${brl(n.valor_nota)}`].filter(Boolean).join(' · ')}{n.observacao ? `. ${n.observacao}` : ''}</p>
 
       <div className="metrics metrics-5" style={{ margin: '12px 0' }}>
@@ -148,5 +157,83 @@ export default function ControleNotas() {
       {!r.itens.length && <Empty>Nota sem produtos.</Empty>}
       <p className="hint" style={{ marginTop: 10 }}>Saída = vendas da loja desde a data da entrada; cada venda abate primeiro a nota mais antiga do mesmo produto (o estoque que já existia antes não conta). Custo total = saída × custo da nota. Recomprar = o que já saiu.</p>
     </div>
+  )
+}
+
+type ResumoNota = {
+  chave: string; numero: string | null; fornecedor: string; titulo: string; entrada: string; valor_nota: number; itens: number; dias: number
+  entrada_un: number; saida_un: number; giro_pct: number; venda: number; lucro: number; margem: number | null; custo_saldo: number
+  dura_dias: number | null; acaba_em: string | null; prateleira_dias: number | null; parcelas: number; parcelas_cobertas: number; proxima_parcela: Parcela | null
+}
+type RespEmpresa = { empresas: { nome: string; notas: number }[]; empresa: string | null; notas: ResumoNota[] }
+
+/** Lista das notas de entrada da empresa: um controle por nota. */
+function ListaNotas({ r, abrir }: { r: RespEmpresa; abrir: (chave: string) => void }) {
+  if (!r.notas.length) return <Empty>Nenhuma nota desta empresa ainda. Use “Nova nota” para cadastrar.</Empty>
+  const soma = (f: (x: ResumoNota) => number) => r.notas.reduce((a, x) => a + f(x), 0)
+  return (
+    <section className="panel section" aria-labelledby="cn-lista">
+      <div className="group-title"><h2 id="cn-lista" data-exportar-titulo={r.empresa ?? undefined}>Notas de entrada · {r.empresa}</h2><span>{int(r.notas.length)} {r.notas.length === 1 ? 'nota' : 'notas'} · clique para abrir o controle</span></div>
+      <div className="table-wrap">
+        <table>
+          <caption className="sr-only">Notas de entrada da empresa</caption>
+          <thead><tr>
+            <th>Nota</th><th className="r">Entrada</th><th className="r">Valor da nota</th><th className="r">Saída</th><th className="r">Venda</th><th className="r">Lucro</th>
+            <th className="r">Ainda na loja</th><th className="r">Saldo dura</th><th>Parcelas</th>
+          </tr></thead>
+          <tbody>
+            {r.notas.map(x => (
+              <tr key={x.chave}>
+                <td className="wrap"><button type="button" className="vp-link" onClick={() => abrir(x.chave)}>{x.numero ?? `Nota de ${data(x.entrada)}`}</button><small>{x.fornecedor} · {int(x.itens)} produtos</small></td>
+                <td className="r">{data(x.entrada)}<small>há {dd(x.dias - 1)}</small></td>
+                <td className="r money">{brl(x.valor_nota)}</td>
+                <td className="r">{dec(x.saida_un)} de {dec(x.entrada_un)} un.<small>{pct(x.giro_pct)} do custo girou</small></td>
+                <td className="r money">{brl(x.venda)}</td>
+                <td className="r money">{brl(x.lucro)}<small>{x.margem !== null ? `margem ${pct(x.margem)}` : ''}</small></td>
+                <td className="r money">{brl(x.custo_saldo)}<small>a custo</small></td>
+                <td className="r">{dd(x.dura_dias)}<small>{x.acaba_em ? `até ${curta(x.acaba_em)}` : ''}</small></td>
+                <td>{!x.parcelas ? <span className="muted">sem parcelas</span> : x.proxima_parcela
+                  ? <><span className={`pill ${x.proxima_parcela.previsao && x.proxima_parcela.previsao <= x.proxima_parcela.vencimento ? 'warn' : 'bad'}`}>{int(x.parcelas_cobertas)} de {int(x.parcelas)} cobertas</span><small>próxima {data(x.proxima_parcela.vencimento)}: faltam {brl(x.proxima_parcela.falta)}</small></>
+                  : <span className="pill good">Todas cobertas</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+          {r.notas.length > 1 && <tfoot><tr>
+            <td>Total</td><td></td><td className="r money">{brl(soma(x => x.valor_nota))}</td><td className="r">{dec(soma(x => x.saida_un))} de {dec(soma(x => x.entrada_un))} un.</td>
+            <td className="r money">{brl(soma(x => x.venda))}</td><td className="r money">{brl(soma(x => x.lucro))}</td><td className="r money">{brl(soma(x => x.custo_saldo))}</td><td></td><td></td>
+          </tr></tfoot>}
+        </table>
+      </div>
+    </section>
+  )
+}
+
+export default function ControleNotas() {
+  const [empresa] = useParam('empresa')
+  const [nota] = useParam('nota')
+  const [editar] = useParam('editar')
+  const mudar = useParamsSet()
+  const lista = useApi<RespEmpresa>(`dash/controle-notas?empresa=${encodeURIComponent(empresa)}`)
+  const r = lista.data
+  const atual = r?.empresa ?? empresa
+
+  if (editar) return <NotaForm chave={editar === 'nova' ? null : editar} empresaPadrao={atual} empresas={r?.empresas.map(e => e.nome) ?? []}
+    onSalvo={(ch, emp) => { mudar({ editar: null, nota: ch, empresa: emp }); lista.reload() }} onCancelar={() => mudar({ editar: null })} />
+
+  return (
+    <>
+      <div className="controls">
+        <div className="chips" role="group" aria-label="Empresa">
+          {(r?.empresas ?? []).map(e => <button key={e.nome} className="chip" aria-pressed={e.nome === atual} onClick={() => mudar({ empresa: e.nome, nota: null })}>{e.nome} ({int(e.notas)})</button>)}
+        </div>
+        <button type="button" className="btn small" onClick={() => mudar({ editar: 'nova' })}><Plus size={15} aria-hidden />Nova nota</button>
+      </div>
+      {nota ? (
+        <>
+          <button type="button" className="ver-mais" onClick={() => mudar({ nota: null })}><ArrowLeft size={14} aria-hidden /> notas da {atual}</button>
+          <ControleDaNota nota={nota} onEditar={() => mudar({ editar: nota })} onExcluida={() => { mudar({ nota: null }); lista.reload() }} />
+        </>
+      ) : lista.error ? <ErrorState message={lista.error} onRetry={lista.reload} /> : !r ? <Loading rows={6} /> : <ListaNotas r={r} abrir={ch => mudar({ nota: ch })} />}
+    </>
   )
 }

@@ -1511,3 +1511,25 @@ body.carregando .table-wrap[aria-busy='true'] { opacity: 1; }
 
 /* Compras sugeridas: nome do fornecedor clicável no resumo */
 td .vp-link { text-align: left; padding: 0; min-height: 0; font-size: inherit; }
+
+/* Controle por nota: ações da nota e formulário de cadastro */
+.cn-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.nf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 8px 0 18px; }
+.nf-grid label, .nf-gerar label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.nf-grid .input, .nf-gerar .input { width: 100%; }
+.nf-largo { grid-column: 1 / -1; }
+.nf-sub { font-size: 15px; margin: 18px 0 8px; }
+.nf-busca { position: relative; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.nf-busca > .input { flex: 1 1 320px; }
+.nf-achados { position: absolute; top: 100%; left: 0; right: 0; max-width: 640px; z-index: 20; list-style: none; margin: 4px 0 0; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.nf-achados button { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; background: none; padding: 10px; border-radius: 8px; cursor: pointer; font-size: 14px; min-height: 44px; }
+.nf-achados button:hover, .nf-achados button:focus-visible { background: var(--turquoise-soft); }
+.nf-achados small { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.nf-tabela td { vertical-align: middle; }
+.nf-tabela .input { width: 100%; min-width: 0; height: 36px; }
+.nf-tabela td:nth-child(2) .input { min-width: 240px; }
+.nf-cod { width: 90px !important; }
+.nf-num { width: 100px !important; text-align: right; }
+.nf-gerar { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 10px; }
+.nf-gerar .nf-num { width: 80px !important; }
+.nf-rodape { display: flex; gap: 10px; margin-top: 18px; }

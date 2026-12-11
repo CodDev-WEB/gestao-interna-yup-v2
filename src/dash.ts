@@ -12,7 +12,7 @@ import { lerEstoqueInicial } from './estoqueInicial'
 import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
-import { controleNota } from './controleNotas'
+import { controleEmpresa, controleNota, lerNota } from './controleNotas'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
@@ -623,6 +623,10 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     // Controle de saída por nota de entrada (parcerias / giro de capital com o fornecedor).
     case 'controle-nota':
       return controleNota(db, String(q.get('nota') ?? ''), hojeBelem())
+    case 'controle-notas':
+      return controleEmpresa(db, String(q.get('empresa') ?? ''), hojeBelem())
+    case 'controle-nota-cadastro':
+      return lerNota(db, String(q.get('nota') ?? ''))
 
     // Números por setor comercial para o mapa 3D da loja (venda, margem, estoque, parado, falta, validade).
     case 'mapa-loja': {
