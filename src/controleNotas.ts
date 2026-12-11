@@ -58,31 +58,61 @@ async function calcular(db: Supabase, NOTAS: Nota[], nota: Nota, hoje: string) {
   // Vendas desde a nota mais antiga do produto, ou dos últimos 90 dias se for antes (ritmo para prever a duração).
   const ini90 = soma(hoje, -89)
   const desde = entradas.reduce((m, e) => (e.data < m ? e.data : m), nota.entrada < ini90 ? nota.entrada : ini90)
-  const [vendas, precos, produtos] = ids.length ? await Promise.all([
+  const [vendas, precos, produtos, comprasErp] = ids.length ? await Promise.all([
     db.selectAll<{ data: string; idmercadoriavariacao: number; qtd: number; valtotalliquido: number }>('vw_venda_item', `idempresa=eq.1&idmercadoriavariacao=in.(${ids.join(',')})&data=gte.${desde}&data=lte.${hoje}&select=data,idmercadoriavariacao,qtd,valtotalliquido&order=data.asc,iddocumento.asc,idsequencia.asc`),
     db.selectAll<{ _idmercadoriavariacao: number; valpreco: number | null; flaginativo: string | null }>('erp_mercadoria_tabela_preco', `_idempresa=eq.1&_idmercadoriavariacao=in.(${ids.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,valpreco,flaginativo&order=_idtabela.asc`),
     db.selectAll<{ idmercadoriavariacao: number; descricao: string | null; estoque_atual: number | null }>('vw_produto_lista', `idmercadoriavariacao=in.(${ids.join(',')})&select=idmercadoriavariacao,descricao,estoque_atual`),
-  ]) : [[], [], []]
+    db.selectAll<{ idmercadoriavariacao: number; data: string; qtdestoque: number | null; qtd: number | null }>('vw_compra_item', `idmercadoriavariacao=in.(${ids.join(',')})&data=gte.${desde}&select=idmercadoriavariacao,data,qtd,qtdestoque&order=data.asc`),
+  ]) : [[], [], [], []]
+  const prod = new Map(produtos.map(p => [Number(p.idmercadoriavariacao), p]))
 
   // PEPS: cada venda (positiva) vai para a entrada mais antiga do produto, já feita até a data da venda, com saldo.
+  // A loja pode ter estoque que não veio de nota do controle (compras antigas, outras compras). Na data de cada nota,
+  // o estoque da loja é refeito para trás (estoque de hoje + vendas desde a data − entradas desde a data); o que passar
+  // do saldo das notas anteriores vira um lote "fora do controle", que sai antes das notas seguintes.
   const v90 = new Map<number, number>(), vDesde = new Map<number, number>(), ultimaProd = new Map<number, string>()
   for (const v of vendas) {
     const idv = Number(v.idmercadoriavariacao), qv = Number(v.qtd)
     if (v.data >= ini90) v90.set(idv, (v90.get(idv) ?? 0) + qv)
     if (v.data >= nota.entrada) vDesde.set(idv, (vDesde.get(idv) ?? 0) + qv)
     if (qv > 0) ultimaProd.set(idv, v.data)
-    let q = qv; if (!(q > 0)) continue
-    const unit = Number(v.valtotalliquido) / q
-    for (const e of entradas) {
-      if (q <= 0) break
-      if (e.id !== Number(v.idmercadoriavariacao) || e.data > v.data || e.saida >= e.qtd) continue
-      const t = Math.min(q, e.qtd - e.saida)
-      e.saida += t; e.venda += t * unit; e.somaDias += t * dias(e.data, v.data); e.ultima = v.data; q -= t
+  }
+  type Lote = typeof entradas[number]
+  const lotes: Lote[] = []
+  for (const id of ids) {
+    const minhas = entradas.filter(e => e.id === id)
+    const vs = vendas.filter(v => Number(v.idmercadoriavariacao) === id)
+    // Compras do ERP perto (3 dias) de uma nota do controle são a própria nota: não contam duas vezes.
+    const outras = comprasErp.filter(c => Number(c.idmercadoriavariacao) === id && !minhas.some(e => Math.abs(dias(e.data, c.data)) <= 3))
+    const estoqueHoje = Number(prod.get(id)?.estoque_atual ?? 0)
+    const fila: Lote[] = []
+    let k = 0
+    const abater = (ate: string | null) => {
+      for (; k < vs.length && (ate === null || vs[k].data < ate); k++) {
+        const v = vs[k]; let q = Number(v.qtd); if (!(q > 0)) continue
+        const unit = Number(v.valtotalliquido) / q
+        for (const e of fila) {
+          if (q <= 0) break
+          if (e.saida >= e.qtd) continue
+          const t = Math.min(q, e.qtd - e.saida)
+          e.saida += t; e.venda += t * unit; e.somaDias += t * dias(e.data, v.data); e.ultima = v.data; q -= t
+        }
+      }
     }
+    for (const d of [...new Set(minhas.map(e => e.data))]) {
+      abater(d)
+      const vendidoDesde = vs.filter(v => v.data >= d).reduce((a, v) => a + Number(v.qtd), 0)
+      const entraDesde = minhas.filter(e => e.data >= d).reduce((a, e) => a + e.qtd, 0) + outras.filter(c => c.data >= d).reduce((a, c) => a + Number(c.qtdestoque ?? c.qtd ?? 0), 0)
+      const fora = Math.round(estoqueHoje + vendidoDesde - entraDesde - fila.reduce((a, e) => a + (e.qtd - e.saida), 0))
+      // A nota do dia sai primeiro; o estoque fora do controle achado nesse dia sai depois dela e antes das notas seguintes.
+      fila.push(...minhas.filter(e => e.data === d))
+      if (fora > 0) fila.push({ nota: '', data: d, id, qtd: fora, saida: 0, venda: 0, somaDias: 0, ultima: null })
+    }
+    abater(null)
+    lotes.push(...fila)
   }
   const preco = new Map<number, number>()
   for (const p of precos) if (!preco.has(Number(p._idmercadoriavariacao)) && p.flaginativo !== 'T' && Number(p.valpreco) > 0) preco.set(Number(p._idmercadoriavariacao), Number(p.valpreco))
-  const prod = new Map(produtos.map(p => [Number(p.idmercadoriavariacao), p]))
   const decorridos = Math.max(1, dias(nota.entrada, hoje) + 1)
 
   const itens = nota.itens.map(i => {
@@ -94,7 +124,7 @@ async function calcular(db: Supabase, NOTAS: Nota[], nota: Nota, hoje: string) {
     // Poucos dias desde a entrada dizem pouco: o peso da média desde a entrada cresce até 30 dias; antes disso pesa a de 90 dias.
     const peso = Math.min(decorridos, 30) / 30, ritmo = peso * vdDesde + (1 - peso) * vd90
     // Notas mais antigas do mesmo produto saem antes: o saldo delas entra na frente desta.
-    const naFrente = i.id ? entradas.filter(x => x.id === i.id && x.nota !== nota.chave && x.data <= nota.entrada).reduce((a, x) => a + (x.qtd - x.saida), 0) : 0
+    const naFrente = i.id ? lotes.filter(x => x.id === i.id && x.nota !== nota.chave && (x.nota ? x.data <= nota.entrada : x.data < nota.entrada)).reduce((a, x) => a + (x.qtd - x.saida), 0) : 0
     const dura = saldo > 0 && ritmo > 0 ? Math.ceil((naFrente + saldo) / ritmo) : null
     const estMedio = (i.qtd + saldo) / 2, giro = estMedio > 0 ? saida / estMedio : 0
     const semVenda = i.id ? (ultimaProd.has(i.id) ? dias(ultimaProd.get(i.id)!, hoje) : null) : null
