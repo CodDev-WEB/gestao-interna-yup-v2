@@ -19,7 +19,7 @@ type ItemApi = {
   margem: number | null; fornecedores: FornPreco[]; melhor: FornPreco | null; media_compra: number | null; media_margem: number | null; sem_preco: { id: number; nome: string }[]
 }
 type FornPreco = { id: number; nome: string; custo: number; data: string; margem: number | null; antigo: boolean; compras_12m: number; unidades_12m: number; media_12m: number | null }
-type Linha = ItemApi & { qtd: string; custoTxt: string }
+type Linha = ItemApi & { qtd: string; custoTxt: string; custoManual?: boolean }
 type Achado = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | string | null }
 type Forn = { idfornecedor: number; nome: string | null }
 type Col = 'produto' | 'estoque' | 'venda' | 'sugestao' | 'qtd' | 'custo' | 'melhor' | 'total' | 'dura'
@@ -36,14 +36,21 @@ const margemDe = (l: Linha, custo: number) => (l.preco_venda && custo > 0 ? (l.p
 const valorCol = (l: Linha, c: Col, forn = ''): number | string | null => c === 'melhor' ? comparar(l, forn).economiaUn : c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
   : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
 const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Preço nos fornecedores' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
-type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string }[] }
+type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string; custoManual?: boolean }[] }
 
 const CHAVE = 'yup.pedido.rascunho'
 const num = (v: string) => { const x = Number(v.replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return Number.isFinite(x) ? x : NaN }
 const din = (v: number | null) => (v === null ? '' : v.toFixed(2).replace('.', ','))
 const qtdDe = (l: Linha) => { const q = num(l.qtd); return q > 0 ? q : 0 }
 const custoDe = (l: Linha) => { const c = num(l.custoTxt); return c >= 0 ? c : (l.custo ?? 0) }
-const ORIGEM: Record<string, string> = { fornecedor: 'comprado dele', ultima_compra: 'de outro fornecedor', cadastro: 'custo do cadastro' }
+// De onde veio o custo unitário da linha, dito com o nome de quem vendeu.
+const origemCusto = (l: Linha, nomeForn: string): { txt: string; alerta: boolean } => {
+  if (l.custoManual) return { txt: 'valor digitado', alerta: false }
+  if (l.custo_origem === 'fornecedor') return { txt: `preço de ${nomeForn ? curto(nomeForn) : 'este fornecedor'}${l.compra_fornecedor ? ` em ${data(l.compra_fornecedor)}` : ''}`, alerta: false }
+  if (l.custo_origem === 'ultima_compra') return { txt: `nunca comprado deste · preço de ${l.ultimo_fornecedor ? curto(l.ultimo_fornecedor) : 'outro fornecedor'}${l.ultima_compra ? ` em ${data(l.ultima_compra)}` : ''}`, alerta: true }
+  if (l.custo_origem === 'cadastro') return { txt: 'nunca comprado · custo do cadastro', alerta: true }
+  return { txt: 'sem custo', alerta: true }
+}
 // O que significa cada coluna da tabela de itens (aparece embaixo, como legenda).
 const LEGENDA: [string, string][] = [
   ['Produto', 'Nome do item no sistema. Embaixo: a classe (A = itens que somam 80% do faturamento do último ano; B = os próximos 15%; C = o restante), o código do item no fornecedor, a embalagem e o código de barras.'],
@@ -51,7 +58,7 @@ const LEGENDA: [string, string][] = [
   ['Venda/dia', 'Média vendida por dia nos últimos 90 dias. "irregular": a venda varia muito de um dia para outro; confira a quantidade antes de pedir.'],
   ['Sugestão', 'Quanto comprar para levar o estoque até o máximo da classe, quando o item chegou ao ponto de pedido (a mesma conta de Compras sugeridas). Clique no número para usá-lo na quantidade. "—": ainda não precisa comprar.'],
   ['Quantidade', 'Quanto você vai pedir. Só os itens com quantidade entram no total, no Excel/PDF e no texto copiado.'],
-  ['Custo unit.', 'Preço por unidade. Vem da última compra com este fornecedor ("comprado dele em…"); se nunca comprou dele, da última compra com outro ("de outro fornecedor"); sem compra, do cadastro. Pode ser alterado. "margem": quanto do preço de venda da tabela sobra depois do custo.'],
+  ['Custo unit.', 'Preço por unidade. É sempre o preço do fornecedor do pedido: o da última compra com ele ("preço de … em…"). Só quando o item nunca foi comprado dele aparece, em destaque, o preço de quem vendeu por último ("nunca comprado deste · preço de …"); sem nenhuma compra, o custo do cadastro. Pode ser alterado ("valor digitado"). "margem": quanto do preço de venda da tabela sobra depois do custo.'],
   ['Preço nos fornecedores', 'Todos os fornecedores que já venderam o item, do mais barato para o mais caro: o custo por unidade da última compra com cada um, a margem que daria e a data. "(este)" é o fornecedor escolhido; ★ é onde é mais viável comprar (menor custo com preço dos últimos 12 meses). Preço com mais de 12 meses aparece como "antigo" e não entra na indicação. "Média de compra": quanto o item custou em média nos últimos 12 meses, somando todos os fornecedores. Em vermelho: outro fornecedor está mais barato e quanto você economiza por unidade. "Também cadastrado": fornecedor ligado ao item no ERP, mas sem compra registrada. Ordenar por esta coluna põe no topo a maior economia.'],
   ['Total', 'Quantidade × custo unitário.'],
   ['Dura', 'Quantos dias o estoque de hoje mais a quantidade pedida aguentam no ritmo da venda por dia. "—": o item não teve venda nos últimos 90 dias.'],
@@ -97,13 +104,13 @@ export default function Pedido() {
     if (!r?.itens.length) return
     setCarregando('Abrindo o pedido guardado…')
     api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${r.itens.map(i => i.id).join(',')}${r.forn ? `&fornecedor=${r.forn}` : ''}`)
-      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(r.itens.filter(x => por.has(x.id)).map(x => ({ ...por.get(x.id)!, qtd: x.qtd, custoTxt: x.custoTxt }))) })
+      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(r.itens.filter(x => por.has(x.id)).map(x => ({ ...por.get(x.id)!, qtd: x.qtd, custoManual: !!x.custoManual, custoTxt: x.custoManual ? x.custoTxt : din(por.get(x.id)!.custo) }))) })
       .catch(e => setErro(e.message)).finally(() => setCarregando(''))
   }, [])
 
   // Guarda o rascunho neste navegador.
   useEffect(() => {
-    try { localStorage.setItem(CHAVE, JSON.stringify({ forn, obs, itens: linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt })) } satisfies Rascunho)) } catch { /* sem storage */ }
+    try { localStorage.setItem(CHAVE, JSON.stringify({ forn, obs, itens: linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt, ...(l.custoManual ? { custoManual: true } : {}) })) } satisfies Rascunho)) } catch { /* sem storage */ }
   }, [forn, obs, linhas])
 
   // Busca de produto (nome, código ou código de barras).
@@ -134,10 +141,10 @@ export default function Pedido() {
     if (!linhas.length) return
     setCarregando('Atualizando custos para o fornecedor…')
     api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${linhas.map(l => l.id).join(',')}${f ? `&fornecedor=${f}` : ''}`)
-      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(ls => ls.map(l => por.has(l.id) ? { ...por.get(l.id)!, qtd: l.qtd, custoTxt: din(por.get(l.id)!.custo) } : l)) })
+      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(ls => ls.map(l => por.has(l.id) ? { ...por.get(l.id)!, qtd: l.qtd, custoManual: false, custoTxt: din(por.get(l.id)!.custo) } : l)) })
       .catch(e => setErro(e.message)).finally(() => setCarregando(''))
   }
-  const muda = (id: number, campo: 'qtd' | 'custoTxt', v: string) => setLinhas(ls => ls.map(l => (l.id === id ? { ...l, [campo]: v } : l)))
+  const muda = (id: number, campo: 'qtd' | 'custoTxt', v: string) => setLinhas(ls => ls.map(l => (l.id === id ? { ...l, [campo]: v, ...(campo === 'custoTxt' ? { custoManual: true } : {}) } : l)))
   const remover = (id: number) => setLinhas(ls => ls.filter(l => l.id !== id))
   const limpar = () => { if (!linhas.length || confirm('Limpar o pedido inteiro?')) { setLinhas([]); setObs(''); setAviso('') } }
 
@@ -166,7 +173,7 @@ export default function Pedido() {
 
   // Exportar (Excel/PDF): só os itens com quantidade, com as colunas do pedido.
   const exportar = useMemo(() => ordenadas.filter(l => qtdDe(l) > 0).map(l => ({
-    codigo: String(l.id), cod_forn: l.codigo_fornecedor ?? '', ean: l.codigobarras ?? '', descricao: l.descricao, embalagem: l.embalagem ?? '',
+    codigo: String(l.id), origem_custo: origemCusto(l, nomeForn).txt, cod_forn: l.codigo_fornecedor ?? '', ean: l.codigobarras ?? '', descricao: l.descricao, embalagem: l.embalagem ?? '',
     qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
     dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
     margem: margemDe(l, custoDe(l)), ...(() => { const c = comparar(l, forn); return {
@@ -175,12 +182,12 @@ export default function Pedido() {
       // Quem tem o menor preço recente: este fornecedor, outro mais barato, ou outro com o mesmo preço.
       melhor_forn: !c.melhor ? '' : String(c.melhor.id) === forn ? 'Este fornecedor' : c.outro ? curto(c.melhor.nome) : `${curto(c.melhor.nome)} (mesmo preço)`, melhor_custo: c.outro && c.melhor ? c.melhor.custo : null,
       melhor_margem: c.outro && c.melhor ? c.melhor.margem : null, economia: c.outro ? Math.round(c.economiaUn * qtdDe(l) * 100) / 100 : null } })(),
-  })), [ordenadas, forn])
+  })), [ordenadas, forn, nomeForn])
   useEffect(() => registrarExportacaoCompleta('pedido', async () => ({
     colunas: [
       { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'cod_forn', titulo: 'Cód. fornecedor', tipo: 'texto' }, { chave: 'ean', titulo: 'Código de barras', tipo: 'texto' },
       { chave: 'descricao', titulo: 'Produto', tipo: 'texto' }, { chave: 'embalagem', titulo: 'Embalagem', tipo: 'texto' }, { chave: 'qtd', titulo: 'Quantidade', tipo: 'numero' },
-      { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'margem', titulo: 'Margem', tipo: 'pct' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' },
+      { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'origem_custo', titulo: 'Custo vem de', tipo: 'texto' }, { chave: 'margem', titulo: 'Margem', tipo: 'pct' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' },
       { chave: 'media_compra', titulo: 'Média de compra (12m)', tipo: 'moeda' }, { chave: 'outros', titulo: 'Outros fornecedores', tipo: 'texto' },
       { chave: 'melhor_forn', titulo: 'Mais viável', tipo: 'texto' }, { chave: 'melhor_custo', titulo: 'Custo lá', tipo: 'moeda' }, { chave: 'melhor_margem', titulo: 'Margem lá', tipo: 'pct' }, { chave: 'economia', titulo: 'Economia', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
       { chave: 'venda_dia', titulo: 'Venda por dia', tipo: 'numero' }, { chave: 'dura', titulo: 'Dura (dias) com o pedido', tipo: 'inteiro' },
@@ -277,7 +284,7 @@ export default function Pedido() {
                       <td className="r">{l.sugestao > 0 ? <button type="button" className="vp-link" onClick={() => muda(l.id, 'qtd', sugestaoTxt(l))} title="Usar a sugestão">{int(l.sugestao)}</button> : <span className="muted">—</span>}</td>
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
-                        <small title={l.custo_origem === 'ultima_compra' && l.ultimo_fornecedor ? `Última compra: ${l.ultimo_fornecedor}` : undefined}>{l.custo_origem ? ORIGEM[l.custo_origem] : 'sem custo'}{l.custo_origem === 'fornecedor' && l.compra_fornecedor ? ` em ${data(l.compra_fornecedor)}` : ''}</small>{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
+                        {(() => { const o = origemCusto(l, nomeForn); return <small className={o.alerta ? 'ped-origem-alerta' : undefined}>{o.txt}</small> })()}{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
                       <td className={`ped-melhor${cmp.outro ? ' ped-outro' : ''}`}>
                         {l.fornecedores.length === 0 ? <span className="muted">sem compra registrada</span> : (
                           <ul className="ped-forns">

@@ -1578,3 +1578,4 @@ select, .select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .ped-tabela th, .ped-tabela td { padding-left: 6px; padding-right: 6px; }
 .ped-tabela .nf-num { width: 84px !important; }
 .ped-tabela td small { font-size: 11.5px; }
+.ped-origem-alerta { color: var(--amber-ink, #9a6700) !important; font-weight: 600; }
