@@ -2,7 +2,7 @@
 // quantidade e vê custo, total e quanto o estoque vai durar. Exporta em Excel/PDF ou copia o texto do pedido.
 // O rascunho fica guardado neste navegador até limpar.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Boxes, ClipboardCopy, Package, Plus, Trash2, Wallet, Wand2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Boxes, ClipboardCopy, Package, Plus, Trash2, Wallet, Wand2, X } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, data, dec, int } from '../format'
 import { registrarExportacaoCompleta } from '../exportar'
@@ -20,6 +20,11 @@ type ItemApi = {
 type Linha = ItemApi & { qtd: string; custoTxt: string }
 type Achado = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | string | null }
 type Forn = { idfornecedor: number; nome: string | null }
+type Col = 'produto' | 'estoque' | 'venda' | 'sugestao' | 'qtd' | 'custo' | 'total' | 'dura'
+const duraDe = (l: Linha) => (l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null)
+const valorCol = (l: Linha, c: Col): number | string | null => c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
+  : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
+const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
 type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string }[] }
 
 const CHAVE = 'yup.pedido.rascunho'
@@ -47,6 +52,9 @@ export default function Pedido() {
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [q, setQ] = useState('')
+  // Ordem da tabela: clicar no título ordena do menor para o maior; clicar de novo, do maior para o menor.
+  // A ordem é fixada no clique: digitar uma quantidade não faz a linha mudar de lugar.
+  const [ordem, setOrdem] = useState<{ col: Col; dir: 'asc' | 'desc'; ids: number[] } | null>(null)
   const [achados, setAchados] = useState<Achado[]>([])
   const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
   const fornecedores = lista.data?.rows ?? []
@@ -116,13 +124,27 @@ export default function Pedido() {
   const semCusto = comQtd.filter(l => !(custoDe(l) > 0)).length
   const venda = comQtd.reduce((a, l) => a + qtdDe(l) * (l.preco_venda ?? 0), 0)
   const hoje = new Date().toLocaleDateString('pt-BR')
+  // Sem valor (ex.: "Dura" de item sem venda) fica sempre no fim.
+  const ordenar = (col: Col) => {
+    const dir: 'asc' | 'desc' = ordem?.col === col && ordem.dir === 'asc' ? 'desc' : 'asc'
+    const ids = [...linhas].sort((a, b) => {
+      const x = valorCol(a, col), y = valorCol(b, col)
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
+      const r = typeof x === 'string' ? x.localeCompare(String(y), 'pt-BR', { sensitivity: 'base' }) : x - (y as number)
+      return dir === 'asc' ? r : -r
+    }).map(l => l.id)
+    setOrdem({ col, dir, ids })
+  }
+  const pos = new Map((ordem?.ids ?? []).map((id, k) => [id, k]))
+  // Itens adicionados depois do clique vão para o fim.
+  const ordenadas = !ordem ? linhas : [...linhas].sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9))
 
   // Exportar (Excel/PDF): só os itens com quantidade, com as colunas do pedido.
-  const exportar = useMemo(() => comQtd.map(l => ({
+  const exportar = useMemo(() => ordenadas.filter(l => qtdDe(l) > 0).map(l => ({
     codigo: String(l.id), cod_forn: l.codigo_fornecedor ?? '', ean: l.codigobarras ?? '', descricao: l.descricao, embalagem: l.embalagem ?? '',
     qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
     dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
-  })), [comQtd])
+  })), [ordenadas])
   useEffect(() => registrarExportacaoCompleta('pedido', async () => ({
     colunas: [
       { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'cod_forn', titulo: 'Cód. fornecedor', tipo: 'texto' }, { chave: 'ean', titulo: 'Código de barras', tipo: 'texto' },
@@ -136,7 +158,7 @@ export default function Pedido() {
   const copiar = async () => {
     const t = [
       `*Pedido${nomeForn ? ` — ${nomeForn}` : ''}*`, `Data: ${hoje}`, '',
-      ...comQtd.map(l => `${dec(qtdDe(l))} ${l.embalagem?.toLowerCase() === 'unid' || !l.embalagem ? 'un.' : l.embalagem} — ${l.descricao}${l.codigo_fornecedor ? ` (cód. ${l.codigo_fornecedor.replace(/^0+/, '')})` : ''}${l.codigobarras ? ` · EAN ${l.codigobarras}` : ''}`),
+      ...ordenadas.filter(l => qtdDe(l) > 0).map(l => `${dec(qtdDe(l))} ${l.embalagem?.toLowerCase() === 'unid' || !l.embalagem ? 'un.' : l.embalagem} — ${l.descricao}${l.codigo_fornecedor ? ` (cód. ${l.codigo_fornecedor.replace(/^0+/, '')})` : ''}${l.codigobarras ? ` · EAN ${l.codigobarras}` : ''}`),
       '', `Itens: ${int(comQtd.length)} · Unidades: ${dec(unidades)}`, `Total estimado: ${brl(total)}`, ...(obs.trim() ? ['', `Obs.: ${obs.trim()}`] : []),
     ].join('\n')
     setAviso(await copiarTexto(t) ? 'Pedido copiado. É só colar no WhatsApp ou no e-mail do fornecedor.' : 'Não deu para copiar neste navegador.')
@@ -196,10 +218,15 @@ export default function Pedido() {
           <div className="table-wrap" data-exportar-completo="pedido">
             <table className="nf-tabela ped-tabela">
               <caption className="sr-only">Itens do pedido</caption>
-              <thead><tr><th>Produto</th><th className="r">Estoque</th><th className="r">Venda/dia</th><th className="r">Sugestão</th><th className="r">Quantidade</th><th className="r">Custo unit.</th><th className="r">Total</th><th className="r">Dura</th><th><span className="sr-only">Remover</span></th></tr></thead>
+              <thead><tr>{COLS.map(c => {
+                const ativa = ordem?.col === c.col, Seta = ordem?.dir === 'desc' ? ArrowDown : ArrowUp
+                return <th key={c.col} className={c.col === 'produto' ? '' : 'r'} aria-sort={ativa ? (ordem!.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                  <button type="button" onClick={() => ordenar(c.col)} title="Clique para ordenar (de novo inverte)">{c.nome}{ativa && <Seta size={13} aria-hidden />}</button>
+                </th>
+              })}<th><span className="sr-only">Remover</span></th></tr></thead>
               <tbody>
-                {linhas.map(l => {
-                  const qtd = qtdDe(l), custo = custoDe(l), dura = l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtd) / l.venda_dia) : null
+                {ordenadas.map(l => {
+                  const qtd = qtdDe(l), custo = custoDe(l), dura = duraDe(l)
                   const margem = l.preco_venda && custo > 0 ? (l.preco_venda - custo) * 100 / l.preco_venda : null
                   return (
                     <tr key={l.id}>
