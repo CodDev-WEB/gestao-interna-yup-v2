@@ -2,7 +2,7 @@
 // quantidade e vê custo, total e quanto o estoque vai durar. Exporta em Excel/PDF ou copia o texto do pedido.
 // O rascunho fica guardado neste navegador até limpar.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Boxes, ClipboardCopy, Package, Plus, Trash2, Wallet, Wand2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Boxes, ClipboardCopy, Package, Plus, Trash2, TrendingDown, Wallet, Wand2, X } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, data, dec, int } from '../format'
 import { registrarExportacaoCompleta } from '../exportar'
@@ -16,15 +16,24 @@ type ItemApi = {
   custo: number | null; custo_origem: 'fornecedor' | 'ultima_compra' | 'cadastro' | null; custo_fornecedor: number | null; compra_fornecedor: string | null
   custo_ultima: number | null; ultima_compra: string | null; ultimo_fornecedor: string | null; preco_venda: number | null
   codigo_fornecedor: string | null; embalagem: string | null; fator: number | null
+  margem: number | null; fornecedores: FornPreco[]; melhor: FornPreco | null
 }
+type FornPreco = { id: number; nome: string; custo: number; data: string; margem: number | null }
 type Linha = ItemApi & { qtd: string; custoTxt: string }
 type Achado = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | string | null }
 type Forn = { idfornecedor: number; nome: string | null }
-type Col = 'produto' | 'estoque' | 'venda' | 'sugestao' | 'qtd' | 'custo' | 'total' | 'dura'
+type Col = 'produto' | 'estoque' | 'venda' | 'sugestao' | 'qtd' | 'custo' | 'melhor' | 'total' | 'dura'
 const duraDe = (l: Linha) => (l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null)
-const valorCol = (l: Linha, c: Col): number | string | null => c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
+/** Comparação de preço: o mais barato dos últimos 12 meses, se é outro fornecedor, e quanto se economiza por unidade. */
+const comparar = (l: Linha, forn: string) => {
+  const custo = custoDe(l), m = l.melhor
+  const outro = !!m && custo > 0 && String(m.id) !== forn && m.custo < custo * 0.995
+  return { melhor: m, outro, economiaUn: outro && m ? custo - m.custo : 0 }
+}
+const margemDe = (l: Linha, custo: number) => (l.preco_venda && custo > 0 ? (l.preco_venda - custo) * 100 / l.preco_venda : null)
+const valorCol = (l: Linha, c: Col, forn = ''): number | string | null => c === 'melhor' ? comparar(l, forn).economiaUn : c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
   : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
-const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
+const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Melhor compra' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
 type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string }[] }
 
 const CHAVE = 'yup.pedido.rascunho'
@@ -41,6 +50,7 @@ const LEGENDA: [string, string][] = [
   ['Sugestão', 'Quanto comprar para levar o estoque até o máximo da classe, quando o item chegou ao ponto de pedido (a mesma conta de Compras sugeridas). Clique no número para usá-lo na quantidade. "—": ainda não precisa comprar.'],
   ['Quantidade', 'Quanto você vai pedir. Só os itens com quantidade entram no total, no Excel/PDF e no texto copiado.'],
   ['Custo unit.', 'Preço por unidade. Vem da última compra com este fornecedor ("comprado dele em…"); se nunca comprou dele, da última compra com outro ("de outro fornecedor"); sem compra, do cadastro. Pode ser alterado. "margem": quanto do preço de venda da tabela sobra depois do custo.'],
+  ['Melhor compra', 'Compara o custo deste pedido com a última compra de cada fornecedor que vendeu o item nos últimos 12 meses (preço por unidade). "Este fornecedor": ele tem o menor preço. Em vermelho: outro fornecedor vende mais barato; mostra quem, o custo, a margem que você teria e quanto economiza por unidade. Passe o mouse para ver todos os fornecedores. Ordenar por esta coluna põe no topo a maior economia.'],
   ['Total', 'Quantidade × custo unitário.'],
   ['Dura', 'Quantos dias o estoque de hoje mais a quantidade pedida aguentam no ritmo da venda por dia. "—": o item não teve venda nos últimos 90 dias.'],
 ]
@@ -134,12 +144,14 @@ export default function Pedido() {
   const unidades = comQtd.reduce((a, l) => a + qtdDe(l), 0)
   const semCusto = comQtd.filter(l => !(custoDe(l) > 0)).length
   const venda = comQtd.reduce((a, l) => a + qtdDe(l) * (l.preco_venda ?? 0), 0)
+  const maisBaratos = comQtd.filter(l => comparar(l, forn).outro)
+  const economia = maisBaratos.reduce((a, l) => a + qtdDe(l) * comparar(l, forn).economiaUn, 0)
   const hoje = new Date().toLocaleDateString('pt-BR')
   // Sem valor (ex.: "Dura" de item sem venda) fica sempre no fim.
-  const ordenar = (col: Col) => {
-    const dir: 'asc' | 'desc' = ordem?.col === col && ordem.dir === 'asc' ? 'desc' : 'asc'
+  const ordenar = (col: Col, forcar?: 'asc' | 'desc') => {
+    const dir: 'asc' | 'desc' = forcar ?? (ordem?.col === col && ordem.dir === 'asc' ? 'desc' : 'asc')
     const ids = [...linhas].sort((a, b) => {
-      const x = valorCol(a, col), y = valorCol(b, col)
+      const x = valorCol(a, col, forn), y = valorCol(b, col, forn)
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
       const r = typeof x === 'string' ? x.localeCompare(String(y), 'pt-BR', { sensitivity: 'base' }) : x - (y as number)
       return dir === 'asc' ? r : -r
@@ -155,12 +167,16 @@ export default function Pedido() {
     codigo: String(l.id), cod_forn: l.codigo_fornecedor ?? '', ean: l.codigobarras ?? '', descricao: l.descricao, embalagem: l.embalagem ?? '',
     qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
     dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
-  })), [ordenadas])
+    margem: margemDe(l, custoDe(l)), ...(() => { const c = comparar(l, forn); return {
+      melhor_forn: c.melhor ? (c.outro ? c.melhor.nome : forn ? 'Este fornecedor' : c.melhor.nome) : '', melhor_custo: c.outro && c.melhor ? c.melhor.custo : null,
+      melhor_margem: c.outro && c.melhor ? c.melhor.margem : null, economia: c.outro ? Math.round(c.economiaUn * qtdDe(l) * 100) / 100 : null } })(),
+  })), [ordenadas, forn])
   useEffect(() => registrarExportacaoCompleta('pedido', async () => ({
     colunas: [
       { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'cod_forn', titulo: 'Cód. fornecedor', tipo: 'texto' }, { chave: 'ean', titulo: 'Código de barras', tipo: 'texto' },
       { chave: 'descricao', titulo: 'Produto', tipo: 'texto' }, { chave: 'embalagem', titulo: 'Embalagem', tipo: 'texto' }, { chave: 'qtd', titulo: 'Quantidade', tipo: 'numero' },
-      { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
+      { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'margem', titulo: 'Margem', tipo: 'pct' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' },
+      { chave: 'melhor_forn', titulo: 'Melhor compra', tipo: 'texto' }, { chave: 'melhor_custo', titulo: 'Custo lá', tipo: 'moeda' }, { chave: 'melhor_margem', titulo: 'Margem lá', tipo: 'pct' }, { chave: 'economia', titulo: 'Economia', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
       { chave: 'venda_dia', titulo: 'Venda por dia', tipo: 'numero' }, { chave: 'dura', titulo: 'Dura (dias) com o pedido', tipo: 'inteiro' },
     ],
     linhas: exportar,
@@ -212,6 +228,9 @@ export default function Pedido() {
           <Metric icon={<Package size={16} />} label="Itens com quantidade" value={int(comQtd.length)} detail={`${int(linhas.length)} na lista`} />
           <Metric icon={<Boxes size={16} />} tone="purple" label="Unidades" value={dec(unidades)} />
           <Metric icon={<Wallet size={16} />} tone="green" label="Total do pedido (custo)" value={brl(total)} detail={semCusto ? `${int(semCusto)} itens sem custo` : venda > 0 ? `vende por ${brl(venda)} na tabela` : undefined} />
+          <Metric icon={<TrendingDown size={16} />} tone={maisBaratos.length ? 'red' : 'turquoise'} label="Mais barato em outro fornecedor" value={int(maisBaratos.length)}
+            detail={maisBaratos.length ? `economia de ${brl(economia)} comprando lá` : 'este é o melhor preço dos itens pedidos'}
+            onClick={maisBaratos.length ? () => ordenar('melhor', 'desc') : undefined} />
         </div>
       )}
 
@@ -238,7 +257,8 @@ export default function Pedido() {
               <tbody>
                 {ordenadas.map(l => {
                   const qtd = qtdDe(l), custo = custoDe(l), dura = duraDe(l)
-                  const margem = l.preco_venda && custo > 0 ? (l.preco_venda - custo) * 100 / l.preco_venda : null
+                  const margem = margemDe(l, custo), cmp = comparar(l, forn)
+                  const todos = l.fornecedores.map(f => `${f.nome}: ${brl(f.custo)}${f.margem !== null ? ` (margem ${int(Math.round(f.margem))}%)` : ''} em ${data(f.data)}`).join('\n')
                   return (
                     <tr key={l.id}>
                       <td>
@@ -251,6 +271,12 @@ export default function Pedido() {
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
                         <small title={l.custo_origem === 'ultima_compra' && l.ultimo_fornecedor ? `Última compra: ${l.ultimo_fornecedor}` : undefined}>{l.custo_origem ? ORIGEM[l.custo_origem] : 'sem custo'}{l.custo_origem === 'fornecedor' && l.compra_fornecedor ? ` em ${data(l.compra_fornecedor)}` : ''}</small>{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
+                      <td className={`r ped-melhor${cmp.outro ? ' ped-outro' : ''}`} title={todos ? `Últimas compras (12 meses), do mais barato:\n${todos}` : undefined}>
+                        {!cmp.melhor ? <span className="muted">sem compra em 12 meses</span>
+                          : cmp.outro ? <><strong>{cmp.melhor.nome}</strong><small>{brl(cmp.melhor.custo)}/un.{cmp.melhor.margem !== null ? ` · margem ${int(Math.round(cmp.melhor.margem))}%` : ''}</small><small>{brl(cmp.economiaUn)} mais barato por un. · {data(cmp.melhor.data)}</small></>
+                          : String(cmp.melhor.id) === forn || !forn && custo > 0 && cmp.melhor.custo >= custo * 0.995 ? <><span className="ped-ok">{forn ? 'Este fornecedor' : cmp.melhor.nome}</span><small>{l.fornecedores.length > 1 ? `menor preço entre ${int(l.fornecedores.length)} fornecedores` : 'único que vendeu em 12 meses'}</small></>
+                          : <><span className="ped-ok">Este preço</span><small>igual ou menor que o de {cmp.melhor.nome}</small></>}
+                      </td>
                       <td className="r">{qtd ? brl(qtd * custo) : <span className="muted">—</span>}</td>
                       <td className="r">{dura === null ? <span className="muted">—</span> : `${int(dura)} dias`}</td>
                       <td><button type="button" className="icon-btn" onClick={() => remover(l.id)} aria-label={`Remover ${l.descricao}`}><Trash2 size={15} aria-hidden /></button></td>
@@ -258,7 +284,7 @@ export default function Pedido() {
                   )
                 })}
               </tbody>
-              <tfoot><tr><th>Total</th><th /><th /><th /><th className="r">{dec(unidades)}</th><th /><th className="r">{brl(total)}</th><th /><th /></tr></tfoot>
+              <tfoot><tr><th>Total</th><th /><th /><th /><th className="r">{dec(unidades)}</th><th /><th className="r">{economia > 0 ? <span className="status-bad">economia {brl(economia)}</span> : null}</th><th className="r">{brl(total)}</th><th /><th /></tr></tfoot>
             </table>
           </div>
           <label className="ped-obs">Observação do pedido
