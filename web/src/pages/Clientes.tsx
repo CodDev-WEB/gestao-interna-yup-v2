@@ -1,4 +1,6 @@
-import { type Page, useApi } from '../api'
+import { useEffect } from 'react'
+import { api, type Page, useApi } from '../api'
+import { registrarExportacaoCompleta } from '../exportar'
 import { brl, data, int } from '../format'
 import { SEGMENTOS } from '../labels'
 import { ClienteLink } from '../ClientePainel'
@@ -23,6 +25,31 @@ export default function Clientes() {
   const filtrosAtivos = [recompra, ultima, minValor, minCompras].filter(Boolean).length
   const { data: p, error, loading, reload } = useApi<Page<Cliente>>(`dash/clientes?${qs}`)
   const { data: contagem } = useApi<Record<string, number>>('dash/clientes-segmentos')
+  // Exportar (Excel/PDF): leva TODOS os clientes do filtro, não só a página na tela.
+  const filtroExport = (() => { const f = new URLSearchParams(qs); f.delete('limit'); f.delete('offset'); return f.toString() })()
+  useEffect(() => registrarExportacaoCompleta('clientes', async () => {
+    const linhas: Record<string, unknown>[] = []
+    for (let offset = 0; ; offset += 1000) {
+      const r = await api<Page<Cliente>>(`dash/clientes?${filtroExport}&exportar=1&limit=1000&offset=${offset}`)
+      for (const c of r.rows) linhas.push({
+        codigo: String(c.idcliente), nome: c.nome || `Cliente ${c.idcliente}`, segmento: nomeSeg(c.segmento),
+        valor_total: Number(c.valor_total), compras: Number(c.compras), ticket_medio: Number(c.ticket_medio),
+        ultima_compra: c.ultima_compra, recencia_dias: Number(c.recencia_dias),
+        intervalo: c.intervalo_medio_dias === null ? null : Math.round(Number(c.intervalo_medio_dias)),
+        proxima: c.proxima_compra_prevista,
+      })
+      if (!r.rows.length || linhas.length >= r.total || r.rows.length < 1000) break
+    }
+    return {
+      colunas: [
+        { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'nome', titulo: 'Cliente', tipo: 'texto' }, { chave: 'segmento', titulo: 'Segmento', tipo: 'texto' },
+        { chave: 'valor_total', titulo: 'Total comprado', tipo: 'moeda' }, { chave: 'compras', titulo: 'Compras', tipo: 'inteiro' }, { chave: 'ticket_medio', titulo: 'Ticket médio', tipo: 'moeda' },
+        { chave: 'ultima_compra', titulo: 'Última compra', tipo: 'data' }, { chave: 'recencia_dias', titulo: 'Dias sem comprar', tipo: 'inteiro' },
+        { chave: 'intervalo', titulo: 'Compra a cada (dias)', tipo: 'inteiro' }, { chave: 'proxima', titulo: 'Próxima compra prevista', tipo: 'data' },
+      ],
+      linhas,
+    }
+  }), [filtroExport])
   const atual = SEGMENTOS.find(s => s.id === seg)
 
   const cols: Col<Cliente>[] = [
@@ -71,7 +98,7 @@ export default function Clientes() {
       {recompra === 'atrasada' && <p className="hint"><strong>Atrasados para voltar:</strong> passaram da data em que costumam comprar de novo, nos últimos 180 dias. São os melhores para um contato agora. Clique no nome para ver o que oferecer.</p>}
       {atual && <p className="hint"><strong>{atual.nome}:</strong> {atual.desc}.</p>}
       {error ? <ErrorState message={error} onRetry={reload} /> : !p ? <Loading /> : p.rows.length === 0 ? <Empty>Nenhum cliente com esses filtros.</Empty> : (
-        <DataTable busy={loading} caption="Clientes" cols={cols} rows={p.rows} total={p.total} page={t.page} pageSize={t.pageSize} onPage={t.onPage} onPageSize={t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={c => String(c.idcliente)} />
+        <div data-exportar-completo="clientes" data-exportar-titulo={atual ? atual.nome : 'Todos'}><DataTable busy={loading} caption="Clientes" cols={cols} rows={p.rows} total={p.total} page={t.page} pageSize={t.pageSize} onPage={t.onPage} onPageSize={t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={c => String(c.idcliente)} /></div>
       )}
     </>
   )

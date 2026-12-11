@@ -334,7 +334,8 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     }
 
     case 'clientes': {
-      const limit = int(q.get('limit'), 50, 1, 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
+      // exportar=1: a exportação busca a lista completa do filtro em blocos de até 1000.
+      const limit = int(q.get('limit'), 50, 1, q.get('exportar') === '1' ? 1000 : 200), offset = int(q.get('offset'), 0, 0, 1_000_000)
       const seg = pick(q.get('segmento'), SEGMENTOS), s = busca(q.get('busca'))
       // Filtros: recompra atrasada, tempo desde a última compra, valor total e número de compras mínimos.
       const ultima = pick(q.get('ultima'), ['30', '90', '180', '180+'])

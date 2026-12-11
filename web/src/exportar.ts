@@ -8,7 +8,26 @@ export type Tipo = 'texto' | 'moeda' | 'numero' | 'inteiro' | 'pct' | 'data'
  *  direita: coluna de texto com números de tipos misturados (R$, %, quantidade), alinhada à direita no PDF. */
 export type Coluna = { chave: string; titulo: string; tipo: Tipo; sub?: string; direita?: boolean }
 /** cartoes: indicadores (rótulo, valor, detalhe) desenhados como cartões no PDF. */
-export type Secao = { nome: string; colunas: Coluna[]; linhas: Record<string, unknown>[]; totais?: Record<string, unknown> | null; cartoes?: boolean }
+export type Secao = { nome: string; colunas: Coluna[]; linhas: Record<string, unknown>[]; totais?: Record<string, unknown> | null; cartoes?: boolean; completa?: string }
+
+/** Exportação completa: a página registra uma função que busca TODAS as linhas do filtro atual (não só a página na tela).
+ *  A tabela dentro de [data-exportar-completo="chave"] é trocada, no arquivo, pelo que a função devolver. */
+export type Completa = () => Promise<{ colunas: Coluna[]; linhas: Record<string, unknown>[] }>
+const completas = new Map<string, Completa>()
+export function registrarExportacaoCompleta(chave: string, fn: Completa) {
+  completas.set(chave, fn)
+  return () => { if (completas.get(chave) === fn) completas.delete(chave) }
+}
+/** Preenche as seções marcadas como completas (busca as linhas no servidor). */
+export async function completarSecoes(secoes: Secao[]): Promise<Secao[]> {
+  return Promise.all(secoes.map(async sec => {
+    const fn = sec.completa ? completas.get(sec.completa) : undefined
+    if (!fn) return sec
+    const r = await fn()
+    return { ...sec, colunas: r.colunas, linhas: r.linhas, totais: null }
+  }))
+}
+export const temCompleta = (secoes: Secao[]) => secoes.some(s => s.completa && completas.has(s.completa))
 export type Documento = { titulo: string; subtitulo?: string; secoes: Secao[]; arquivo: string }
 
 const FMT_EXCEL: Record<Tipo, string | undefined> = { texto: undefined, moeda: '"R$" #,##0.00;[Red]-"R$" #,##0.00', numero: '#,##0.###', inteiro: '#,##0', pct: '0.00"%"', data: 'dd/mm/yyyy' }
@@ -353,7 +372,7 @@ function controlesDoPainel(el: Element): string {
   const head = el.closest('.panel')?.querySelector('.panel-head')
   if (!head) return ''
   const partes = Array.from(head.querySelectorAll('[role="group"][aria-label]')).map(g => {
-    const sel = Array.from(g.querySelectorAll('[aria-pressed="true"]')).map(e => textoVisivel(e)).filter(Boolean)
+    const sel = Array.from(g.querySelectorAll('[aria-pressed="true"]')).map(e => textoVisivel(e, '.count')).filter(Boolean)
     return sel.length ? `${g.getAttribute('aria-label')}: ${sel.join(', ')}` : ''
   }).filter(Boolean)
   return partes.length ? ` (${partes.join('; ')})` : ''
@@ -439,7 +458,8 @@ export function lerPagina(root: HTMLElement): Secao[] {
       })
     }
     const nome = (tituloAntes(t, root, legendasRepetidas) || normalizar(root.querySelector('h1')?.textContent ?? '') || 'Tabela') + controlesDoPainel(t)
-    itens.push({ el: t, secao: { nome: nomeUnico(nome), colunas, linhas, totais } })
+    const completa = t.closest('[data-exportar-completo]')?.getAttribute('data-exportar-completo') ?? undefined
+    itens.push({ el: t, secao: { nome: nomeUnico(nome), colunas, linhas, totais, ...(completa && completas.has(completa) ? { completa } : {}) } })
   })
 
   // Listas (sugestões, estoque por situação da Visão geral etc.): uma tabela por lista.
@@ -486,7 +506,7 @@ export function lerContexto(root: HTMLElement): { aba: string; linhas: string[] 
   const partes: string[] = []
   root.querySelectorAll('[role="group"][aria-label]').forEach(g => {
     if (g.classList.contains('abas') || !visivel(g) || g.closest('table, .drawer, [role="dialog"], .panel-head')) return
-    const sel = Array.from(g.querySelectorAll('[aria-pressed="true"]')).map(e => textoVisivel(e)).filter(Boolean)
+    const sel = Array.from(g.querySelectorAll('[aria-pressed="true"]')).map(e => textoVisivel(e, '.count')).filter(Boolean)
     if (sel.length) partes.push(`${g.getAttribute('aria-label')}: ${sel.join(', ')}`)
   })
   const datas = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="month"]')).filter(i => i.value && visivel(i) && !i.closest('table'))
