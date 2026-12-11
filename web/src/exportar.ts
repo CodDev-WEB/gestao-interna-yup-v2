@@ -212,6 +212,8 @@ export async function baixarPdf(doc: Documento) {
       const w = Math.max(0, ...textos.map(t => pdf.getTextWidth(t)))
       return Math.max(palavra[ci], Math.min(w + 11, util / 3))
     })
+    // Largura fixa para colunas numéricas com apoio só quando elas cabem (muitas delas empurrariam a última para fora da página).
+    const cabeFixa = s.colunas.reduce((a, c, i) => a + (numerica(c) && c.sub && comApoio(c) ? Math.max(minimo[i] ?? 0, 96) : 0), 0) <= util * 0.65
     tituloSecao(s.nome, `${s.linhas.length.toLocaleString('pt-BR')} ${s.linhas.length === 1 ? 'linha' : 'linhas'}`)
     autoTable(pdf, {
       startY: y,
@@ -229,7 +231,7 @@ export async function baixarPdf(doc: Documento) {
       bodyStyles: { lineWidth: { bottom: 0.4 } },
       // Coluna numérica com texto de apoio longo (fornecedor, data) tem largura fixa: o apoio quebra em linhas e não
       // rouba o espaço da descrição do produto.
-      columnStyles: Object.fromEntries(s.colunas.map((c, i) => [i, { halign: numerica(c) ? 'right' : 'left', ...(numerica(c) && c.sub && comApoio(c) ? { cellWidth: Math.max(minimo[i] ?? 0, 96) } : { minCellWidth: c === primeiraTexto ? Math.max(minimo[i] ?? 0, Math.min(150, util * 0.16)) : minimo[i] }) }])),
+      columnStyles: Object.fromEntries(s.colunas.map((c, i) => [i, { halign: numerica(c) ? 'right' : 'left', ...(numerica(c) && c.sub && comApoio(c) && cabeFixa ? { cellWidth: Math.max(minimo[i] ?? 0, 96) } : { minCellWidth: c === primeiraTexto ? Math.max(minimo[i] ?? 0, Math.min(150, util * 0.16)) : minimo[i] }) }])),
       didParseCell: d => { if (numerica(s.colunas[d.column.index])) d.cell.styles.halign = 'right' },
       // Texto de apoio (2ª linha da célula) em cinza e menor: o autoTable desenha fundo e filete, e o texto vem depois.
       willDrawCell: d => {
