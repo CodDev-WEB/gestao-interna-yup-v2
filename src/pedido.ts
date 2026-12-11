@@ -41,13 +41,17 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
 
   // Cadastros do mesmo fornecedor (fornecedor_unificado): o código do item pode estar em qualquer um deles.
   const cadastros = forn === null ? [] : [forn, ...(await db.select<{ idpessoa: number }>('fornecedor_unificado', `idprincipal=eq.${forn}&select=idpessoa`).catch(() => [])).map(x => Number(x.idpessoa))]
-  const [repo, prods, compras, cad, precos] = await Promise.all([
+  const [repo, prods, compras, cad, precos, cadTodos, unif] = await Promise.all([
     Promise.all(blocos(ids).map(b => db.select<Record<string, Num | boolean | string>>('vw_reposicao', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,classe,venda_media_diaria,ponto_pedido,estoque_maximo,sugestao_compra,em_ruptura,demanda_erratica`))).then(x => x.flat()),
     Promise.all(blocos(ids).map(b => db.select<Record<string, Num | string>>('vw_produto_lista', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,descricao,codigobarras,secao,estoque_atual,custo_unitario`))).then(x => x.flat()),
     Promise.all(blocos(ids).map(b => db.selectAll<Record<string, Num | string>>('vw_compra_item', `idmercadoriavariacao=in.(${b.join(',')})&valtotalliquido=gt.0&select=idmercadoriavariacao,data,idfornecedor,qtd,qtdestoque,valtotalliquido&order=datahora.desc`))).then(x => x.flat()),
     cadastros.length ? Promise.all(blocos(ids).map(b => db.select<Record<string, Num | string>>('erp_mercadoria_fornecedor', `_idmercadoriavariacao=in.(${b.join(',')})&_idpessoa=in.(${cadastros.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_embalagem,qtdfator,codigoexterno`))).then(x => x.flat()).catch(() => []) : Promise.resolve([]),
     Promise.all(blocos(ids).map(b => db.select<Record<string, Num | string>>('erp_mercadoria_tabela_preco', `_idempresa=eq.1&_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,valpreco,flaginativo&order=_idtabela.asc`))).then(x => x.flat()).catch(() => []),
+    // Todos os fornecedores cadastrados para o item no ERP (mesmo os que nunca venderam): aparecem como "sem preço".
+    Promise.all(blocos(ids).map(b => db.select<{ _idmercadoriavariacao: number; _idpessoa: number }>('erp_mercadoria_fornecedor', `_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idpessoa`))).then(x => x.flat()).catch(() => []),
+    db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', 'select=idpessoa,idprincipal').catch(() => []),
   ])
+  const principal = new Map(unif.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
   const rep = new Map(repo.map(r => [Number(r.idmercadoriavariacao), r]))
   const prod = new Map(prods.map(p => [Number(p.idmercadoriavariacao), p]))
   const preco = new Map<number, number>()
@@ -61,18 +65,24 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
     if (!ultQualquer.has(id)) ultQualquer.set(id, c)
     if (forn !== null && Number(c.idfornecedor) === forn && !ultForn.has(id)) ultForn.set(id, c)
   }
-  // Comparação entre fornecedores: a última compra de cada fornecedor nos últimos 12 meses (preço mais velho que isso
-  // já não vale como referência). Preço por unidade de estoque, para comparar caixa com unidade.
+  // Comparação entre fornecedores: a última compra de cada fornecedor que já vendeu o item (preço por unidade de estoque,
+  // para comparar caixa com unidade) e o que foi comprado de cada um nos últimos 12 meses (para a média de compra).
+  // Preço com mais de 12 meses aparece, marcado como antigo, mas não entra na indicação de onde comprar.
   const corte = new Date(Date.parse(`${hoje}T12:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10)
-  const porForn = new Map<number, Map<number, Record<string, Num | string>>>()
+  type Acum = { ult: Record<string, Num | string>; un12: number; val12: number; compras12: number }
+  const porForn = new Map<number, Map<number, Acum>>()
+  const unDe = (c: Record<string, Num | string>) => (n(c.qtdestoque as Num) > 0 ? n(c.qtdestoque as Num) : n(c.qtd as Num))
   for (const c of compras) {
     const id = Number(c.idmercadoriavariacao), f = Number(c.idfornecedor)
-    if (!(f > 0) || String(c.data) < corte) continue
-    const m = porForn.get(id) ?? new Map<number, Record<string, Num | string>>()
-    if (!m.has(f)) m.set(f, c)
-    porForn.set(id, m)
+    if (!(f > 0)) continue
+    const m = porForn.get(id) ?? new Map<number, Acum>()
+    const a = m.get(f) ?? { ult: c, un12: 0, val12: 0, compras12: 0 }
+    if (String(c.data) >= corte) { a.un12 += unDe(c); a.val12 += n(c.valtotalliquido as Num); a.compras12++ }
+    m.set(f, a); porForn.set(id, m)
   }
-  const idsNomes = [...new Set([...[...ultQualquer.values()].map(c => Number(c.idfornecedor)), ...[...porForn.values()].flatMap(m => [...m.keys()])].filter(x => x > 0))]
+  const cadPor = new Map<number, Set<number>>()
+  for (const c of cadTodos) { const id = Number(c._idmercadoriavariacao), f = principal.get(Number(c._idpessoa)) ?? Number(c._idpessoa); if (f > 0) cadPor.set(id, (cadPor.get(id) ?? new Set()).add(f)) }
+  const idsNomes = [...new Set([...[...ultQualquer.values()].map(c => Number(c.idfornecedor)), ...[...porForn.values()].flatMap(m => [...m.keys()]), ...[...cadPor.values()].flatMap(x => [...x])].filter(x => x > 0))]
   const pessoas = idsNomes.length ? await db.select<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `_idpessoa=in.(${idsNomes.join(',')})&select=_idpessoa,nome,sobrenome`) : []
   const nome = new Map(pessoas.map(p => [Number(p._idpessoa), nomePessoa(p)]))
   const unit = (c?: Record<string, Num | string>) => { if (!c) return null; const un = n(c.qtdestoque as Num) > 0 ? n(c.qtdestoque as Num) : n(c.qtd as Num); return un ? Math.round(n(c.valtotalliquido as Num) / un * 10000) / 10000 : null }
@@ -83,8 +93,16 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
     const custo = custoForn ?? custoUlt ?? (custoCad && custoCad > 0 ? custoCad : null)
     const pv = preco.get(id) ?? null
     const margem = (c: number | null) => (pv && c !== null && c > 0 ? Math.round((pv - c) * 10000 / pv) / 100 : null)
-    const fornecedores = [...(porForn.get(id) ?? new Map()).entries()].map(([f, c]) => ({ id: f, nome: nome.get(f) ?? `Fornecedor ${f}`, custo: unit(c), data: c.data as string, margem: margem(unit(c)) }))
-      .filter(x => x.custo !== null && x.custo > 0).sort((a, b) => (a.custo as number) - (b.custo as number) || b.data.localeCompare(a.data))
+    const pf = porForn.get(id) ?? new Map<number, Acum>()
+    const fornecedores = [...pf.entries()].map(([f, a]) => {
+      const c = unit(a.ult), media = a.un12 > 0 ? Math.round(a.val12 / a.un12 * 10000) / 10000 : null
+      return { id: f, nome: nome.get(f) ?? `Fornecedor ${f}`, custo: c as number, data: a.ult.data as string, margem: margem(c), antigo: String(a.ult.data) < corte, compras_12m: a.compras12, unidades_12m: a.un12, media_12m: media }
+    }).filter(x => x.custo !== null && x.custo > 0)
+      .sort((a, b) => Number(a.antigo) - Number(b.antigo) || a.custo - b.custo || b.data.localeCompare(a.data))
+    // Média de compra dos últimos 12 meses, somando todos os fornecedores (ponderada pelas unidades).
+    const un12 = [...pf.values()].reduce((s, a) => s + a.un12, 0), val12 = [...pf.values()].reduce((s, a) => s + a.val12, 0)
+    const mediaCompra = un12 > 0 ? Math.round(val12 / un12 * 10000) / 10000 : null
+    const semPreco = [...(cadPor.get(id) ?? [])].filter(f => !pf.has(f)).map(f => ({ id: f, nome: nome.get(f) ?? `Fornecedor ${f}` }))
     return {
       id, descricao: (p?.descricao as string | null) ?? `Item ${id}`, codigobarras: (p?.codigobarras as string | null) ?? null, secao: (p?.secao as string | null) ?? null,
       classe: (r?.classe as string | undefined) ?? null, estoque: n(p?.estoque_atual as Num),
@@ -95,8 +113,10 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
       custo_ultima: custoUlt, ultima_compra: (cq?.data as string | undefined) ?? null,
       ultimo_fornecedor: cq ? nome.get(Number(cq.idfornecedor)) ?? `Fornecedor ${cq.idfornecedor}` : null,
       preco_venda: pv, margem: margem(custo),
-      // Fornecedores que venderam este item nos últimos 12 meses, do mais barato para o mais caro (o 1º é o melhor preço).
-      fornecedores, melhor: fornecedores[0] ?? null,
+      // Fornecedores que já venderam o item: primeiro os de preço recente (12 meses), do mais barato para o mais caro.
+      // melhor: o mais barato com preço recente (onde é mais viável comprar).
+      fornecedores, melhor: fornecedores.find(f => !f.antigo) ?? null, media_compra: mediaCompra, media_margem: margem(mediaCompra),
+      sem_preco: semPreco,
       codigo_fornecedor: (ci?.codigoexterno as string | null | undefined) || null, embalagem: (ci?._embalagem as string | null | undefined) || null,
       fator: nn(ci?.qtdfator as Num),
     }

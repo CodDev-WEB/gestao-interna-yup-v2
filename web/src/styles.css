@@ -1556,7 +1556,13 @@ th[data-ordenar="sim"][aria-sort="descending"]::after { content: " ↓"; }
 .ped-legenda dd { margin: 0; color: var(--muted); }
 @media (max-width: 520px) { .ped-legenda dl > div { grid-template-columns: 1fr; gap: 2px; } }
 
-.ped-melhor { min-width: 170px; white-space: normal; }
-.ped-melhor strong { display: block; font-size: 13px; color: var(--red, #c0392b); }
-.ped-outro small { color: var(--red, #c0392b); }
-.ped-ok { color: var(--green, #1b8a5a); font-weight: 600; }
+.ped-melhor { min-width: 260px; white-space: normal; }
+.ped-forns { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 3px; font-size: 12.5px; line-height: 1.3; }
+.ped-forns li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+.ped-fn { font-weight: 600; }
+.ped-fn em { font-style: normal; font-weight: 400; color: var(--muted); }
+.ped-fv { white-space: nowrap; color: var(--muted); }
+.ped-best .ped-fn, .ped-best .ped-fv { color: var(--green, #1b8a5a); }
+.ped-antigo { opacity: .65; }
+.ped-veredito { color: var(--red, #c0392b) !important; font-weight: 600; }
+.ped-ok { color: var(--green, #1b8a5a) !important; font-weight: 600; }

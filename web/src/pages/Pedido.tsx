@@ -16,9 +16,9 @@ type ItemApi = {
   custo: number | null; custo_origem: 'fornecedor' | 'ultima_compra' | 'cadastro' | null; custo_fornecedor: number | null; compra_fornecedor: string | null
   custo_ultima: number | null; ultima_compra: string | null; ultimo_fornecedor: string | null; preco_venda: number | null
   codigo_fornecedor: string | null; embalagem: string | null; fator: number | null
-  margem: number | null; fornecedores: FornPreco[]; melhor: FornPreco | null
+  margem: number | null; fornecedores: FornPreco[]; melhor: FornPreco | null; media_compra: number | null; media_margem: number | null; sem_preco: { id: number; nome: string }[]
 }
-type FornPreco = { id: number; nome: string; custo: number; data: string; margem: number | null }
+type FornPreco = { id: number; nome: string; custo: number; data: string; margem: number | null; antigo: boolean; compras_12m: number; unidades_12m: number; media_12m: number | null }
 type Linha = ItemApi & { qtd: string; custoTxt: string }
 type Achado = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | string | null }
 type Forn = { idfornecedor: number; nome: string | null }
@@ -30,10 +30,12 @@ const comparar = (l: Linha, forn: string) => {
   const outro = !!m && custo > 0 && String(m.id) !== forn && m.custo < custo * 0.995
   return { melhor: m, outro, economiaUn: outro && m ? custo - m.custo : 0 }
 }
+/** Nome curto do fornecedor: até o tipo da empresa (LTDA, S/A, EIRELI, ME…); o nome completo fica no título. */
+const curto = (n: string) => { const m = /^(.+?)\s+(LTDA\.?|S\.?\/?A\.?|EIRELI|EPP|ME|IND\.?\s|COM\.?\s)(\s|$)/i.exec(n); const r = (m ? m[1] : n).trim(); return r.length > 34 ? r.slice(0, 33) + '…' : r }
 const margemDe = (l: Linha, custo: number) => (l.preco_venda && custo > 0 ? (l.preco_venda - custo) * 100 / l.preco_venda : null)
 const valorCol = (l: Linha, c: Col, forn = ''): number | string | null => c === 'melhor' ? comparar(l, forn).economiaUn : c === 'produto' ? l.descricao : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
   : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
-const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Melhor compra' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
+const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Preço nos fornecedores' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
 type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string }[] }
 
 const CHAVE = 'yup.pedido.rascunho'
@@ -50,7 +52,7 @@ const LEGENDA: [string, string][] = [
   ['Sugestão', 'Quanto comprar para levar o estoque até o máximo da classe, quando o item chegou ao ponto de pedido (a mesma conta de Compras sugeridas). Clique no número para usá-lo na quantidade. "—": ainda não precisa comprar.'],
   ['Quantidade', 'Quanto você vai pedir. Só os itens com quantidade entram no total, no Excel/PDF e no texto copiado.'],
   ['Custo unit.', 'Preço por unidade. Vem da última compra com este fornecedor ("comprado dele em…"); se nunca comprou dele, da última compra com outro ("de outro fornecedor"); sem compra, do cadastro. Pode ser alterado. "margem": quanto do preço de venda da tabela sobra depois do custo.'],
-  ['Melhor compra', 'Compara o custo deste pedido com a última compra de cada fornecedor que vendeu o item nos últimos 12 meses (preço por unidade). "Este fornecedor": ele tem o menor preço. Em vermelho: outro fornecedor vende mais barato; mostra quem, o custo, a margem que você teria e quanto economiza por unidade. Passe o mouse para ver todos os fornecedores. Ordenar por esta coluna põe no topo a maior economia.'],
+  ['Preço nos fornecedores', 'Todos os fornecedores que já venderam o item, do mais barato para o mais caro: o custo por unidade da última compra com cada um, a margem que daria e a data. "(este)" é o fornecedor escolhido; ★ é onde é mais viável comprar (menor custo com preço dos últimos 12 meses). Preço com mais de 12 meses aparece como "antigo" e não entra na indicação. "Média de compra": quanto o item custou em média nos últimos 12 meses, somando todos os fornecedores. Em vermelho: outro fornecedor está mais barato e quanto você economiza por unidade. "Também cadastrado": fornecedor ligado ao item no ERP, mas sem compra registrada. Ordenar por esta coluna põe no topo a maior economia.'],
   ['Total', 'Quantidade × custo unitário.'],
   ['Dura', 'Quantos dias o estoque de hoje mais a quantidade pedida aguentam no ritmo da venda por dia. "—": o item não teve venda nos últimos 90 dias.'],
 ]
@@ -168,6 +170,8 @@ export default function Pedido() {
     qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
     dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
     margem: margemDe(l, custoDe(l)), ...(() => { const c = comparar(l, forn); return {
+      outros: l.fornecedores.filter(f => String(f.id) !== forn).map(f => `${f.nome}: ${brl(f.custo)}${f.margem !== null ? ` (${int(Math.round(f.margem))}%)` : ''} em ${data(f.data)}${f.antigo ? ' (antigo)' : ''}`).join('; '),
+      media_compra: l.media_compra,
       melhor_forn: c.melhor ? (c.outro ? c.melhor.nome : forn ? 'Este fornecedor' : c.melhor.nome) : '', melhor_custo: c.outro && c.melhor ? c.melhor.custo : null,
       melhor_margem: c.outro && c.melhor ? c.melhor.margem : null, economia: c.outro ? Math.round(c.economiaUn * qtdDe(l) * 100) / 100 : null } })(),
   })), [ordenadas, forn])
@@ -176,7 +180,8 @@ export default function Pedido() {
       { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'cod_forn', titulo: 'Cód. fornecedor', tipo: 'texto' }, { chave: 'ean', titulo: 'Código de barras', tipo: 'texto' },
       { chave: 'descricao', titulo: 'Produto', tipo: 'texto' }, { chave: 'embalagem', titulo: 'Embalagem', tipo: 'texto' }, { chave: 'qtd', titulo: 'Quantidade', tipo: 'numero' },
       { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'margem', titulo: 'Margem', tipo: 'pct' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' },
-      { chave: 'melhor_forn', titulo: 'Melhor compra', tipo: 'texto' }, { chave: 'melhor_custo', titulo: 'Custo lá', tipo: 'moeda' }, { chave: 'melhor_margem', titulo: 'Margem lá', tipo: 'pct' }, { chave: 'economia', titulo: 'Economia', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
+      { chave: 'media_compra', titulo: 'Média de compra (12m)', tipo: 'moeda' }, { chave: 'outros', titulo: 'Outros fornecedores', tipo: 'texto' },
+      { chave: 'melhor_forn', titulo: 'Mais viável', tipo: 'texto' }, { chave: 'melhor_custo', titulo: 'Custo lá', tipo: 'moeda' }, { chave: 'melhor_margem', titulo: 'Margem lá', tipo: 'pct' }, { chave: 'economia', titulo: 'Economia', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
       { chave: 'venda_dia', titulo: 'Venda por dia', tipo: 'numero' }, { chave: 'dura', titulo: 'Dura (dias) com o pedido', tipo: 'inteiro' },
     ],
     linhas: exportar,
@@ -258,7 +263,8 @@ export default function Pedido() {
                 {ordenadas.map(l => {
                   const qtd = qtdDe(l), custo = custoDe(l), dura = duraDe(l)
                   const margem = margemDe(l, custo), cmp = comparar(l, forn)
-                  const todos = l.fornecedores.map(f => `${f.nome}: ${brl(f.custo)}${f.margem !== null ? ` (margem ${int(Math.round(f.margem))}%)` : ''} em ${data(f.data)}`).join('\n')
+                  // Mais de um fornecedor com preço recente: aí faz sentido indicar o mais viável.
+                  const varios = l.fornecedores.filter(f => !f.antigo).length > 1 || cmp.outro
                   return (
                     <tr key={l.id}>
                       <td>
@@ -271,11 +277,22 @@ export default function Pedido() {
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
                       <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
                         <small title={l.custo_origem === 'ultima_compra' && l.ultimo_fornecedor ? `Última compra: ${l.ultimo_fornecedor}` : undefined}>{l.custo_origem ? ORIGEM[l.custo_origem] : 'sem custo'}{l.custo_origem === 'fornecedor' && l.compra_fornecedor ? ` em ${data(l.compra_fornecedor)}` : ''}</small>{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
-                      <td className={`r ped-melhor${cmp.outro ? ' ped-outro' : ''}`} title={todos ? `Últimas compras (12 meses), do mais barato:\n${todos}` : undefined}>
-                        {!cmp.melhor ? <span className="muted">sem compra em 12 meses</span>
-                          : cmp.outro ? <><strong>{cmp.melhor.nome}</strong><small>{brl(cmp.melhor.custo)}/un.{cmp.melhor.margem !== null ? ` · margem ${int(Math.round(cmp.melhor.margem))}%` : ''}</small><small>{brl(cmp.economiaUn)} mais barato por un. · {data(cmp.melhor.data)}</small></>
-                          : String(cmp.melhor.id) === forn || !forn && custo > 0 && cmp.melhor.custo >= custo * 0.995 ? <><span className="ped-ok">{forn ? 'Este fornecedor' : cmp.melhor.nome}</span><small>{l.fornecedores.length > 1 ? `menor preço entre ${int(l.fornecedores.length)} fornecedores` : 'único que vendeu em 12 meses'}</small></>
-                          : <><span className="ped-ok">Este preço</span><small>igual ou menor que o de {cmp.melhor.nome}</small></>}
+                      <td className={`ped-melhor${cmp.outro ? ' ped-outro' : ''}`}>
+                        {l.fornecedores.length === 0 ? <span className="muted">sem compra registrada</span> : (
+                          <ul className="ped-forns">
+                            {l.fornecedores.slice(0, 5).map(f => { const best = varios && cmp.melhor?.id === f.id; return (
+                              <li key={f.id} className={[best ? 'ped-best' : '', f.antigo ? 'ped-antigo' : ''].join(' ').trim() || undefined} title={f.nome + (f.media_12m !== null && f.compras_12m > 1 ? ` · média dele em 12 meses: ${brl(f.media_12m)} (${int(f.compras_12m)} compras)` : '')}>
+                                <span className="ped-fn">{best && <span aria-label="mais viável">★ </span>}{curto(f.nome)}{String(f.id) === forn && <em> (este)</em>}</span>
+                                <span className="ped-fv">{brl(f.custo)}{f.margem !== null && <> · {int(Math.round(f.margem))}%</>} · {f.antigo ? `antigo, ${data(f.data)}` : data(f.data)}</span>
+                              </li>
+                            ) })}
+                            {l.fornecedores.length > 5 && <li className="muted">+{int(l.fornecedores.length - 5)} fornecedores</li>}
+                          </ul>
+                        )}
+                        {l.media_compra !== null && <small>Média de compra (12 meses): {brl(l.media_compra)}{l.media_margem !== null ? ` · margem ${int(Math.round(l.media_margem))}%` : ''}</small>}
+                        {cmp.outro && cmp.melhor ? <small className="ped-veredito" title={cmp.melhor.nome}>Mais viável: {curto(cmp.melhor.nome)} — {brl(cmp.economiaUn)} mais barato por un.</small>
+                          : cmp.melhor && varios ? <small className="ped-ok">Mais viável: {String(cmp.melhor.id) === forn ? 'este fornecedor' : curto(cmp.melhor.nome)}</small> : null}
+                        {l.sem_preco.length > 0 && <small className="muted" title={l.sem_preco.map(x => x.nome).join('\n')}>Também cadastrado: {l.sem_preco.map(x => curto(x.nome)).join(', ')} (sem compra)</small>}
                       </td>
                       <td className="r">{qtd ? brl(qtd * custo) : <span className="muted">—</span>}</td>
                       <td className="r">{dura === null ? <span className="muted">—</span> : `${int(dura)} dias`}</td>
