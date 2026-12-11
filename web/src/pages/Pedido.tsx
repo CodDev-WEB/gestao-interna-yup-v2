@@ -33,6 +33,17 @@ const din = (v: number | null) => (v === null ? '' : v.toFixed(2).replace('.', '
 const qtdDe = (l: Linha) => { const q = num(l.qtd); return q > 0 ? q : 0 }
 const custoDe = (l: Linha) => { const c = num(l.custoTxt); return c >= 0 ? c : (l.custo ?? 0) }
 const ORIGEM: Record<string, string> = { fornecedor: 'comprado dele', ultima_compra: 'de outro fornecedor', cadastro: 'custo do cadastro' }
+// O que significa cada coluna da tabela de itens (aparece embaixo, como legenda).
+const LEGENDA: [string, string][] = [
+  ['Produto', 'Nome do item no sistema. Embaixo: a classe (A = itens que somam 80% do faturamento do último ano; B = os próximos 15%; C = o restante), o código do item no fornecedor, a embalagem e o código de barras.'],
+  ['Estoque', 'Quantidade na loja hoje. Fica em vermelho quando está zerado ou negativo.'],
+  ['Venda/dia', 'Média vendida por dia nos últimos 90 dias. "irregular": a venda varia muito de um dia para outro; confira a quantidade antes de pedir.'],
+  ['Sugestão', 'Quanto comprar para levar o estoque até o máximo da classe, quando o item chegou ao ponto de pedido (a mesma conta de Compras sugeridas). Clique no número para usá-lo na quantidade. "—": ainda não precisa comprar.'],
+  ['Quantidade', 'Quanto você vai pedir. Só os itens com quantidade entram no total, no Excel/PDF e no texto copiado.'],
+  ['Custo unit.', 'Preço por unidade. Vem da última compra com este fornecedor ("comprado dele em…"); se nunca comprou dele, da última compra com outro ("de outro fornecedor"); sem compra, do cadastro. Pode ser alterado. "margem": quanto do preço de venda da tabela sobra depois do custo.'],
+  ['Total', 'Quantidade × custo unitário.'],
+  ['Dura', 'Quantos dias o estoque de hoje mais a quantidade pedida aguentam no ritmo da venda por dia. "—": o item não teve venda nos últimos 90 dias.'],
+]
 const lerRascunho = (): Rascunho | null => { try { const r = JSON.parse(localStorage.getItem(CHAVE) ?? 'null'); return r && Array.isArray(r.itens) ? r : null } catch { return null } }
 
 async function copiarTexto(t: string) {
@@ -253,8 +264,13 @@ export default function Pedido() {
           <label className="ped-obs">Observação do pedido
             <textarea className="input" rows={2} value={obs} onChange={e => setObs(e.target.value)} placeholder="Ex.: prazo de pagamento, entrega, condição combinada" />
           </label>
-          <p className="hint">"Dura" é quantos dias o estoque de hoje mais o pedido aguentam no ritmo de venda dos últimos 90 dias. A sugestão leva o estoque até o máximo da classe do item (a mesma de Compras sugeridas).</p>
           <button type="button" className="btn secondary small" onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Buscar item para o pedido"]')?.focus()} data-exportar="nao"><Plus size={14} aria-hidden />Adicionar mais itens</button>
+          <div className="ped-legenda" data-exportar="nao">
+            <h3>Legenda</h3>
+            <dl>
+              {LEGENDA.map(([t, d]) => <div key={t}><dt>{t}</dt><dd>{d}</dd></div>)}
+            </dl>
+          </div>
         </section>
       )}
     </>
