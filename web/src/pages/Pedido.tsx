@@ -170,9 +170,10 @@ export default function Pedido() {
     qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
     dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
     margem: margemDe(l, custoDe(l)), ...(() => { const c = comparar(l, forn); return {
-      outros: l.fornecedores.filter(f => String(f.id) !== forn).map(f => `${f.nome}: ${brl(f.custo)}${f.margem !== null ? ` (${int(Math.round(f.margem))}%)` : ''} em ${data(f.data)}${f.antigo ? ' (antigo)' : ''}`).join('; '),
+      outros: l.fornecedores.filter(f => String(f.id) !== forn).map(f => `${curto(f.nome)}: ${brl(f.custo)}${f.margem !== null ? ` (${int(Math.round(f.margem))}%)` : ''} em ${data(f.data)}${f.antigo ? ' (antigo)' : ''}`).join('; '),
       media_compra: l.media_compra,
-      melhor_forn: c.melhor ? (c.outro ? c.melhor.nome : forn ? 'Este fornecedor' : c.melhor.nome) : '', melhor_custo: c.outro && c.melhor ? c.melhor.custo : null,
+      // Quem tem o menor preço recente: este fornecedor, outro mais barato, ou outro com o mesmo preço.
+      melhor_forn: !c.melhor ? '' : String(c.melhor.id) === forn ? 'Este fornecedor' : c.outro ? curto(c.melhor.nome) : `${curto(c.melhor.nome)} (mesmo preço)`, melhor_custo: c.outro && c.melhor ? c.melhor.custo : null,
       melhor_margem: c.outro && c.melhor ? c.melhor.margem : null, economia: c.outro ? Math.round(c.economiaUn * qtdDe(l) * 100) / 100 : null } })(),
   })), [ordenadas, forn])
   useEffect(() => registrarExportacaoCompleta('pedido', async () => ({

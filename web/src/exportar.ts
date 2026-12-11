@@ -80,7 +80,13 @@ export async function baixarExcel(doc: Documento) {
       const z = FMT_EXCEL[c.tipo]; if (!z) return
       for (let r = inicio; r < aoa.length; r++) { const ref = XLSX.utils.encode_cell({ r, c: ci }); if (ws[ref] && ws[ref].t !== 's') ws[ref].z = z }
     })
-    ws['!cols'] = s.colunas.map(c => ({ wch: Math.min(60, Math.max(c.titulo.length + 2, c.tipo === 'texto' ? 28 : 14)) }))
+    // Largura de cada coluna conforme o conteúdo (o título e os valores, sem casos fora da curva), entre 8 e 60 caracteres.
+    ws['!cols'] = s.colunas.map((c, ci) => {
+      const tams = aoa.slice(inicio).map(r => { const v = r[ci]; return v instanceof Date ? 10 : typeof v === 'number' ? (FMT_EXCEL[c.tipo]?.includes('R$') ? 14 : 10) : String(v ?? '').length }).sort((a, b) => a - b)
+      const p90 = tams.length ? tams[Math.min(tams.length - 1, Math.floor(tams.length * 0.9))] : 0
+      const titulo = Math.max(...c.titulo.split(/\s+/).map(w => w.length), Math.min(c.titulo.length, 18))
+      return { wch: Math.min(60, Math.max(8, titulo + 2, p90 + 2)) }
+    })
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: inicio - 1, c: 0 }, e: { r: Math.max(inicio - 1, aoa.length - 1 - (s.totais ? 1 : 0)), c: Math.max(0, s.colunas.length - 1) } }) }
     let nome = (s.nome || 'Dados').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31).trim() || 'Dados'
     for (let i = 2; usados.has(nome); i++) nome = `${nome.slice(0, 28)} ${i}`
@@ -115,6 +121,61 @@ async function logoDataUrl(): Promise<{ url: string; w: number; h: number } | nu
 }
 
 const numerica = (c: Coluna) => c.direita || (c.tipo !== 'texto' && c.tipo !== 'data')
+
+type Medidor = { setFont: (f: string, s: string) => unknown; setFontSize: (n: number) => unknown; getTextWidth: (t: string) => number }
+const PAD = 11 // espaço interno da célula (5 + 5) e uma folga
+/** Largura de cada coluna da tabela no PDF.
+ *  mínimo: a maior palavra da coluna (e do título), para nenhuma palavra quebrar no meio; números e datas, o valor inteiro.
+ *  ideal: o tamanho natural do texto (a linha mais longa, sem contar casos fora da curva).
+ *  Cabe o ideal: usa o ideal e espalha a sobra pelas colunas de texto. Cabe só o mínimo: reparte o espaço entre o mínimo
+ *  e o ideal. Nem o mínimo cabe: diminui a fonte (até 5,6) e, se ainda faltar, reduz tudo na proporção. */
+function largurasColunas(pdf: Medidor, colunas: Coluna[], corpo: string[][], pe: string[] | undefined, util: number, tam0: number) {
+  const medir = (t: string, negrito = false) => { pdf.setFont('helvetica', negrito ? 'bold' : 'normal'); return pdf.getTextWidth(t) }
+  const p90 = (xs: number[]) => { if (!xs.length) return 0; const o = [...xs].sort((a, b) => a - b); return o[Math.min(o.length - 1, Math.floor(o.length * 0.9))] }
+  // Amostra (tabelas enormes): o suficiente para medir sem travar.
+  const linhas = corpo.length > 1500 ? corpo.filter((_, k) => k % Math.ceil(corpo.length / 1500) === 0) : corpo
+  const calc = (tam: number) => {
+    pdf.setFontSize(tam)
+    const min: number[] = [], ideal: number[] = []
+    colunas.forEach((c, i) => {
+      const titulo = limpo(c.titulo)
+      const palavraTitulo = Math.max(0, ...titulo.split(/\s+/).map(w => medir(w, true)))
+      const textos = [...linhas.map(r => r[i] ?? ''), ...(pe ? [pe[i] ?? ''] : [])].filter(t => t && t !== '—')
+      if (numerica(c) || c.tipo === 'data') {
+        // O valor principal nunca quebra; o texto de apoio (2ª linha) pode quebrar.
+        const valor = Math.max(0, ...textos.map(t => medir(t.split('\n')[0], true)))
+        const apoio = p90(textos.map(t => Math.max(0, ...t.split('\n').slice(1).map(x => medir(x)))))
+        min.push(Math.max(palavraTitulo, Math.min(valor, util / 3)) + PAD)
+        ideal.push(Math.max(palavraTitulo, valor, Math.min(apoio, 110), Math.min(medir(titulo, true), 90)) + PAD)
+      } else {
+        const palavra = Math.max(0, ...textos.map(t => Math.max(0, ...t.split(/\s+/).map(w => medir(w)))))
+        const linhaLonga = p90(textos.map(t => Math.max(0, ...t.split('\n').map(x => medir(x)))))
+        min.push(Math.max(palavraTitulo, Math.min(palavra, util * 0.22)) + PAD)
+        ideal.push(Math.max(palavraTitulo, Math.min(linhaLonga, util * 0.42), Math.min(medir(titulo, true), 110)) + PAD)
+      }
+    })
+    return { min, ideal: ideal.map((x, i) => Math.max(x, min[i])) }
+  }
+  const soma = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+  let tam = tam0, m = calc(tam)
+  while (soma(m.min) > util && tam > 5.6) { tam = Math.round((tam - 0.4) * 10) / 10; m = calc(tam) }
+  const { min, ideal } = m
+  let larguras: number[]
+  if (soma(ideal) <= util) {
+    // Sobra espaço: vai para as colunas de texto (descrição, nomes), na proporção do tamanho delas.
+    const sobra = util - soma(ideal)
+    const texto = colunas.map((c, i) => (!numerica(c) && c.tipo !== 'data' ? ideal[i] : 0)), st = soma(texto)
+    larguras = ideal.map((x, i) => x + (st ? sobra * texto[i] / st : sobra / ideal.length))
+  } else if (soma(min) <= util) {
+    const falta = util - soma(min), folga = ideal.map((x, i) => x - min[i]), sf = soma(folga)
+    larguras = min.map((x, i) => x + (sf ? falta * folga[i] / sf : 0))
+  } else {
+    const k = util / soma(min)
+    larguras = min.map(x => x * k)
+  }
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(tam)
+  return { larguras, fonte: tam }
+}
 
 export async function baixarPdf(doc: Documento) {
   const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logoDataUrl()])
@@ -220,19 +281,7 @@ export async function baixarPdf(doc: Documento) {
     const apoio = new Map<object, string[]>()
     const corpo = s.linhas.map(l => s.colunas.map(c => celula(l, c)))
     const pe = s.totais ? [s.colunas.map((c, i) => s.totais![c.chave] !== undefined && s.totais![c.chave] !== null && s.totais![c.chave] !== '' ? limpo(textoCelula(s.totais![c.chave], c.tipo)) : i === 0 ? 'Total' : '')] : undefined
-    // Números nunca quebram no meio: a coluna tem no mínimo a largura do maior valor (e do total).
-    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(tam)
-    pdf.setFont('helvetica', 'bold')
-    const palavra = s.colunas.map(c => Math.max(0, ...limpo(c.titulo).split(/\s+/).map(w => pdf.getTextWidth(w))) + 11)
-    const minimo = s.colunas.map((c, ci) => {
-      if (!numerica(c) && c.tipo !== 'data') return palavra[ci]
-      const textos = [...corpo.map(r => r[ci]), ...(pe ? [pe[0][ci]] : [])].flatMap(t => t.split('\n')[0] ? [t.split('\n')[0]] : [])
-      pdf.setFont('helvetica', 'bold')
-      const w = Math.max(0, ...textos.map(t => pdf.getTextWidth(t)))
-      return Math.max(palavra[ci], Math.min(w + 11, util / 3))
-    })
-    // Largura fixa para colunas numéricas com apoio só quando elas cabem (muitas delas empurrariam a última para fora da página).
-    const cabeFixa = s.colunas.reduce((a, c, i) => a + (numerica(c) && c.sub && comApoio(c) ? Math.max(minimo[i] ?? 0, 96) : 0), 0) <= util * 0.65
+    const { larguras, fonte: tamFinal } = largurasColunas(pdf, s.colunas, corpo, pe?.[0], util, tam)
     tituloSecao(s.nome, `${s.linhas.length.toLocaleString('pt-BR')} ${s.linhas.length === 1 ? 'linha' : 'linhas'}`)
     autoTable(pdf, {
       startY: y,
@@ -243,14 +292,13 @@ export async function baixarPdf(doc: Documento) {
       showHead: 'everyPage',
       theme: 'plain',
       rowPageBreak: 'avoid',
-      styles: { font: 'helvetica', fontSize: tam, cellPadding: { top: 4.5, bottom: 4.5, left: 5, right: 5 }, overflow: 'linebreak', valign: 'middle', textColor: cor(COR.tinta), lineColor: cor(COR.linha) },
-      headStyles: { fillColor: cor(COR.cabecalho), textColor: 255, fontStyle: 'bold', fontSize: tam, valign: 'bottom' },
+      styles: { font: 'helvetica', fontSize: tamFinal, cellPadding: { top: 4.5, bottom: 4.5, left: 5, right: 5 }, overflow: 'linebreak', valign: 'middle', textColor: cor(COR.tinta), lineColor: cor(COR.linha) },
+      headStyles: { fillColor: cor(COR.cabecalho), textColor: 255, fontStyle: 'bold', fontSize: tamFinal, valign: 'bottom' },
       footStyles: { fillColor: cor(COR.fundo), textColor: cor(COR.tinta), fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [250, 250, 251] },
       bodyStyles: { lineWidth: { bottom: 0.4 } },
-      // Coluna numérica com texto de apoio longo (fornecedor, data) tem largura fixa: o apoio quebra em linhas e não
-      // rouba o espaço da descrição do produto.
-      columnStyles: Object.fromEntries(s.colunas.map((c, i) => [i, { halign: numerica(c) ? 'right' : 'left', ...(numerica(c) && c.sub && comApoio(c) && cabeFixa ? { cellWidth: Math.max(minimo[i] ?? 0, 96) } : { minCellWidth: c === primeiraTexto ? Math.max(minimo[i] ?? 0, Math.min(150, util * 0.16)) : minimo[i] }) }])),
+      // Larguras calculadas para a página: nenhuma palavra quebra no meio (quando cabe) e o espaço vai para quem tem texto.
+      columnStyles: Object.fromEntries(s.colunas.map((c, i) => [i, { halign: numerica(c) ? 'right' : 'left', cellWidth: larguras[i] }])),
       didParseCell: d => { if (numerica(s.colunas[d.column.index])) d.cell.styles.halign = 'right' },
       // Texto de apoio (2ª linha da célula) em cinza e menor: o autoTable desenha fundo e filete, e o texto vem depois.
       willDrawCell: d => {
@@ -266,11 +314,11 @@ export async function baixarPdf(doc: Documento) {
         const direita = d.cell.styles.halign === 'right'
         const xx = direita ? d.cell.x + d.cell.width - 5 : d.cell.x + 5
         const opc = { align: direita ? 'right' as const : 'left' as const }
-        const lh = tam * 1.15, lh2 = (tam - 1) * 1.15
-        let yy = d.cell.y + (d.cell.height - (principal.length * lh + resto.length * lh2)) / 2 + tam * 0.82
-        fonte('normal', tam, COR.tinta); pdf.text(principal, xx, yy, opc); yy += principal.length * lh
-        fonte('normal', tam - 1, COR.cinza); pdf.text(resto, xx, yy - 0.5, opc)
-        fonte('normal', tam, COR.tinta)
+        const lh = tamFinal * 1.15, lh2 = (tamFinal - 1) * 1.15
+        let yy = d.cell.y + (d.cell.height - (principal.length * lh + resto.length * lh2)) / 2 + tamFinal * 0.82
+        fonte('normal', tamFinal, COR.tinta); pdf.text(principal, xx, yy, opc); yy += principal.length * lh
+        fonte('normal', tamFinal - 1, COR.cinza); pdf.text(resto, xx, yy - 0.5, opc)
+        fonte('normal', tamFinal, COR.tinta)
       },
       margin: { left: MARGEM, right: MARGEM, top: topoPaginas, bottom: rodape },
     })
