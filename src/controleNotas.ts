@@ -4,6 +4,10 @@
 //  - Saída: vendas da loja (empresa 1) desde a data da entrada, em ordem (PEPS): cada venda abate a nota mais antiga
 //    do mesmo produto que ainda tem saldo. O estoque que já existia antes da nota não entra na conta.
 //  - Custo total = saída × custo da nota; venda total = valor líquido das vendas abatidas; lucro = venda − custo.
+//  - Tempo de prateleira: média dos dias entre a entrada da nota e cada venda que a abateu. Idade do saldo: dias desde a entrada.
+//  - Giro = saída ÷ estoque médio da nota ((entrada + saldo) ÷ 2); giro anual = giro × 365 ÷ dias desde a entrada.
+//  - Dura: (saldo de notas mais antigas do produto + saldo desta) ÷ ritmo do produto. Ritmo = média desde a entrada com
+//    peso que cresce até 30 dias, completada pela média dos últimos 90 dias. Pedir até = fim previsto − prazo de entrega (PRAZO_PEDIDO).
 //  - Parcelas (quando a nota tem): vendas acumuladas comparadas com o que vence, e previsão no ritmo atual.
 // As notas ficam na tabela controle_nota (uma linha por nota, com itens e parcelas em JSON).
 
@@ -27,6 +31,8 @@ async function lerNotas(db: Supabase): Promise<Nota[]> {
   }
 }
 
+/** Dias entre fazer o pedido e a mercadoria chegar (para o "pedir até"). */
+const PRAZO_PEDIDO = 7
 const r2 = (v: number) => Math.round(v * 100) / 100
 const dias = (a: string, b: string) => Math.round((new Date(`${b}T12:00:00Z`).getTime() - new Date(`${a}T12:00:00Z`).getTime()) / 86400_000)
 const soma = (d: string, n: number) => new Date(new Date(`${d}T12:00:00Z`).getTime() + n * 86400_000).toISOString().slice(0, 10)
@@ -41,9 +47,11 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
   const nota = NOTAS.find(n => n.chave === chave) ?? NOTAS[0]
   const ids = [...new Set(nota.itens.map(i => i.id).filter((x): x is number => x !== null))]
   // Todas as notas cadastradas com esses produtos entram no PEPS (uma venda abate a nota mais antiga primeiro).
-  const entradas = NOTAS.flatMap(n => n.itens.filter(i => i.id !== null && ids.includes(i.id)).map(i => ({ nota: n.chave, data: n.entrada, id: i.id as number, qtd: i.qtd, saida: 0, venda: 0, ultima: null as string | null })))
+  const entradas = NOTAS.flatMap(n => n.itens.filter(i => i.id !== null && ids.includes(i.id)).map(i => ({ nota: n.chave, data: n.entrada, id: i.id as number, qtd: i.qtd, saida: 0, venda: 0, somaDias: 0, ultima: null as string | null })))
     .sort((a, b) => a.data.localeCompare(b.data))
-  const desde = entradas.reduce((m, e) => (e.data < m ? e.data : m), nota.entrada)
+  // Vendas desde a nota mais antiga do produto, ou dos últimos 90 dias se for antes (ritmo para prever a duração).
+  const ini90 = soma(hoje, -89)
+  const desde = entradas.reduce((m, e) => (e.data < m ? e.data : m), nota.entrada < ini90 ? nota.entrada : ini90)
   const [vendas, precos, produtos] = ids.length ? await Promise.all([
     db.selectAll<{ data: string; idmercadoriavariacao: number; qtd: number; valtotalliquido: number }>('vw_venda_item', `idempresa=eq.1&idmercadoriavariacao=in.(${ids.join(',')})&data=gte.${desde}&data=lte.${hoje}&select=data,idmercadoriavariacao,qtd,valtotalliquido&order=data.asc,iddocumento.asc,idsequencia.asc`),
     db.selectAll<{ _idmercadoriavariacao: number; valpreco: number | null; flaginativo: string | null }>('erp_mercadoria_tabela_preco', `_idempresa=eq.1&_idmercadoriavariacao=in.(${ids.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,valpreco,flaginativo&order=_idtabela.asc`),
@@ -51,14 +59,19 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
   ]) : [[], [], []]
 
   // PEPS: cada venda (positiva) vai para a entrada mais antiga do produto, já feita até a data da venda, com saldo.
+  const v90 = new Map<number, number>(), vDesde = new Map<number, number>(), ultimaProd = new Map<number, string>()
   for (const v of vendas) {
-    let q = Number(v.qtd); if (!(q > 0)) continue
+    const idv = Number(v.idmercadoriavariacao), qv = Number(v.qtd)
+    if (v.data >= ini90) v90.set(idv, (v90.get(idv) ?? 0) + qv)
+    if (v.data >= nota.entrada) vDesde.set(idv, (vDesde.get(idv) ?? 0) + qv)
+    if (qv > 0) ultimaProd.set(idv, v.data)
+    let q = qv; if (!(q > 0)) continue
     const unit = Number(v.valtotalliquido) / q
     for (const e of entradas) {
       if (q <= 0) break
       if (e.id !== Number(v.idmercadoriavariacao) || e.data > v.data || e.saida >= e.qtd) continue
       const t = Math.min(q, e.qtd - e.saida)
-      e.saida += t; e.venda += t * unit; e.ultima = v.data; q -= t
+      e.saida += t; e.venda += t * unit; e.somaDias += t * dias(e.data, v.data); e.ultima = v.data; q -= t
     }
   }
   const preco = new Map<number, number>()
@@ -70,6 +83,16 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
     const e = i.id === null ? null : entradas.find(x => x.nota === nota.chave && x.id === i.id) ?? null
     const saida = e?.saida ?? 0, venda = r2(e?.venda ?? 0), custoSaida = r2(saida * i.custo), saldo = i.qtd - saida
     const vd = saida / decorridos
+    // Ritmo do produto (todas as vendas, não só as que abateram esta nota): 90 dias para prever; desde a entrada para comparar.
+    const vd90 = i.id ? Math.max(0, v90.get(i.id) ?? 0) / 90 : 0, vdDesde = i.id ? Math.max(0, vDesde.get(i.id) ?? 0) / decorridos : 0
+    // Poucos dias desde a entrada dizem pouco: o peso da média desde a entrada cresce até 30 dias; antes disso pesa a de 90 dias.
+    const peso = Math.min(decorridos, 30) / 30, ritmo = peso * vdDesde + (1 - peso) * vd90
+    // Notas mais antigas do mesmo produto saem antes: o saldo delas entra na frente desta.
+    const naFrente = i.id ? entradas.filter(x => x.id === i.id && x.nota !== nota.chave && x.data <= nota.entrada).reduce((a, x) => a + (x.qtd - x.saida), 0) : 0
+    const dura = saldo > 0 && ritmo > 0 ? Math.ceil((naFrente + saldo) / ritmo) : null
+    const estMedio = (i.qtd + saldo) / 2, giro = estMedio > 0 ? saida / estMedio : 0
+    const semVenda = i.id ? (ultimaProd.has(i.id) ? dias(ultimaProd.get(i.id)!, hoje) : null) : null
+    const situacao = saldo <= 0 ? 'vendido' : ritmo <= 0 ? 'sem_venda' : (dura ?? 0) <= 30 ? 'rapido' : (dura ?? 0) <= 90 ? 'normal' : (dura ?? 0) <= 180 ? 'lento' : 'encalhado'
     return {
       id: i.id, codigo_fornecedor: i.codigo_fornecedor ?? null, descricao: i.descricao, descricao_sistema: i.id ? prod.get(i.id)?.descricao ?? null : null, ean: i.ean ?? null,
       cadastrado: i.id !== null, entrada: i.qtd, saida, saldo, custo: i.custo, custo_entrada: r2(i.qtd * i.custo), custo_saida: custoSaida,
@@ -78,12 +101,27 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
       giro_pct: r2(saida * 100 / i.qtd), venda_dia: Math.round(vd * 1000) / 1000, acaba_em_dias: saldo > 0 && vd > 0 ? Math.ceil(saldo / vd) : null,
       ultima_venda: e?.ultima ?? null, estoque_loja: i.id ? Number(prod.get(i.id)?.estoque_atual ?? 0) : null,
       recomprar: saida, recomprar_valor: custoSaida,
+      prateleira_dias: e && e.saida > 0 ? Math.round(e.somaDias / e.saida) : null, idade_saldo_dias: saldo > 0 ? decorridos - 1 : null,
+      giro: r2(giro), giro_anual: r2(giro * 365 / decorridos), gira_a_cada_dias: giro > 0 ? Math.round(decorridos / giro) : null,
+      venda_dia_90: Math.round(vd90 * 1000) / 1000, venda_dia_desde: Math.round(vdDesde * 1000) / 1000, ritmo_dia: Math.round(ritmo * 1000) / 1000,
+      saldo_outras_notas: naFrente, dura_dias: dura, acaba_em: dura !== null ? soma(hoje, dura) : null,
+      pedir_ate: dura !== null ? soma(hoje, Math.max(0, dura - PRAZO_PEDIDO)) : null, nota_dura_dias: ritmo > 0 ? Math.round(i.qtd / ritmo) : null,
+      dias_sem_venda: semVenda, situacao,
     }
   })
 
   const t = (f: (x: typeof itens[number]) => number) => r2(itens.reduce((a, x) => a + f(x), 0))
   const custoEntrada = t(x => x.custo_entrada), custoSaida = t(x => x.custo_saida), venda = t(x => x.venda)
   const vendaDia = venda / decorridos
+  // Tempo de prateleira médio (ponderado pelas unidades vendidas) e quanto o saldo da nota dura no ritmo de cada produto.
+  const vendidos = itens.filter(x => x.prateleira_dias !== null)
+  const pesoV = vendidos.reduce((a, x) => a + x.saida, 0)
+  const custoSaldoDia = itens.reduce((a, x) => a + (x.saldo > 0 ? x.ritmo_dia * x.custo : 0), 0)
+  const custoSaldo = r2(custoEntrada - custoSaida)
+  const estMedioCusto = (custoEntrada + custoSaldo) / 2, giroNota = estMedioCusto > 0 ? custoSaida / estMedioCusto : 0
+  const duraNota = custoSaldo > 0 && custoSaldoDia > 0 ? Math.ceil(custoSaldo / custoSaldoDia) : null
+  const sit: Record<string, number> = {}
+  for (const x of itens) if (x.cadastrado) sit[x.situacao] = (sit[x.situacao] ?? 0) + 1
   let acum = 0
   const parcelas = (nota.parcelas ?? []).map((p, k) => {
     acum = r2(acum + p.valor)
@@ -96,9 +134,12 @@ export async function controleNota(db: Supabase, chave: string, hoje: string) {
     hoje, dias: decorridos, notas: listaNotas(NOTAS), itens, parcelas,
     total: {
       entrada: t(x => x.entrada), saida: t(x => x.saida), saldo: t(x => x.saldo), custo_entrada: custoEntrada, custo_saida: custoSaida,
-      custo_saldo: r2(custoEntrada - custoSaida), venda, lucro: r2(venda - custoSaida), margem: venda ? r2((venda - custoSaida) * 100 / venda) : null,
+      custo_saldo: custoSaldo, venda, lucro: r2(venda - custoSaida), margem: venda ? r2((venda - custoSaida) * 100 / venda) : null,
       giro_pct: custoEntrada ? r2(custoSaida * 100 / custoEntrada) : 0, venda_dia: r2(vendaDia), recomprar_valor: custoSaida,
       sem_cadastro: itens.filter(x => !x.cadastrado).length,
+      prateleira_dias: pesoV ? Math.round(vendidos.reduce((a, x) => a + (x.prateleira_dias ?? 0) * x.saida, 0) / pesoV) : null,
+      giro: r2(giroNota), giro_anual: r2(giroNota * 365 / decorridos), gira_a_cada_dias: giroNota > 0 ? Math.round(decorridos / giroNota) : null,
+      dura_dias: duraNota, acaba_em: duraNota !== null ? soma(hoje, duraNota) : null, situacoes: sit, prazo_pedido: PRAZO_PEDIDO,
     },
   }
 }
