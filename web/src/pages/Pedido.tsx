@@ -1,0 +1,235 @@
+// Sugestivo de pedido: escolhe o fornecedor, adiciona os itens (pela busca ou trazendo os do fornecedor), digita a
+// quantidade e vê custo, total e quanto o estoque vai durar. Exporta em Excel/PDF ou copia o texto do pedido.
+// O rascunho fica guardado neste navegador até limpar.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Boxes, ClipboardCopy, Package, Plus, Trash2, Wallet, Wand2, X } from 'lucide-react'
+import { api, useApi } from '../api'
+import { brl, data, dec, int } from '../format'
+import { registrarExportacaoCompleta } from '../exportar'
+import { ItemLink } from '../ProdutoPainel'
+import { ClasseTag } from '../gestao'
+import { Empty, ErrorState, Metric, PageHead } from '../ui'
+
+type ItemApi = {
+  id: number; descricao: string; codigobarras: string | null; secao: string | null; classe: string | null; estoque: number
+  venda_dia: number; ponto_pedido: number | null; estoque_maximo: number | null; sugestao: number; demanda_irregular: boolean
+  custo: number | null; custo_origem: 'fornecedor' | 'ultima_compra' | 'cadastro' | null; custo_fornecedor: number | null; compra_fornecedor: string | null
+  custo_ultima: number | null; ultima_compra: string | null; ultimo_fornecedor: string | null; preco_venda: number | null
+  codigo_fornecedor: string | null; embalagem: string | null; fator: number | null
+}
+type Linha = ItemApi & { qtd: string; custoTxt: string }
+type Achado = { idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; estoque_atual: number | string | null }
+type Forn = { idfornecedor: number; nome: string | null }
+type Rascunho = { forn: string; obs: string; itens: { id: number; qtd: string; custoTxt: string }[] }
+
+const CHAVE = 'yup.pedido.rascunho'
+const num = (v: string) => { const x = Number(v.replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return Number.isFinite(x) ? x : NaN }
+const din = (v: number | null) => (v === null ? '' : v.toFixed(2).replace('.', ','))
+const qtdDe = (l: Linha) => { const q = num(l.qtd); return q > 0 ? q : 0 }
+const custoDe = (l: Linha) => { const c = num(l.custoTxt); return c >= 0 ? c : (l.custo ?? 0) }
+const ORIGEM: Record<string, string> = { fornecedor: 'comprado dele', ultima_compra: 'de outro fornecedor', cadastro: 'custo do cadastro' }
+const lerRascunho = (): Rascunho | null => { try { const r = JSON.parse(localStorage.getItem(CHAVE) ?? 'null'); return r && Array.isArray(r.itens) ? r : null } catch { return null } }
+
+async function copiarTexto(t: string) {
+  try { await navigator.clipboard.writeText(t); return true } catch { /* tenta o jeito antigo */ }
+  try {
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'
+    document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok
+  } catch { return false }
+}
+
+export default function Pedido() {
+  const inicial = useRef(lerRascunho())
+  const [forn, setForn] = useState(inicial.current?.forn ?? '')
+  const [obs, setObs] = useState(inicial.current?.obs ?? '')
+  const [linhas, setLinhas] = useState<Linha[]>([])
+  const [carregando, setCarregando] = useState('')
+  const [erro, setErro] = useState('')
+  const [aviso, setAviso] = useState('')
+  const [q, setQ] = useState('')
+  const [achados, setAchados] = useState<Achado[]>([])
+  const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
+  const fornecedores = lista.data?.rows ?? []
+  const nomeForn = fornecedores.find(f => String(f.idfornecedor) === forn)?.nome ?? (forn ? `Fornecedor ${forn}` : '')
+
+  const buscarItens = (params: string) => api<{ itens: ItemApi[] }>(`dash/pedido-itens?${params}${forn ? `&fornecedor=${forn}` : ''}`).then(r => r.itens)
+  // Junta itens novos à lista; os que já estão mantêm a quantidade digitada.
+  const juntar = (novos: ItemApi[], qtdPadrao: (i: ItemApi) => string) => setLinhas(ls => {
+    const tem = new Set(ls.map(l => l.id))
+    return [...ls, ...novos.filter(i => !tem.has(i.id)).map(i => ({ ...i, qtd: qtdPadrao(i), custoTxt: din(i.custo) }))]
+  })
+  const sugestaoTxt = (i: ItemApi) => (i.sugestao > 0 ? String(Math.ceil(i.sugestao)) : '')
+
+  // Abre o rascunho guardado: busca de novo os dados dos itens (estoque e custo de hoje) e mantém o que foi digitado.
+  useEffect(() => {
+    const r = inicial.current
+    if (!r?.itens.length) return
+    setCarregando('Abrindo o pedido guardado…')
+    api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${r.itens.map(i => i.id).join(',')}${r.forn ? `&fornecedor=${r.forn}` : ''}`)
+      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(r.itens.filter(x => por.has(x.id)).map(x => ({ ...por.get(x.id)!, qtd: x.qtd, custoTxt: x.custoTxt }))) })
+      .catch(e => setErro(e.message)).finally(() => setCarregando(''))
+  }, [])
+
+  // Guarda o rascunho neste navegador.
+  useEffect(() => {
+    try { localStorage.setItem(CHAVE, JSON.stringify({ forn, obs, itens: linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt })) } satisfies Rascunho)) } catch { /* sem storage */ }
+  }, [forn, obs, linhas])
+
+  // Busca de produto (nome, código ou código de barras).
+  useEffect(() => {
+    const t = q.trim()
+    if (t.length < 2) { setAchados([]); return }
+    const h = setTimeout(() => { api<{ rows: Achado[] }>(`dash/produtos?busca=${encodeURIComponent(t)}&limit=8&offset=0`).then(r => setAchados(r.rows)).catch(() => setAchados([])) }, 300)
+    return () => clearTimeout(h)
+  }, [q])
+
+  const adicionar = (a: Achado) => {
+    setQ(''); setAchados([]); setErro('')
+    if (linhas.some(l => l.id === a.idmercadoriavariacao)) { setAviso('Esse item já está no pedido.'); return }
+    setCarregando('Buscando o item…')
+    buscarItens(`ids=${a.idmercadoriavariacao}`).then(n => juntar(n, sugestaoTxt)).catch(e => setErro(e.message)).finally(() => setCarregando(''))
+  }
+  const trazer = (modo: 'sugestao' | 'todos') => {
+    setErro(''); setAviso(''); setCarregando(modo === 'sugestao' ? 'Buscando os itens que precisam de compra…' : 'Buscando os itens comprados deste fornecedor…')
+    buscarItens(`trazer=${modo}`).then(n => {
+      const antes = linhas.length
+      juntar(n, sugestaoTxt)
+      setAviso(n.length ? `${int(n.length)} itens encontrados${antes ? ' (os que já estavam no pedido ficaram como estavam)' : ''}.` : modo === 'sugestao' ? 'Nenhum item deste fornecedor chegou ao ponto de pedido.' : 'Nenhuma compra deste fornecedor nos últimos 12 meses.')
+    }).catch(e => setErro(e.message)).finally(() => setCarregando(''))
+  }
+  // Trocar o fornecedor refaz custo e código do fornecedor dos itens que já estão no pedido.
+  const trocarForn = (f: string) => {
+    setForn(f); setAviso(''); setErro('')
+    if (!linhas.length) return
+    setCarregando('Atualizando custos para o fornecedor…')
+    api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${linhas.map(l => l.id).join(',')}${f ? `&fornecedor=${f}` : ''}`)
+      .then(({ itens }) => { const por = new Map(itens.map(i => [i.id, i])); setLinhas(ls => ls.map(l => por.has(l.id) ? { ...por.get(l.id)!, qtd: l.qtd, custoTxt: din(por.get(l.id)!.custo) } : l)) })
+      .catch(e => setErro(e.message)).finally(() => setCarregando(''))
+  }
+  const muda = (id: number, campo: 'qtd' | 'custoTxt', v: string) => setLinhas(ls => ls.map(l => (l.id === id ? { ...l, [campo]: v } : l)))
+  const remover = (id: number) => setLinhas(ls => ls.filter(l => l.id !== id))
+  const limpar = () => { if (!linhas.length || confirm('Limpar o pedido inteiro?')) { setLinhas([]); setObs(''); setAviso('') } }
+
+  const comQtd = linhas.filter(l => qtdDe(l) > 0)
+  const total = comQtd.reduce((a, l) => a + qtdDe(l) * custoDe(l), 0)
+  const unidades = comQtd.reduce((a, l) => a + qtdDe(l), 0)
+  const semCusto = comQtd.filter(l => !(custoDe(l) > 0)).length
+  const venda = comQtd.reduce((a, l) => a + qtdDe(l) * (l.preco_venda ?? 0), 0)
+  const hoje = new Date().toLocaleDateString('pt-BR')
+
+  // Exportar (Excel/PDF): só os itens com quantidade, com as colunas do pedido.
+  const exportar = useMemo(() => comQtd.map(l => ({
+    codigo: String(l.id), cod_forn: l.codigo_fornecedor ?? '', ean: l.codigobarras ?? '', descricao: l.descricao, embalagem: l.embalagem ?? '',
+    qtd: qtdDe(l), custo: custoDe(l) || null, total: custoDe(l) ? Math.round(qtdDe(l) * custoDe(l) * 100) / 100 : null, estoque: l.estoque, venda_dia: l.venda_dia,
+    dura: l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtdDe(l)) / l.venda_dia) : null,
+  })), [comQtd])
+  useEffect(() => registrarExportacaoCompleta('pedido', async () => ({
+    colunas: [
+      { chave: 'codigo', titulo: 'Código', tipo: 'texto' }, { chave: 'cod_forn', titulo: 'Cód. fornecedor', tipo: 'texto' }, { chave: 'ean', titulo: 'Código de barras', tipo: 'texto' },
+      { chave: 'descricao', titulo: 'Produto', tipo: 'texto' }, { chave: 'embalagem', titulo: 'Embalagem', tipo: 'texto' }, { chave: 'qtd', titulo: 'Quantidade', tipo: 'numero' },
+      { chave: 'custo', titulo: 'Custo unit.', tipo: 'moeda' }, { chave: 'total', titulo: 'Total', tipo: 'moeda' }, { chave: 'estoque', titulo: 'Estoque hoje', tipo: 'numero' },
+      { chave: 'venda_dia', titulo: 'Venda por dia', tipo: 'numero' }, { chave: 'dura', titulo: 'Dura (dias) com o pedido', tipo: 'inteiro' },
+    ],
+    linhas: exportar,
+  })), [exportar])
+
+  const copiar = async () => {
+    const t = [
+      `*Pedido${nomeForn ? ` — ${nomeForn}` : ''}*`, `Data: ${hoje}`, '',
+      ...comQtd.map(l => `${dec(qtdDe(l))} ${l.embalagem?.toLowerCase() === 'unid' || !l.embalagem ? 'un.' : l.embalagem} — ${l.descricao}${l.codigo_fornecedor ? ` (cód. ${l.codigo_fornecedor.replace(/^0+/, '')})` : ''}${l.codigobarras ? ` · EAN ${l.codigobarras}` : ''}`),
+      '', `Itens: ${int(comQtd.length)} · Unidades: ${dec(unidades)}`, `Total estimado: ${brl(total)}`, ...(obs.trim() ? ['', `Obs.: ${obs.trim()}`] : []),
+    ].join('\n')
+    setAviso(await copiarTexto(t) ? 'Pedido copiado. É só colar no WhatsApp ou no e-mail do fornecedor.' : 'Não deu para copiar neste navegador.')
+  }
+
+  return (
+    <>
+      <PageHead section="COMPRAS" title="Sugestivo de pedido">
+        Escolha o fornecedor, adicione os itens e digite a quantidade. O custo vem da última compra com esse fornecedor (ou da última compra, ou do cadastro) e pode ser alterado. O pedido fica guardado neste navegador até você limpar.
+      </PageHead>
+
+      <section className="panel section" aria-labelledby="ped-forn" data-exportar-titulo={nomeForn || undefined}>
+        <h2 id="ped-forn" className="sr-only">Fornecedor e itens</h2>
+        <div className="controls" data-exportar="nao">
+          <label className="pager-size">Fornecedor
+            <select className="select" value={forn} onChange={e => trocarForn(e.target.value)} aria-label="Fornecedor">
+              <option value="">Sem fornecedor definido</option>
+              {forn && !fornecedores.some(f => String(f.idfornecedor) === forn) && <option value={forn}>Fornecedor {forn}</option>}
+              {fornecedores.map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome || `Pessoa ${f.idfornecedor}`}</option>)}
+            </select>
+          </label>
+          <button type="button" className="btn secondary small" disabled={!forn || !!carregando} onClick={() => trazer('sugestao')} title="Itens que chegaram ao ponto de pedido e cuja última compra foi com este fornecedor"><Wand2 size={15} aria-hidden />Trazer os que precisam de compra</button>
+          <button type="button" className="btn secondary small" disabled={!forn || !!carregando} onClick={() => trazer('todos')} title="Tudo o que foi comprado deste fornecedor nos últimos 12 meses"><Boxes size={15} aria-hidden />Trazer todos os itens dele</button>
+        </div>
+        <div className="nf-busca" data-exportar="nao">
+          <input className="input" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar item: nome, código ou código de barras" aria-label="Buscar item para o pedido" />
+          {achados.length > 0 && (
+            <ul className="nf-achados" role="listbox">
+              {achados.map(a => <li key={a.idmercadoriavariacao}><button type="button" onClick={() => adicionar(a)}><b>{a.idmercadoriavariacao}</b> {a.descricao}<small>estoque {dec(a.estoque_atual ?? 0)}</small></button></li>)}
+            </ul>
+          )}
+        </div>
+        {carregando && <p className="hint" role="status">{carregando}</p>}
+        {aviso && <p className="hint" role="status">{aviso}</p>}
+        {erro && <ErrorState message={erro} />}
+      </section>
+
+      {linhas.length > 0 && (
+        <div className="metrics">
+          <Metric icon={<Package size={16} />} label="Itens com quantidade" value={int(comQtd.length)} detail={`${int(linhas.length)} na lista`} />
+          <Metric icon={<Boxes size={16} />} tone="purple" label="Unidades" value={dec(unidades)} />
+          <Metric icon={<Wallet size={16} />} tone="green" label="Total do pedido (custo)" value={brl(total)} detail={semCusto ? `${int(semCusto)} itens sem custo` : venda > 0 ? `vende por ${brl(venda)} na tabela` : undefined} />
+        </div>
+      )}
+
+      {linhas.length === 0 ? (!carregando && <Empty>Nenhum item no pedido ainda. Escolha o fornecedor e use "Trazer os que precisam de compra", ou busque um item acima.</Empty>) : (
+        <section className="panel section" aria-labelledby="ped-itens">
+          <div className="group-title">
+            <h2 id="ped-itens">Itens do pedido</h2>
+            <div className="cn-acoes" data-exportar="nao">
+              <button type="button" className="btn secondary small" onClick={() => setLinhas(ls => ls.map(l => ({ ...l, qtd: sugestaoTxt(l) || l.qtd })))}><Wand2 size={14} aria-hidden />Usar a sugestão em todos</button>
+              <button type="button" className="btn secondary small" onClick={() => setLinhas(ls => ls.filter(l => qtdDe(l) > 0))}><X size={14} aria-hidden />Tirar os sem quantidade</button>
+              <button type="button" className="btn secondary small" onClick={copiar} disabled={!comQtd.length}><ClipboardCopy size={14} aria-hidden />Copiar pedido</button>
+              <button type="button" className="btn secondary small" onClick={limpar}><Trash2 size={14} aria-hidden />Limpar</button>
+            </div>
+          </div>
+          <div className="table-wrap" data-exportar-completo="pedido">
+            <table className="nf-tabela ped-tabela">
+              <caption className="sr-only">Itens do pedido</caption>
+              <thead><tr><th>Produto</th><th className="r">Estoque</th><th className="r">Venda/dia</th><th className="r">Sugestão</th><th className="r">Quantidade</th><th className="r">Custo unit.</th><th className="r">Total</th><th className="r">Dura</th><th><span className="sr-only">Remover</span></th></tr></thead>
+              <tbody>
+                {linhas.map(l => {
+                  const qtd = qtdDe(l), custo = custoDe(l), dura = l.venda_dia > 0 ? Math.round((Math.max(l.estoque, 0) + qtd) / l.venda_dia) : null
+                  const margem = l.preco_venda && custo > 0 ? (l.preco_venda - custo) * 100 / l.preco_venda : null
+                  return (
+                    <tr key={l.id}>
+                      <td>
+                        <ItemLink id={l.id}>{l.descricao}</ItemLink>
+                        <small>{[l.classe && <ClasseTag key="c" classe={l.classe} />, l.codigo_fornecedor && `cód. forn. ${l.codigo_fornecedor.replace(/^0+/, '')}`, l.embalagem && l.embalagem.toUpperCase() !== 'UNID' && `emb. ${l.embalagem}${l.fator && l.fator !== 1 ? ` c/ ${dec(l.fator)}` : ''}`, l.codigobarras].filter(Boolean).map((x, k) => <span key={k}>{k ? ' · ' : ''}{x}</span>)}</small>
+                      </td>
+                      <td className="r">{l.estoque <= 0 ? <span className="status-bad">{dec(l.estoque)}</span> : dec(l.estoque)}</td>
+                      <td className="r">{l.venda_dia > 0 ? dec(l.venda_dia) : <span className="muted">sem venda</span>}{l.demanda_irregular && <small>irregular</small>}</td>
+                      <td className="r">{l.sugestao > 0 ? <button type="button" className="vp-link" onClick={() => muda(l.id, 'qtd', sugestaoTxt(l))} title="Usar a sugestão">{int(l.sugestao)}</button> : <span className="muted">—</span>}</td>
+                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.qtd} onChange={e => muda(l.id, 'qtd', e.target.value)} aria-label={`Quantidade de ${l.descricao}`} placeholder="0" /></td>
+                      <td className="r"><input className="input nf-num" inputMode="decimal" value={l.custoTxt} onChange={e => muda(l.id, 'custoTxt', e.target.value)} aria-label={`Custo unitário de ${l.descricao}`} placeholder="0,00" />
+                        <small title={l.custo_origem === 'ultima_compra' && l.ultimo_fornecedor ? `Última compra: ${l.ultimo_fornecedor}` : undefined}>{l.custo_origem ? ORIGEM[l.custo_origem] : 'sem custo'}{l.custo_origem === 'fornecedor' && l.compra_fornecedor ? ` em ${data(l.compra_fornecedor)}` : ''}</small>{margem !== null && <small>margem {int(Math.round(margem))}%</small>}</td>
+                      <td className="r">{qtd ? brl(qtd * custo) : <span className="muted">—</span>}</td>
+                      <td className="r">{dura === null ? <span className="muted">—</span> : `${int(dura)} dias`}</td>
+                      <td><button type="button" className="icon-btn" onClick={() => remover(l.id)} aria-label={`Remover ${l.descricao}`}><Trash2 size={15} aria-hidden /></button></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+              <tfoot><tr><th>Total</th><th /><th /><th /><th className="r">{dec(unidades)}</th><th /><th className="r">{brl(total)}</th><th /><th /></tr></tfoot>
+            </table>
+          </div>
+          <label className="ped-obs">Observação do pedido
+            <textarea className="input" rows={2} value={obs} onChange={e => setObs(e.target.value)} placeholder="Ex.: prazo de pagamento, entrega, condição combinada" />
+          </label>
+          <p className="hint">"Dura" é quantos dias o estoque de hoje mais o pedido aguentam no ritmo de venda dos últimos 90 dias. A sugestão leva o estoque até o máximo da classe do item (a mesma de Compras sugeridas).</p>
+          <button type="button" className="btn secondary small" onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Buscar item para o pedido"]')?.focus()} data-exportar="nao"><Plus size={14} aria-hidden />Adicionar mais itens</button>
+        </section>
+      )}
+    </>
+  )
+}

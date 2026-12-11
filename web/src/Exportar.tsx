@@ -28,7 +28,7 @@ export function ExportarPagina({ titulo }: { titulo?: string }) {
     try { if (completa) secoes = await completarSecoes(lidas) }
     catch (e) { setAviso('Não deu para buscar a lista completa: ' + (e instanceof Error ? e.message : String(e))); setOcupado(''); return }
     const total = secoes.find(x => x.completa)
-    if (total) linhas.push(`${total.linhas.length.toLocaleString('pt-BR')} linhas: a lista completa deste filtro.`)
+    if (total) linhas.push(`Lista completa: ${total.linhas.length.toLocaleString('pt-BR')} linhas.`)
     const doc = { titulo: tituloDoc, subtitulo: linhas.join('\n'), secoes, arquivo: `${tituloDoc.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()} ${new Date().toISOString().slice(0, 10)}` }
     try { await (tipo === 'xlsx' ? baixarExcel(doc) : baixarPdf(doc)) }
     catch (e) { setAviso('Não deu para gerar o arquivo: ' + (e instanceof Error ? e.message : String(e))) }

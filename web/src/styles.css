@@ -1533,3 +1533,10 @@ td .vp-link { text-align: left; padding: 0; min-height: 0; font-size: inherit; }
 .nf-gerar { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 10px; }
 .nf-gerar .nf-num { width: 80px !important; }
 .nf-rodape { display: flex; gap: 10px; margin-top: 18px; }
+
+/* Sugestivo de pedido */
+.ped-tabela td:first-child { min-width: 260px; }
+.ped-tabela td:nth-child(6) { min-width: 150px; }
+.ped-tabela td small { display: block; }
+.ped-obs { display: grid; gap: 4px; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.ped-obs textarea { width: 100%; min-height: 60px; padding: 8px 10px; font: inherit; color: var(--ink, inherit); }

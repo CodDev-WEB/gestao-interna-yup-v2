@@ -13,6 +13,7 @@ import { fechamentoMes } from './fechamento'
 import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { controleEmpresa, controleNota, lerNota } from './controleNotas'
+import { pedidoItens } from './pedido'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
@@ -628,6 +629,9 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       return controleEmpresa(db, String(q.get('empresa') ?? ''), hojeBelem())
     case 'controle-nota-cadastro':
       return lerNota(db, String(q.get('nota') ?? ''))
+    // Sugestivo de pedido: dados dos itens escolhidos (ou dos itens de um fornecedor) para montar o pedido.
+    case 'pedido-itens':
+      return pedidoItens(db, q, hojeBelem())
 
     // Números por setor comercial para o mapa 3D da loja (venda, margem, estoque, parado, falta, validade).
     case 'mapa-loja': {
