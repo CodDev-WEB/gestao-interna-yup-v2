@@ -99,6 +99,7 @@ function RelatorioLivre() {
   const [config, setConfig] = useState('')
   const [modelos, setModelos] = useState<Modelo[]>(lerModelos)
   const setoresC = useApi<{ nome: string }[]>(def.filtros.includes('setor_comercial') ? 'dash/setores-comerciais' : null)
+  const forns = useApi<{ rows: { idfornecedor: number; nome: string | null }[] }>(def.filtros.includes('fornecedor') ? 'dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc' : null)
   const vend = useApi<{ vendedoras: { id: number; nome: string }[] }>(def.filtros.includes('vendedora') ? `dash/vendedoras?de=${mais(hoje(), -365)}&ate=${hoje()}` : null)
 
   const params = useMemo(() => ({ fonte, de: def.periodo ? de : null, ate: def.periodo ? ate : null, grupos, metricas, filtros, ordem: ordem || undefined, dir, limite: Number(limite) || 1000 }),
@@ -208,6 +209,7 @@ function RelatorioLivre() {
                 {f === 'setor_comercial' ? <select className="select" value={filtros.setor_comercial ?? ''} onChange={e => set({ f_setor_comercial: e.target.value })}><option value="">Todos</option>{(setoresC.data ?? []).map(x => <option key={x.nome}>{x.nome}</option>)}<option>Sem setor</option></select>
                   : f === 'setor' ? <select className="select" value={filtros.setor ?? ''} onChange={e => set({ f_setor: e.target.value })}><option value="">Todos</option>{SETORES.map(s => <option key={s}>{s}</option>)}</select>
                   : f === 'faixa' ? <select className="select" value={filtros.faixa ?? ''} onChange={e => set({ f_faixa: e.target.value })}><option value="">Todas</option>{FAIXAS.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>
+                  : f === 'fornecedor' ? <select className="select" value={filtros.fornecedor ?? ''} onChange={e => set({ f_fornecedor: e.target.value })}><option value="">Todos</option>{filtros.fornecedor && !(forns.data?.rows ?? []).some(x => String(x.idfornecedor) === filtros.fornecedor) && <option value={filtros.fornecedor}>Fornecedor {filtros.fornecedor}</option>}{(forns.data?.rows ?? []).map(x => <option key={x.idfornecedor} value={x.idfornecedor}>{x.nome || `Pessoa ${x.idfornecedor}`}</option>)}</select>
                   : f === 'vendedora' ? <select className="select" value={filtros.vendedora ?? ''} onChange={e => set({ f_vendedora: e.target.value })}><option value="">Todas</option>{(vend.data?.vendedoras ?? []).map(v => <option key={v.id} value={v.id}>{v.nome}</option>)}</select>
                   : <input className="input" inputMode={['empresa', 'cliente', 'fornecedor'].includes(f) ? 'numeric' : undefined} value={filtros[f] ?? ''} onChange={e => set({ [`f_${f}`]: ['empresa', 'cliente', 'fornecedor'].includes(f) ? e.target.value.replace(/\D/g, '') : e.target.value.slice(0, 60) })} placeholder={f === 'produto' ? 'ex.: dipirona ou 1234' : ''} />}
               </label>

@@ -13,7 +13,8 @@ type Preco = { idfornecedor: number; idmercadoriavariacao: number; descricao: st
 
 function Resumo() {
   const [busca, setBusca] = useParam('busca')
-  const t = useTableState('total_comprado')
+  // Ordem alfabética por padrão; o cabeçalho da tabela ainda ordena por valor, compras etc.
+  const t = useTableState('nome', 'asc')
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
   if (busca) qs.set('busca', busca)
   const { data: p, error, loading, reload } = useApi<Page<Forn>>(`dash/fornecedores?${qs}`)
@@ -43,8 +44,10 @@ function Precos() {
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
   if (min) qs.set('min', min); if (forn) qs.set('fornecedor', forn)
   const { data: p, error, loading, reload } = useApi<Page<Preco>>(`dash/precos?${qs}`)
+  const lista = useApi<Page<Forn>>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
+  const nomeForn = new Map((lista.data?.rows ?? []).map(f => [f.idfornecedor, f.nome || `Pessoa ${f.idfornecedor}`]))
   const cols: Col<Preco>[] = [
-    { key: 'descricao', label: 'Item', wrap: true, sort: true, tipo: 'texto', render: x => <><ItemLink id={x.idmercadoriavariacao}>{x.descricao || `Variação ${x.idmercadoriavariacao}`}</ItemLink><small>Fornecedor {x.idfornecedor} · {int(x.compras)} compras</small></> },
+    { key: 'descricao', label: 'Item', wrap: true, sort: true, tipo: 'texto', render: x => <><ItemLink id={x.idmercadoriavariacao}>{x.descricao || `Variação ${x.idmercadoriavariacao}`}</ItemLink><small>{nomeForn.get(x.idfornecedor) ?? `Fornecedor ${x.idfornecedor}`} · {int(x.compras)} compras</small></> },
     { key: 'penultimo', label: 'Penúltimo preço', right: true, sort: true, ordem: 'penultimo_preco', tipo: 'numero', render: x => brl(x.penultimo_preco) },
     { key: 'ultimo_preco', label: 'Último preço', right: true, sort: true, tipo: 'numero', render: x => brl(x.ultimo_preco) },
     { key: 'variacao_ultima_pct', label: 'Variação', right: true, sort: true, tipo: 'numero', render: x => { const v = Number(x.variacao_ultima_pct); return x.variacao_ultima_pct === null ? '—' : <span className={v > 0 ? 'down' : v < 0 ? 'up' : ''}>{v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}{pct(v)}</span> } },
@@ -60,7 +63,14 @@ function Precos() {
           <button className="chip" aria-pressed={min === '10'} onClick={() => setMin('10')}>Aumento de 10% ou mais</button>
           <button className="chip" aria-pressed={min === '1'} onClick={() => setMin('1')}>Qualquer aumento</button>
         </div>
-        {forn && <button className="chip" aria-pressed onClick={() => setForn('')} aria-label={`Remover filtro do fornecedor ${forn}`}>Fornecedor {forn} <X size={14} aria-hidden /></button>}
+        <label className="pager-size">Fornecedor
+          <select className="select" value={forn} onChange={e => setForn(e.target.value)} aria-label="Fornecedor">
+            <option value="">Todos os fornecedores</option>
+            {forn && !nomeForn.has(Number(forn)) && <option value={forn}>Fornecedor {forn}</option>}
+            {(lista.data?.rows ?? []).map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome || `Pessoa ${f.idfornecedor}`}</option>)}
+          </select>
+        </label>
+        {forn && <button className="chip" aria-pressed onClick={() => setForn('')} aria-label="Remover filtro de fornecedor">{nomeForn.get(Number(forn)) ?? `Fornecedor ${forn}`} <X size={14} aria-hidden /></button>}
       </div>
       <p className="hint">Preço unitário de compra (total do item ÷ quantidade). Variação compara a última compra com a anterior do mesmo fornecedor.</p>
       {error ? <ErrorState message={error} onRetry={reload} /> : !p ? <Loading /> : p.rows.length === 0 ? <Empty>Nenhum item com esses filtros.</Empty> : (

@@ -41,7 +41,7 @@ export default function GiroFornecedor() {
   const [busca, setBusca] = useParam('busca')
   const t = useTableState('liquido')
   const [ver, setVer] = useState(false)
-  const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=total_comprado&dir=desc')
+  const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
   const { data: r, error, loading, reload } = useApi<Resp>(forn ? `dash/giro-fornecedor?fornecedor=${forn}&meses=${meses}` : null)
 
   const linhas = useMemo(() => {

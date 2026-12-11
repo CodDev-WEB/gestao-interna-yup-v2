@@ -124,7 +124,7 @@ export async function produtoDetalhe(id: number, db: Supabase) {
       menor_preco: ps.length ? Math.min(...ps) : null, maior_preco: ps.length ? Math.max(...ps) : null, preco_medio: un ? tot / un : null,
       mais_barato: false,
     }
-  }).sort((a, b) => String(b.ultima_compra).localeCompare(String(a.ultima_compra)))
+  }).sort((a, b) => a.fornecedor.localeCompare(b.fornecedor, 'pt-BR', { sensitivity: 'base' }))
   const menorUltimo = Math.min(...precoCompra.map(p => p.ultimo_preco ?? Infinity))
   if (precoCompra.length > 1 && isFinite(menorUltimo)) for (const p of precoCompra) p.mais_barato = p.ultimo_preco === menorUltimo
   const ultimaEntrada = entradas.find(e => e.preco_unidade !== null)
@@ -211,7 +211,7 @@ export async function produtoDetalhe(id: number, db: Supabase) {
     preco_compra: precoCompra,
     precos: precos.map(p => ({ empresa: p._idempresa, tabela: p._idtabela, preco: num(p.valpreco as Num), custo: num(p.valcusto as Num), ativo: p.flaginativo !== 'T', alterado: p.dtalteracao })),
     estoque_locais: estoque.map(e => ({ local: local(e._idempresa, e._idlocalestoque) ?? `Local ${e._idlocalestoque}`, empresa: e._idempresa, qtd: num(e.qtdsaldo as Num) ?? 0, reservado: num(e.qtdsaldoreserva as Num) ?? 0, atualizado: e.datahora })),
-    fornecedores: fornecedoresCad.map(f => ({ id: f._idpessoa, nome: nomePessoa(pessoa.get(Number(f._idpessoa))) ?? `Fornecedor ${f._idpessoa}`, embalagem: f._embalagem || null, fator: num(f.qtdfator as Num), codigo: f.codigoexterno || null })),
+    fornecedores: fornecedoresCad.map(f => ({ id: f._idpessoa, nome: nomePessoa(pessoa.get(Number(f._idpessoa))) ?? `Fornecedor ${f._idpessoa}`, embalagem: f._embalagem || null, fator: num(f.qtdfator as Num), codigo: f.codigoexterno || null })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })),
     lotes: lotesOut, entradas, vendas_mes: vendasMes,
     historico_preco: precosHist, historico_saldo: saldoHist,
     inventarios: inventarios.map(i => ({ datahora: i.datahora, contado: num(i.qtdcontada as Num), anterior: num(i.qtdanterior as Num), lote: i.lote || null })),

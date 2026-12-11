@@ -24,7 +24,7 @@ function Var({ v }: { v: number | null }) {
 
 /** Matriz mês a mês: uma linha por produto ou fornecedor. */
 function Matriz({ linhas, meses, completos, metrica, nome, ordenar, setOrdenar }: {
-  linhas: { chave: string; nome: React.ReactNode; sub?: string; valores: number[]; dez: number }[]
+  linhas: { chave: string; nome: React.ReactNode; texto?: string; sub?: string; valores: number[]; dez: number }[]
   meses: number; completos: number; metrica: Metrica; nome: string; ordenar: string; setOrdenar: (o: string) => void
 }) {
   const [pagina, setPagina] = useState(1)
@@ -36,12 +36,12 @@ function Matriz({ linhas, meses, completos, metrica, nome, ordenar, setOrdenar }
     const t3 = l.valores.slice(Math.max(0, completos - 3), completos).reduce((a, x) => a + x, 0), a3 = l.valores.slice(Math.max(0, completos - 6), Math.max(0, completos - 3)).reduce((a, x) => a + x, 0)
     return { ...l, tot, best, ultVar: ult >= 1 ? variacao(l.valores[ult], l.valores[ult - 1]) : null, tend: a3 > 0 ? ((t3 - a3) / a3) * 100 : null, semVenda: l.valores.slice(0, completos).filter(x => x === 0).length }
   })
-  const ordenadas = [...comDados].sort((a, b) => ordenar === 'tendencia' ? (b.tend ?? -1e9) - (a.tend ?? -1e9) : ordenar === 'queda' ? (a.tend ?? 1e9) - (b.tend ?? 1e9) : ordenar === 'ultimo' ? (b.ultVar ?? -1e9) - (a.ultVar ?? -1e9) : b.tot - a.tot)
+  const ordenadas = [...comDados].sort((a, b) => ordenar === 'nome' ? (a.texto ?? String(a.nome)).localeCompare(b.texto ?? String(b.nome), 'pt-BR', { sensitivity: 'base' }) : ordenar === 'tendencia' ? (b.tend ?? -1e9) - (a.tend ?? -1e9) : ordenar === 'queda' ? (a.tend ?? 1e9) - (b.tend ?? 1e9) : ordenar === 'ultimo' ? (b.ultVar ?? -1e9) - (a.ultVar ?? -1e9) : b.tot - a.tot)
   const paginas = Math.max(1, Math.ceil(ordenadas.length / PAGINA)), visiveis = ordenadas.slice((pagina - 1) * PAGINA, pagina * PAGINA)
   return (
     <>
       <div className="toolbar">
-        <Tabs label="Ordenar" value={ordenar} onChange={v => { setOrdenar(v); setPagina(1) }} options={[{ id: 'total', label: 'Mais vendidos' }, { id: 'tendencia', label: 'Mais cresceram' }, { id: 'queda', label: 'Mais caíram' }, { id: 'ultimo', label: 'Último mês' }]} />
+        <Tabs label="Ordenar" value={ordenar} onChange={v => { setOrdenar(v); setPagina(1) }} options={[{ id: 'total', label: 'Mais vendidos' }, { id: 'tendencia', label: 'Mais cresceram' }, { id: 'queda', label: 'Mais caíram' }, { id: 'ultimo', label: 'Último mês' }, { id: 'nome', label: 'A a Z' }]} />
       </div>
       <div className="table-wrap matriz" tabIndex={0} role="region" aria-label={`${nome} mês a mês`}><table>
         <caption className="sr-only">{nome} mês a mês</caption>
@@ -118,7 +118,7 @@ export default function Mix() {
   const aba = (sp.get('aba') as Aba) || 'produtos'
   const metrica = (sp.get('metrica') as Metrica) || 'qtd'
   const busca = sp.get('busca') ?? ''
-  const [ordenar, setOrdenar] = useState('total')
+  const [ordenar, setOrdenar] = useState(() => sp.get('aba') === 'fornecedores' ? 'nome' : 'total')
   const [cat, setCat] = useState<Categoria | ''>('')
   const [aberta, setAberta] = useState<string | null>(null)
   const { data: bruto, error, loading, reload } = useApi<RespMixBruta>(`dash/mix?ano=${ano}${setor ? `&setor=${encodeURIComponent(setor)}` : ''}${setorc ? `&setorc=${encodeURIComponent(setorc)}` : ''}`)
@@ -167,11 +167,11 @@ export default function Mix() {
             <Metric icon={<Award size={18} />} tone="gold" label="Bateram recorde" value={int(itens.filter(i => diag.get(i.id)?.recordeRecente).length)} detail="melhor mês do ano foi o último" />
           </div>
           <div style={{ margin: '6px 0 16px' }}>
-            <Tabs<Aba> abas label="Visão" value={aba} onChange={v => set({ aba: v })} options={[{ id: 'produtos', label: 'Produtos mês a mês' }, { id: 'fornecedores', label: 'Fornecedores mês a mês' }, { id: 'setores', label: 'Setores mês a mês' }, { id: 'perda', label: 'Perda por volume' }, { id: 'diagnostico', label: 'Diagnóstico do mix' }, { id: 'embalagens', label: `Troca de embalagem (${linhas.length})` }]} />
+            <Tabs<Aba> abas label="Visão" value={aba} onChange={v => { set({ aba: v }); if (v === 'fornecedores') setOrdenar('nome') }} options={[{ id: 'produtos', label: 'Produtos mês a mês' }, { id: 'fornecedores', label: 'Fornecedores mês a mês' }, { id: 'setores', label: 'Setores mês a mês' }, { id: 'perda', label: 'Perda por volume' }, { id: 'diagnostico', label: 'Diagnóstico do mix' }, { id: 'embalagens', label: `Troca de embalagem (${linhas.length})` }]} />
           </div>
 
           {aba === 'produtos' && (itens.length ? <Matriz nome="Produto" meses={meses} completos={completos} metrica={metrica} ordenar={ordenar} setOrdenar={setOrdenar}
-            linhas={itens.map(i => ({ chave: String(i.id), nome: <ItemLink id={i.id}>{i.nome}</ItemLink>, sub: `${i.fornecedor} · ${CATEGORIAS[diag.get(i.id)!.categoria].nome}`, valores: val(i), dez: metrica === 'valor' ? i.dez_valor : i.dez_qtd }))} /> : <Empty>Nenhum produto vendido com esses filtros.</Empty>)}
+            linhas={itens.map(i => ({ chave: String(i.id), nome: <ItemLink id={i.id}>{i.nome}</ItemLink>, texto: i.nome, sub: `${i.fornecedor} · ${CATEGORIAS[diag.get(i.id)!.categoria].nome}`, valores: val(i), dez: metrica === 'valor' ? i.dez_valor : i.dez_qtd }))} /> : <Empty>Nenhum produto vendido com esses filtros.</Empty>)}
 
           {aba === 'fornecedores' && <Matriz nome="Fornecedor" meses={meses} completos={completos} metrica={metrica} ordenar={ordenar} setOrdenar={setOrdenar}
             linhas={fornecedores.map(f => ({ chave: f.chave, nome: f.nome, sub: `${int(f.produtos)} produtos vendidos`, valores: f.valores, dez: f.dez }))} />}
