@@ -255,7 +255,7 @@ export default function Pedido() {
               <caption className="sr-only">Itens do pedido</caption>
               <thead><tr>{COLS.map(c => {
                 const ativa = ordem?.col === c.col, Seta = ordem?.dir === 'desc' ? ArrowDown : ArrowUp
-                return <th key={c.col} className={c.col === 'produto' ? '' : 'r'} aria-sort={ativa ? (ordem!.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                return <th key={c.col} className={c.col === 'produto' || c.col === 'melhor' ? '' : 'r'} aria-sort={ativa ? (ordem!.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
                   <button type="button" onClick={() => ordenar(c.col)} title="Clique para ordenar (de novo inverte)">{c.nome}{ativa && <Seta size={13} aria-hidden />}</button>
                 </th>
               })}<th><span className="sr-only">Remover</span></th></tr></thead>

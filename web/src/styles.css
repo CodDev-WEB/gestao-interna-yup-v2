@@ -1535,8 +1535,8 @@ td .vp-link { text-align: left; padding: 0; min-height: 0; font-size: inherit; }
 .nf-rodape { display: flex; gap: 10px; margin-top: 18px; }
 
 /* Sugestivo de pedido */
-.ped-tabela td:first-child { min-width: 260px; }
-.ped-tabela td:nth-child(6) { min-width: 150px; }
+.ped-tabela td:first-child { min-width: 180px; }
+.ped-tabela td:nth-child(6) { min-width: 118px; }
 .ped-tabela td small { display: block; }
 .ped-obs { display: grid; gap: 4px; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ped-obs textarea { width: 100%; min-height: 60px; padding: 8px 10px; font: inherit; color: var(--ink, inherit); }
@@ -1556,7 +1556,7 @@ th[data-ordenar="sim"][aria-sort="descending"]::after { content: " ↓"; }
 .ped-legenda dd { margin: 0; color: var(--muted); }
 @media (max-width: 520px) { .ped-legenda dl > div { grid-template-columns: 1fr; gap: 2px; } }
 
-.ped-melhor { min-width: 260px; white-space: normal; }
+.ped-melhor { min-width: 195px; white-space: normal; }
 .ped-forns { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 3px; font-size: 12.5px; line-height: 1.3; }
 .ped-forns li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
 .ped-fn { font-weight: 600; }
@@ -1566,3 +1566,15 @@ th[data-ordenar="sim"][aria-sort="descending"]::after { content: " ↓"; }
 .ped-antigo { opacity: .65; }
 .ped-veredito { color: var(--red, #c0392b) !important; font-weight: 600; }
 .ped-ok { color: var(--green, #1b8a5a) !important; font-weight: 600; }
+
+/* Listas de seleção nunca passam da largura disponível: nomes longos (fornecedores) alargavam a página inteira
+   no celular. O texto é cortado com "…" na lista fechada; aberta, mostra o nome inteiro. */
+select, .select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.pager-size { max-width: 100%; min-width: 0; }
+.pager-size .select { flex: 1 1 auto; max-width: min(440px, 100%); }
+.controls > *, .toolbar > * { min-width: 0; max-width: 100%; }
+
+/* Tabela do pedido mais compacta: cabe em notebook sem rolar para o lado. */
+.ped-tabela th, .ped-tabela td { padding-left: 6px; padding-right: 6px; }
+.ped-tabela .nf-num { width: 84px !important; }
+.ped-tabela td small { font-size: 11.5px; }
