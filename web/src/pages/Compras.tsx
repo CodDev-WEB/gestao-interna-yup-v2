@@ -36,7 +36,8 @@ export default function Compras() {
   const fr = useApi<RespForn>(`dash/reposicao-fornecedores?${fs}`)
   const fornecedores = fr.data?.rows ?? []
   const escolhido = fornecedores.find(f => String(f.idfornecedor) === forn)
-  const escolher = (id: string) => { setForn(id); t.onPage(1) }
+  // setForn já volta para a página 1 (chamar t.onPage junto desfaria a escolha: as duas mudanças partem do mesmo endereço).
+  const escolher = (id: string) => setForn(id)
   const visiveis = verTodos ? fornecedores : fornecedores.slice(0, 12)
 
   const cols: Col<Item>[] = [
