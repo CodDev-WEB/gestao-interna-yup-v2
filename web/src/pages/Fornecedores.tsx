@@ -4,6 +4,7 @@ import { brl, data, int, pct } from '../format'
 import { X } from 'lucide-react'
 import { ItemLink } from '../ProdutoPainel'
 import GiroFornecedor from '../GiroFornecedor'
+import ControleNotas from '../ControleNotas'
 import { type Col, DataTable, Empty, ErrorState, Loading, PageHead, SearchBox, Tabs, useParam, useTableState } from '../ui'
 
 type Forn = { idfornecedor: number; nome: string | null; total_comprado: number | string; compras: number; ticket_medio: number | string; skus: number; primeira_compra: string; ultima_compra: string; participacao_pct: number | string }
@@ -76,10 +77,10 @@ export default function Fornecedores() {
   return (
     <>
       <PageHead section="FORNECEDORES" title="Fornecedores"
-        tabs={<Tabs abas label="Visão" value={ativa} onChange={setAba} options={[{ id: 'resumo', label: 'Quem fornece' }, { id: 'precos', label: 'Preços de compra' }, { id: 'giro', label: 'Giro e prateleira' }]} />}>
+        tabs={<Tabs abas label="Visão" value={ativa} onChange={setAba} options={[{ id: 'resumo', label: 'Quem fornece' }, { id: 'precos', label: 'Preços de compra' }, { id: 'giro', label: 'Giro e prateleira' }, { id: 'notas', label: 'Controle por nota' }]} />}>
         Quanto a Yup compra de cada fornecedor, como os preços de compra estão variando e quanto tempo cada produto fica na prateleira.
       </PageHead>
-      {ativa === 'precos' ? <Precos /> : ativa === 'giro' ? <GiroFornecedor /> : <Resumo />}
+      {ativa === 'precos' ? <Precos /> : ativa === 'giro' ? <GiroFornecedor /> : ativa === 'notas' ? <ControleNotas /> : <Resumo />}
     </>
   )
 }
