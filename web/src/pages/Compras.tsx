@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { type Page, useApi } from '../api'
 import { brl, data, dec, int, pct } from '../format'
 import { AvisoCarga, type Carga, CLASSES, ClasseTag } from '../gestao'
@@ -24,7 +23,6 @@ export default function Compras() {
   const [ruptura, setRuptura] = useParam('ruptura')
   const [busca, setBusca] = useParam('busca')
   const [forn, setForn] = useParam('fornecedor')
-  const [verTodos, setVerTodos] = useState(false)
   // Sem ordem escolhida, a API ordena por prioridade: classe A primeiro, itens em falta, maior venda.
   const t = useTableState('prioridade')
   const qs = new URLSearchParams({ limit: String(t.pageSize), offset: String((t.page - 1) * t.pageSize), ordem: t.sort, dir: t.dir })
@@ -39,7 +37,6 @@ export default function Compras() {
   const escolhido = fornecedores.find(f => String(f.idfornecedor) === forn)
   // setForn já volta para a página 1 (chamar t.onPage junto desfaria a escolha: as duas mudanças partem do mesmo endereço).
   const escolher = (id: string) => setForn(id)
-  const visiveis = verTodos ? fornecedores : fornecedores.slice(0, 12)
 
   const cols: Col<Item>[] = [
     { key: 'descricao', label: 'Produto', wrap: true, sort: true, render: r => <><ItemLink id={r.idmercadoriavariacao}>{r.descricao || `Variação ${r.idmercadoriavariacao}`}</ItemLink><small>{r.codigobarras || 'sem código de barras'} · {r.secao || 'sem seção'}</small></> },
@@ -78,9 +75,9 @@ export default function Compras() {
         <SearchBox value={busca} onChange={setBusca} placeholder="Buscar produto" />
       </div>
       {forn ? (
-        // Um fornecedor escolhido: só os números dele (trocar pelo seletor acima).
+        // Só com um fornecedor escolhido no seletor: os números dele escolhido: só os números dele (trocar pelo seletor acima).
         <section className="panel section" aria-labelledby="forn-h" data-exportar-titulo={escolhido?.nome ?? `Fornecedor ${forn}`}>
-          <div className="group-title"><h2 id="forn-h">{escolhido?.nome ?? (fr.data ? 'Fornecedor sem itens com esses filtros' : 'Fornecedor')}</h2><button type="button" className="ver-mais" onClick={() => escolher('')}>ver todos os fornecedores</button></div>
+          <div className="group-title"><h2 id="forn-h">{escolhido?.nome ?? (fr.data ? 'Fornecedor sem itens com esses filtros' : 'Fornecedor')}</h2><button type="button" className="ver-mais" onClick={() => escolher('')}>tirar o filtro de fornecedor</button></div>
           {fr.error ? <ErrorState message={fr.error} onRetry={fr.reload} /> : !fr.data ? <Loading rows={2} /> : escolhido ? (
             <div className="metrics">
               <Metric icon={<ShoppingCart size={16} />} label="Itens para comprar" value={int(escolhido.itens)} detail={escolhido.idfornecedor ? 'última compra foi com ele' : 'itens sem compra registrada'} />
@@ -90,34 +87,7 @@ export default function Compras() {
             </div>
           ) : <Empty>Nenhum item deste fornecedor com esses filtros.</Empty>}
         </section>
-      ) : (
-        <section className="panel section" aria-labelledby="forn-h">
-          <div className="group-title"><h2 id="forn-h">Sugestão por fornecedor</h2><span>{fr.data ? `${int(fr.data.itens)} itens · ${brl(fr.data.valor)} a custo · ${int(fornecedores.length)} fornecedores` : ''}</span></div>
-          <p className="hint">Cada item conta no fornecedor da sua última compra. Clique num fornecedor para ver só os itens dele.</p>
-          {fr.error ? <ErrorState message={fr.error} onRetry={fr.reload} /> : !fr.data ? <Loading rows={4} /> : fornecedores.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
-            <>
-              <div className="table-wrap">
-                <table>
-                  <caption className="sr-only">Sugestão de compra por fornecedor</caption>
-                  <thead><tr><th>Fornecedor</th><th className="r">Itens</th><th className="r">Em falta</th><th className="r">Classe A</th><th className="r">Valor (custo)</th></tr></thead>
-                  <tbody>
-                    {visiveis.map(f => (
-                      <tr key={f.idfornecedor}>
-                        <td className="wrap"><button type="button" className="vp-link" onClick={() => escolher(String(f.idfornecedor))}>{f.nome}</button></td>
-                        <td className="r">{int(f.itens)}</td>
-                        <td className="r">{f.em_falta ? <span className="status-bad">{int(f.em_falta)}</span> : '—'}</td>
-                        <td className="r">{f.classe_a ? int(f.classe_a) : '—'}</td>
-                        <td className="r money">{brl(f.valor)}{f.sem_custo > 0 && <small>{int(f.sem_custo)} sem custo</small>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {fornecedores.length > 12 && <button type="button" className="ver-mais" onClick={() => setVerTodos(v => !v)} aria-expanded={verTodos}>{verTodos ? 'mostrar só os 12 maiores' : `ver todos os ${int(fornecedores.length)} fornecedores`}</button>}
-            </>
-          )}
-        </section>
-      )}
+      ) : null}
       {error ? <ErrorState message={error} onRetry={reload} /> : !p ? <Loading /> : p.rows.length === 0 ? <Empty>Nenhum item precisa de compra com esses filtros.</Empty> : (
         <DataTable busy={loading} caption="Compras sugeridas" cols={cols} rows={p.rows} total={p.total} page={forn ? 1 : t.page} pageSize={forn ? Math.max(p.total, 1) : t.pageSize} onPage={t.onPage} onPageSize={forn ? undefined : t.onPageSize} sort={t.sort} dir={t.dir} onSort={t.onSort} rowKey={r => String(r.idmercadoriavariacao)} />
       )}
