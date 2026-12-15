@@ -1535,8 +1535,8 @@ td .vp-link { text-align: left; padding: 0; min-height: 0; font-size: inherit; }
 .nf-rodape { display: flex; gap: 10px; margin-top: 18px; }
 
 /* Sugestivo de pedido */
-.ped-tabela td:first-child { min-width: 180px; }
-.ped-tabela td:nth-child(6) { min-width: 118px; }
+.ped-tabela td:first-child { min-width: 160px; }
+.ped-tabela td:nth-child(7) { min-width: 110px; }
 .ped-tabela td small { display: block; }
 .ped-obs { display: grid; gap: 4px; margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ped-obs textarea { width: 100%; min-height: 60px; padding: 8px 10px; font: inherit; color: var(--ink, inherit); }
@@ -1593,3 +1593,12 @@ select, .select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .ped-salvos tr.ped-atual td { background: #f0f8f9; }
 .ped-acoes-linha { white-space: nowrap; text-align: right; }
 .ped-acoes-linha > * { vertical-align: middle; margin-left: 4px; }
+.ped-tabela .ped-curva { text-align: center; width: 1%; white-space: nowrap; }
+.ped-curvas, .ped-ver { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ped-ver { margin: 0 0 10px; }
+.ped-curvas-rot { font-size: 13px; color: var(--ink-3, #6b7280); margin-right: 2px; }
+.ped-curvas .chip { min-width: 38px; justify-content: center; }
+.ped-abc td .vp-link { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ped-barra-pct { display: inline-block; width: 60px; height: 6px; border-radius: 3px; background: #eef1f4; margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.ped-barra-pct i { display: block; height: 100%; background: var(--turquoise-ink, #0b7d87); }
+.ped-tabela .ped-curva { padding-left: 4px; padding-right: 4px; }
