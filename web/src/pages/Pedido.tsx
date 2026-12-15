@@ -18,6 +18,8 @@ type ItemApi = {
   custo_ultima: number | null; ultima_compra: string | null; ultimo_fornecedor: string | null; preco_venda: number | null
   codigo_fornecedor: string | null; embalagem: string | null; fator: number | null
   margem: number | null; fornecedores: FornPreco[]; melhor: FornPreco | null; media_compra: number | null; media_margem: number | null; sem_preco: { id: number; nome: string }[]
+  curva_forn: Curva | null; no_mix: boolean
+  abc_forn: { curva: Curva; posicao: number; participacao: number; faturamento_12m: number; unidades_12m: number; vendas_12m: number; lucro_12m: number | null } | null
 }
 type FornPreco = { id: number; nome: string; custo: number; data: string; margem: number | null; antigo: boolean; compras_12m: number; unidades_12m: number; media_12m: number | null }
 type Linha = ItemApi & { qtd: string; custoTxt: string; custoManual?: boolean }
@@ -37,7 +39,20 @@ const margemDe = (l: Linha, custo: number) => (l.preco_venda && custo > 0 ? (l.p
 // Curva ABC do item na loja (a mesma de Compras sugeridas); item sem classe conta como C.
 type Curva = 'A' | 'B' | 'C'
 const CURVAS: Curva[] = ['A', 'B', 'C']
-const curvaDe = (l: { classe: string | null }): Curva => (l.classe === 'A' || l.classe === 'B' ? l.classe : 'C')
+// Com fornecedor escolhido vale a curva dentro do fornecedor; sem fornecedor, a curva da loja.
+const curvaDe = (l: { classe: string | null; curva_forn?: Curva | null }): Curva => l.curva_forn ?? (l.classe === 'A' || l.classe === 'B' ? l.classe : 'C')
+type CurvaPor = 'faturamento' | 'unidades' | 'lucro'
+const CURVA_POR: Record<CurvaPor, string> = { faturamento: 'faturamento', unidades: 'unidades vendidas', lucro: 'lucro' }
+const CHAVE_CURVA = 'yup.pedido.curvapor'
+const lerCurvaPor = (): CurvaPor => { try { const v = localStorage.getItem(CHAVE_CURVA); return v === 'unidades' || v === 'lucro' ? v : 'faturamento' } catch { return 'faturamento' } }
+/** Explicação da curva do item, para o título (passar o mouse). */
+const dicaCurva = (l: Linha, por: CurvaPor) => {
+  const a = l.abc_forn, loja = l.classe === 'A' || l.classe === 'B' ? l.classe : 'C'
+  if (!a) return `Curva ${loja} da loja (faturamento do último ano)`
+  return [`${a.posicao}º item do fornecedor em ${CURVA_POR[por]} (${a.participacao.toLocaleString('pt-BR')}% do total dele)`,
+    `Últimos 12 meses: ${dec(a.unidades_12m)} un. em ${int(a.vendas_12m)} vendas, ${brl(a.faturamento_12m)}${a.lucro_12m !== null ? `, lucro ${brl(a.lucro_12m)}` : ''}`,
+    `Curva na loja: ${loja}`, ...(l.no_mix ? [] : ['Não foi comprado deste fornecedor nos últimos 12 meses'])].join('\n')
+}
 const valorCol = (l: Linha, c: Col, forn = ''): number | string | null => c === 'melhor' ? comparar(l, forn).economiaUn : c === 'produto' ? l.descricao : c === 'curva' ? curvaDe(l) : c === 'estoque' ? l.estoque : c === 'venda' ? l.venda_dia : c === 'sugestao' ? l.sugestao
   : c === 'qtd' ? qtdDe(l) : c === 'custo' ? custoDe(l) : c === 'total' ? qtdDe(l) * custoDe(l) : duraDe(l)
 const COLS: { col: Col; nome: string }[] = [{ col: 'produto', nome: 'Produto' }, { col: 'curva', nome: 'Curva' }, { col: 'estoque', nome: 'Estoque' }, { col: 'venda', nome: 'Venda/dia' }, { col: 'sugestao', nome: 'Sugestão' }, { col: 'qtd', nome: 'Quantidade' }, { col: 'custo', nome: 'Custo unit.' }, { col: 'melhor', nome: 'Preço nos fornecedores' }, { col: 'total', nome: 'Total' }, { col: 'dura', nome: 'Dura' }]
@@ -72,7 +87,7 @@ const origemCusto = (l: Linha, nomeForn: string): { txt: string; alerta: boolean
 // O que significa cada coluna da tabela de itens (aparece embaixo, como legenda).
 const LEGENDA: [string, string][] = [
   ['Produto', 'Nome do item no sistema. Embaixo: o código do item no fornecedor, a embalagem e o código de barras.'],
-  ['Curva', 'Curva ABC do item na loja, pelo faturamento do último ano: A = os itens que somam 80% do faturamento (não podem faltar); B = os próximos 15%; C = os 5% restantes e os itens sem venda. Os botões de curva no alto escolhem de quais curvas trazer itens; os de "Ver" filtram a lista; o quadro "Pedido por curva ABC" mostra quanto do pedido vai para cada curva.'],
+  ['Curva', 'Curva ABC dentro do fornecedor: os itens comprados dele nos últimos 12 meses, ordenados pelo que venderam na loja em 12 meses (faturamento, unidades vendidas ou lucro, escolha em "Curva por"). A = os que somam 80% (os mais vantajosos dele, que giram mais e não podem faltar); B = os próximos 15%; C = o resto e os sem venda. O número embaixo é a posição do item no fornecedor; passe o mouse para ver as vendas de 12 meses e a curva na loja. Ao trazer itens, a curva A vem primeiro e, dentro de cada curva, os que mais vendem por dia. Sem fornecedor escolhido vale a curva da loja.'],
   ['Estoque', 'Quantidade na loja hoje. Fica em vermelho quando está zerado ou negativo.'],
   ['Venda/dia', 'Média vendida por dia nos últimos 90 dias. "irregular": a venda varia muito de um dia para outro; confira a quantidade antes de pedir.'],
   ['Sugestão', 'Quanto comprar para levar o estoque até o máximo da classe, quando o item chegou ao ponto de pedido (a mesma conta de Compras sugeridas). Clique no número para usá-lo na quantidade. "—": ainda não precisa comprar.'],
@@ -108,6 +123,7 @@ export default function Pedido() {
   // Curvas ABC: de quais trazer itens e qual ver na lista.
   const [curvasTrazer, setCurvasTrazer] = useState<Curva[]>(CURVAS)
   const [verCurva, setVerCurva] = useState<Curva | ''>('')
+  const [curvaPor, setCurvaPor] = useState<CurvaPor>(lerCurvaPor)
   // Ordem da tabela: clicar no título ordena do menor para o maior; clicar de novo, do maior para o menor.
   // A ordem é fixada no clique: digitar uma quantidade não faz a linha mudar de lugar.
   const [ordem, setOrdem] = useState<{ col: Col; dir: 'asc' | 'desc'; ids: number[] } | null>(null)
@@ -123,14 +139,22 @@ export default function Pedido() {
   // Toda alteração no pedido da tela marca "não salvo".
   const editar = (f: (ls: Linha[]) => Linha[]) => { setLinhas(f); setSujo(true) }
   // Busca os dados de hoje dos itens (estoque, venda, custo) para o fornecedor; mantém quantidade e custo digitado.
-  const montar = async (f: string, itens: ItemRascunho[]) => {
+  const montar = async (f: string, itens: ItemRascunho[], criterio: CurvaPor = curvaPor) => {
     if (!itens.length) return { linhas: [] as Linha[], faltam: 0 }
-    const r = await api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${itens.map(i => i.id).join(',')}${f ? `&fornecedor=${f}` : ''}`)
+    const r = await api<{ itens: ItemApi[] }>(`dash/pedido-itens?ids=${itens.map(i => i.id).join(',')}${f ? `&fornecedor=${f}` : ''}&curva=${criterio}`)
     const por = new Map(r.itens.map(i => [i.id, i]))
     const ok = itens.filter(x => por.has(x.id))
     return { linhas: ok.map(x => { const i = por.get(x.id)!; return { ...i, qtd: x.qtd, custoManual: !!x.custoManual, custoTxt: x.custoManual && x.custoTxt !== undefined ? x.custoTxt : din(i.custo) } }), faltam: itens.length - ok.length }
   }
-  const buscarItens = (params: string) => api<{ itens: ItemApi[] }>(`dash/pedido-itens?${params}${forn ? `&fornecedor=${forn}` : ''}`).then(r => r.itens)
+  const buscarItens = (params: string) => api<{ itens: ItemApi[] }>(`dash/pedido-itens?${params}${forn ? `&fornecedor=${forn}` : ''}&curva=${curvaPor}`).then(r => r.itens)
+  // Trocar o critério da curva refaz a curva dos itens que já estão no pedido (mantém quantidade e custo).
+  const mudarCurvaPor = (v: CurvaPor) => {
+    setCurvaPor(v); try { localStorage.setItem(CHAVE_CURVA, v) } catch { /* sem storage */ }
+    if (!linhas.length || !forn) return
+    setCarregando('Recalculando a curva…'); setOrdem(null)
+    montar(forn, linhas.map(l => ({ id: l.id, qtd: l.qtd, custoTxt: l.custoTxt, custoManual: l.custoManual })), v)
+      .then(m => setLinhas(m.linhas)).catch(e => setErro(e.message)).finally(() => setCarregando(''))
+  }
   // Junta itens novos à lista; os que já estão mantêm a quantidade digitada.
   const juntar = (novos: ItemApi[], qtdPadrao: (i: ItemApi) => string) => editar(ls => {
     const tem = new Set(ls.map(l => l.id))
@@ -421,9 +445,14 @@ export default function Pedido() {
           <div className="chips ped-curvas" role="group" aria-label="Curvas a trazer">
             <span className="ped-curvas-rot">Trazer da curva</span>
             {CURVAS.map(c => <button key={c} type="button" className="chip" aria-pressed={curvasTrazer.includes(c)} disabled={travado}
-              title={c === 'A' ? 'Itens que somam 80% do faturamento' : c === 'B' ? 'Os próximos 15% do faturamento' : 'Os 5% restantes e os sem venda'}
+              title={c === 'A' ? `Os itens do fornecedor que somam 80% do ${CURVA_POR[curvaPor]} em 12 meses: os mais vantajosos, que giram mais` : c === 'B' ? 'Os próximos 15%' : 'Os 5% restantes e os sem venda'}
               onClick={() => setCurvasTrazer(cs => cs.includes(c) ? (cs.length > 1 ? cs.filter(x => x !== c) : cs) : CURVAS.filter(x => x === c || cs.includes(x)))}>{c}</button>)}
           </div>
+          <label className="pager-size">Curva por
+            <select className="select" value={curvaPor} onChange={e => mudarCurvaPor(e.target.value as CurvaPor)} aria-label="Curva ABC calculada por" disabled={!!carregando}>
+              <option value="faturamento">Faturamento</option><option value="unidades">Unidades vendidas (giro)</option><option value="lucro">Lucro</option>
+            </select>
+          </label>
         </div>
         {!travado && <div className="nf-busca" data-exportar="nao">
           <input className="input" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar item: nome, código ou código de barras" aria-label="Buscar item para o pedido" />
@@ -451,7 +480,7 @@ export default function Pedido() {
 
       {linhas.length > 0 && (
         <section className="panel section" aria-labelledby="ped-abc">
-          <div className="group-title"><h2 id="ped-abc">Pedido por curva ABC</h2></div>
+          <div className="group-title"><h2 id="ped-abc">{forn ? `Pedido por curva ABC do fornecedor (por ${CURVA_POR[curvaPor]})` : 'Pedido por curva ABC da loja'}</h2></div>
           <div className="table-wrap">
             <table className="nf-tabela ped-abc" data-ordenar="nao">
               <caption className="sr-only">Pedido por curva ABC</caption>
@@ -516,7 +545,7 @@ export default function Pedido() {
                         <ItemLink id={l.id}>{l.descricao}</ItemLink>
                         <small>{[l.codigo_fornecedor && `cód. forn. ${l.codigo_fornecedor.replace(/^0+/, '')}`, l.embalagem && l.embalagem.toUpperCase() !== 'UNID' && `emb. ${l.embalagem}${l.fator && l.fator !== 1 ? ` c/ ${dec(l.fator)}` : ''}`, l.codigobarras].filter(Boolean).map((x, k) => <span key={k}>{k ? ' · ' : ''}{x}</span>)}</small>
                       </td>
-                      <td className="ped-curva"><ClasseTag classe={curvaDe(l)} /></td>
+                      <td className="ped-curva" title={dicaCurva(l, curvaPor)}><ClasseTag classe={curvaDe(l)} />{l.abc_forn && <small>{l.abc_forn.posicao}º</small>}</td>
                       <td className="r">{l.estoque <= 0 ? <span className="status-bad">{dec(l.estoque)}</span> : dec(l.estoque)}</td>
                       <td className="r">{l.venda_dia > 0 ? dec(l.venda_dia) : <span className="muted">sem venda</span>}{l.demanda_irregular && <small>irregular</small>}</td>
                       <td className="r">{l.sugestao > 0 ? <button type="button" className="vp-link" onClick={() => muda(l.id, 'qtd', sugestaoTxt(l))} title="Usar a sugestão" disabled={travado}>{int(l.sugestao)}</button> : <span className="muted">—</span>}</td>

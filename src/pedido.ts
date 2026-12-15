@@ -12,10 +12,12 @@ const nomePessoa = (p?: { nome: string | null; sobrenome: string | null }) => p 
 const MAX_ITENS = 1000
 
 /** Itens de um fornecedor: os que precisam de compra (pela última compra de cada item) ou tudo o que foi comprado dele em 12 meses. */
-async function idsDoFornecedor(db: Supabase, forn: number, modo: 'sugestao' | 'todos', hoje: string) {
+async function mixDoFornecedor(db: Supabase, forn: number, hoje: string) {
   const desde = new Date(Date.parse(`${hoje}T12:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10)
   const compras = await db.selectAll<{ idmercadoriavariacao: number }>('vw_compra_item', `idfornecedor=eq.${forn}&data=gte.${desde}&valtotalliquido=gt.0&select=idmercadoriavariacao&order=datahora.desc`)
-  const dele = [...new Set(compras.map(c => Number(c.idmercadoriavariacao)).filter(Number.isSafeInteger))]
+  return [...new Set(compras.map(c => Number(c.idmercadoriavariacao)).filter(Number.isSafeInteger))]
+}
+async function idsDoFornecedor(db: Supabase, forn: number, modo: 'sugestao' | 'todos', dele: number[]) {
   if (modo === 'todos' || !dele.length) return dele
   // Só os que chegaram ao ponto de pedido e cuja última compra foi com ele (o mesmo critério das Compras sugeridas).
   const sug = (await Promise.all(blocos(dele).map(b => db.select<{ idmercadoriavariacao: number }>('vw_reposicao', `idmercadoriavariacao=in.(${b.join(',')})&sugestao_compra=gt.0&select=idmercadoriavariacao`)))).flat().map(r => Number(r.idmercadoriavariacao))
@@ -26,13 +28,37 @@ async function idsDoFornecedor(db: Supabase, forn: number, modo: 'sugestao' | 't
   return sug.filter(id => ult.get(id) === forn)
 }
 
+export type CurvaPor = 'faturamento' | 'unidades' | 'lucro'
+type Abc = { idmercadoriavariacao: number; faturamento: Num; qtd: Num; vendas: Num; lucro: Num }
+/** Curva ABC dentro do fornecedor: os itens comprados dele em 12 meses (mais os do pedido), ordenados pelo faturamento,
+ *  pelas unidades vendidas ou pelo lucro da loja nos últimos 12 meses. A = os que somam 80%; B = os próximos 15%; C = o resto. */
+async function curvaFornecedor(db: Supabase, mix: number[], por: CurvaPor) {
+  const abc = new Map<number, Abc>()
+  for (const r of (await Promise.all(blocos(mix, 150).map(b => db.select<Abc>('mv_produto_abc', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,faturamento,qtd,vendas,lucro`)))).flat()) abc.set(Number(r.idmercadoriavariacao), r)
+  const val = (a?: Abc) => Math.max(0, n(por === 'unidades' ? a?.qtd : por === 'lucro' ? a?.lucro : a?.faturamento))
+  const ord = mix.map(id => ({ id, v: val(abc.get(id)) })).sort((a, b) => b.v - a.v || a.id - b.id)
+  const total = ord.reduce((s, x) => s + x.v, 0)
+  const out = new Map<number, { curva: 'A' | 'B' | 'C'; posicao: number; participacao: number; faturamento_12m: number; unidades_12m: number; vendas_12m: number; lucro_12m: number | null }>()
+  let acum = 0
+  ord.forEach((x, k) => {
+    const antes = total > 0 ? acum / total : 1
+    acum += x.v
+    const a = abc.get(x.id)
+    out.set(x.id, { curva: x.v <= 0 ? 'C' : antes < 0.8 ? 'A' : antes < 0.95 ? 'B' : 'C', posicao: k + 1, participacao: total > 0 ? Math.round(x.v * 10000 / total) / 100 : 0,
+      faturamento_12m: n(a?.faturamento), unidades_12m: n(a?.qtd), vendas_12m: n(a?.vendas), lucro_12m: a?.lucro === null || a?.lucro === undefined ? null : n(a.lucro) })
+  })
+  return { curva: out, total_itens: mix.length }
+}
+
 export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string) {
   const fq = q.get('fornecedor'), forn = fq && /^\d{1,10}$/.test(fq) ? Number(fq) : null
   const trazer = q.get('trazer')
+  const cp = q.get('curva'), curvaPor: CurvaPor = cp === 'unidades' || cp === 'lucro' ? cp : 'faturamento'
+  const mix = forn === null ? [] : await mixDoFornecedor(db, forn, hoje)
   let ids: number[]
   if (trazer === 'sugestao' || trazer === 'todos') {
     if (forn === null) throw new DashError('Escolha o fornecedor para trazer os itens dele.')
-    ids = await idsDoFornecedor(db, forn, trazer, hoje)
+    ids = await idsDoFornecedor(db, forn, trazer, mix)
   } else {
     ids = [...new Set((q.get('ids') ?? '').split(',').map(x => x.trim()).filter(x => /^\d{1,10}$/.test(x)).map(Number))]
   }
@@ -41,7 +67,7 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
 
   // Cadastros do mesmo fornecedor (fornecedor_unificado): o código do item pode estar em qualquer um deles.
   const cadastros = forn === null ? [] : [forn, ...(await db.select<{ idpessoa: number }>('fornecedor_unificado', `idprincipal=eq.${forn}&select=idpessoa`).catch(() => [])).map(x => Number(x.idpessoa))]
-  const [repo, prods, compras, cad, precos, cadTodos, unif] = await Promise.all([
+  const [repo, prods, compras, cad, precos, cadTodos, unif, abcForn] = await Promise.all([
     Promise.all(blocos(ids).map(b => db.select<Record<string, Num | boolean | string>>('vw_reposicao', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,classe,venda_media_diaria,ponto_pedido,estoque_maximo,sugestao_compra,em_ruptura,demanda_erratica`))).then(x => x.flat()),
     Promise.all(blocos(ids).map(b => db.select<Record<string, Num | string>>('vw_produto_lista', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,descricao,codigobarras,secao,estoque_atual,custo_unitario`))).then(x => x.flat()),
     Promise.all(blocos(ids).map(b => db.selectAll<Record<string, Num | string>>('vw_compra_item', `idmercadoriavariacao=in.(${b.join(',')})&valtotalliquido=gt.0&select=idmercadoriavariacao,data,idfornecedor,qtd,qtdestoque,valtotalliquido&order=datahora.desc`))).then(x => x.flat()),
@@ -50,6 +76,7 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
     // Todos os fornecedores cadastrados para o item no ERP (mesmo os que nunca venderam): aparecem como "sem preço".
     Promise.all(blocos(ids).map(b => db.select<{ _idmercadoriavariacao: number; _idpessoa: number }>('erp_mercadoria_fornecedor', `_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idpessoa`))).then(x => x.flat()).catch(() => []),
     db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', 'select=idpessoa,idprincipal').catch(() => []),
+    forn === null ? Promise.resolve(null) : curvaFornecedor(db, [...new Set([...mix, ...ids])], curvaPor),
   ])
   const principal = new Map(unif.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
   const rep = new Map(repo.map(r => [Number(r.idmercadoriavariacao), r]))
@@ -105,7 +132,9 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
     const semPreco = [...(cadPor.get(id) ?? [])].filter(f => !pf.has(f)).map(f => ({ id: f, nome: nome.get(f) ?? `Fornecedor ${f}` }))
     return {
       id, descricao: (p?.descricao as string | null) ?? `Item ${id}`, codigobarras: (p?.codigobarras as string | null) ?? null, secao: (p?.secao as string | null) ?? null,
-      classe: (r?.classe as string | undefined) ?? null, estoque: n(p?.estoque_atual as Num),
+      classe: (r?.classe as string | undefined) ?? null,
+      // Curva dentro do fornecedor (com fornecedor escolhido); sem fornecedor, vale a curva da loja (classe).
+      curva_forn: abcForn?.curva.get(id)?.curva ?? null, abc_forn: abcForn?.curva.get(id) ?? null, no_mix: mix.includes(id), estoque: n(p?.estoque_atual as Num),
       venda_dia: n(r?.venda_media_diaria as Num), ponto_pedido: nn(r?.ponto_pedido as Num), estoque_maximo: nn(r?.estoque_maximo as Num),
       sugestao: n(r?.sugestao_compra as Num), demanda_irregular: r?.demanda_erratica === true,
       custo, custo_origem: custoForn !== null ? 'fornecedor' : custoUlt !== null ? 'ultima_compra' : custo !== null ? 'cadastro' : null,
@@ -121,7 +150,8 @@ export async function pedidoItens(db: Supabase, q: URLSearchParams, hoje: string
       fator: nn(ci?.qtdfator as Num),
     }
   })
-  // Os que mais precisam primeiro (maior sugestão em valor); depois por nome.
-  if (trazer) itens.sort((a, b) => b.sugestao * (b.custo ?? 0) - a.sugestao * (a.custo ?? 0) || a.descricao.localeCompare(b.descricao, 'pt-BR'))
-  return { fornecedor: forn, itens }
+  // Os mais vantajosos primeiro: curva A do fornecedor, e dentro da curva os que mais vendem por dia (giram mais rápido).
+  const ordemCurva = (c: string | null) => (c === 'A' ? 0 : c === 'B' ? 1 : 2)
+  if (trazer) itens.sort((a, b) => ordemCurva(a.curva_forn) - ordemCurva(b.curva_forn) || b.venda_dia - a.venda_dia || (a.abc_forn?.posicao ?? 1e9) - (b.abc_forn?.posicao ?? 1e9) || a.descricao.localeCompare(b.descricao, 'pt-BR'))
+  return { fornecedor: forn, curva_por: curvaPor, mix_itens: abcForn?.total_itens ?? 0, itens }
 }
