@@ -1,0 +1,212 @@
+// Auditoria de bonificação: cada nota de bonificação ao lado da nota faturada do mesmo fornecedor.
+// Mostra a diluição (custo correto), se foi lançada do jeito certo no ERP, a validade e a saída dos itens bonificados.
+
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, Gift, Percent, Receipt, TriangleAlert } from 'lucide-react'
+import { useApi } from '../api'
+import { brl, data as fmtData, dec, int, pct } from '../format'
+import { Empty, ErrorState, Loading, Metric, PageHead } from '../ui'
+import { registrarExportacaoCompleta } from '../exportar'
+
+type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: number }
+type Item = {
+  id: number; descricao: string; classe: string | null; mesmo_produto: boolean; so_bonificado: boolean
+  qtd_faturada: number; qtd_bonificada: number; valor_pago: number; valor_bonificado: number
+  custo_nota: number | null; custo_faturado: number | null; custo_bonificado_lancado: number; custo_diluido: number; custo_erp: number | null; desconto_pct: number | null
+  validade_faturado: string | null; validade_bonificado: string | null; lotes_faturado: string[]; lotes_bonificado: string[]; dias_para_vencer: number | null
+  venda_dia: number; dias_para_vender: number | null; vendido_desde: number; estoque: number
+}
+type Nota = { id: number; numero: string | null; data: string; modelo?: string | null }
+type Evento = {
+  chave: string; data: string; idfornecedor: number; fornecedor: string; faturada: Nota | null
+  bonificacoes: (Nota & { natureza: number | null; como_compra: boolean; na_faturada: boolean })[]
+  valor_faturado: number; valor_bonificado: number; bonificacao_pct: number | null; valor_outro_produto: number
+  itens_bonificados: number; itens_mesmo_produto: number; itens_outro_produto: number; custo_indevido: number
+  nivel: 'erro' | 'atencao' | 'ok'; sinais: Sinal[]; itens: Item[]
+}
+type Total = { eventos: number; valor_faturado: number; valor_bonificado: number; bonificacao_pct: number | null; com_erro: number; com_atencao: number; ok: number; custo_indevido: number; lancadas_como_compra: number; validade_problema: number; sem_saida: number }
+type Res = { de: string; ate: string; ratear: boolean; eventos: Evento[]; total: Total }
+type Forn = { idfornecedor: number; nome: string | null }
+type Filtro = 'todos' | 'erro' | 'validade' | 'sem_saida' | 'outro'
+
+const hoje = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)
+const menos = (d: string, k: number) => new Date(Date.parse(`${d}T12:00:00Z`) - k * 86_400_000).toISOString().slice(0, 10)
+const NIVEL = { erro: 'Problema', atencao: 'Atenção', ok: 'OK' } as const
+const SINAL_ROT: Record<string, string> = {
+  natureza: 'Lançada como compra', custo_bonificado: 'Bonificação com custo', custo_nao_diluido: 'Custo não diluído', sem_faturada: 'Sem nota faturada',
+  sem_fornecedor: 'Sem fornecedor', outro_produto: 'Produto diferente', validade_menor: 'Validade menor', validade_curta: 'Validade curta',
+  vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente',
+}
+const VALIDADE = new Set(['validade_menor', 'validade_curta', 'vence_antes'])
+const nf = (n: Nota) => `NF ${n.numero ?? n.id}`
+
+function situacaoValidade(i: Item) {
+  if (!i.qtd_bonificada) return null
+  if (i.dias_para_vencer === null) return { cls: '', txt: 'sem validade' }
+  if (i.dias_para_vencer < 0) return { cls: 'bon-ruim', txt: 'vencida / errada' }
+  if (i.dias_para_vender !== null && i.dias_para_vender > i.dias_para_vencer) return { cls: 'bon-ruim', txt: `vende em ${int(i.dias_para_vender)} d` }
+  if (i.dias_para_vencer < 90) return { cls: 'bon-alerta', txt: `${int(i.dias_para_vencer)} d` }
+  return { cls: 'bon-bom', txt: `${int(i.dias_para_vencer)} d` }
+}
+
+export default function Bonificacao() {
+  const [de, setDe] = useState(() => menos(hoje(), 89))
+  const [ate, setAte] = useState(hoje)
+  const [forn, setForn] = useState('')
+  const [ratear, setRatear] = useState(true)
+  const [filtro, setFiltro] = useState<Filtro>('todos')
+  const [aberto, setAberto] = useState<Set<string>>(new Set())
+  const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
+  const qs = `de=${de}&ate=${ate}${forn ? `&fornecedor=${forn}` : ''}${ratear ? '' : '&ratear=0'}`
+  const { data: r, error, loading, reload } = useApi<Res>(`dash/bonificacao?${qs}`)
+
+  const eventos = useMemo(() => (r?.eventos ?? []).filter(e =>
+    filtro === 'todos' ? true
+      : filtro === 'erro' ? e.nivel === 'erro'
+      : filtro === 'validade' ? e.sinais.some(s => VALIDADE.has(s.codigo))
+      : filtro === 'sem_saida' ? e.sinais.some(s => s.codigo === 'sem_saida')
+      : e.itens_outro_produto > 0), [r, filtro])
+
+  useEffect(() => registrarExportacaoCompleta('bonificacao', async () => ({
+    colunas: [
+      { chave: 'data', titulo: 'Entrada', tipo: 'data' }, { chave: 'fornecedor', titulo: 'Fornecedor', tipo: 'texto' },
+      { chave: 'faturada', titulo: 'Nota faturada', tipo: 'texto' }, { chave: 'bonificacao', titulo: 'Nota bonificação', tipo: 'texto' },
+      { chave: 'produto', titulo: 'Produto', tipo: 'texto' }, { chave: 'qf', titulo: 'Qtd faturada', tipo: 'numero' }, { chave: 'qb', titulo: 'Qtd bonificada', tipo: 'numero' },
+      { chave: 'desc', titulo: 'Desconto %', tipo: 'pct' }, { chave: 'cf', titulo: 'Custo faturado', tipo: 'moeda' }, { chave: 'cd', titulo: 'Custo diluído', tipo: 'moeda' },
+      { chave: 'ce', titulo: 'Custo lançado no ERP', tipo: 'moeda' }, { chave: 'cb', titulo: 'Custo lançado na bonificação', tipo: 'moeda' },
+      { chave: 'vf', titulo: 'Validade faturado', tipo: 'data' }, { chave: 'vb', titulo: 'Validade bonificado', tipo: 'data' },
+      { chave: 'vd', titulo: 'Venda/dia', tipo: 'numero' }, { chave: 'vendido', titulo: 'Vendido desde a entrada', tipo: 'numero' },
+      { chave: 'sinais', titulo: 'Sinais', tipo: 'texto' },
+    ],
+    linhas: eventos.flatMap(e => e.itens.filter(i => i.qtd_bonificada > 0).map(i => ({
+      data: e.data, fornecedor: e.fornecedor, faturada: e.faturada ? nf(e.faturada) : 'não encontrada', bonificacao: e.bonificacoes.map(nf).join(', '),
+      produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
+      vf: i.validade_faturado, vb: i.validade_bonificado, vd: i.venda_dia, vendido: i.vendido_desde,
+      sinais: e.sinais.filter(s => s.item === i.id).map(s => SINAL_ROT[s.codigo] ?? s.codigo).join(', '),
+    }))),
+  })), [eventos])
+
+  // O detalhe aberto ocupa só a largura visível da tabela (que rola para o lado no celular), sem alargá-la.
+  const caixa = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = caixa.current; if (!el) return
+    const ro = new ResizeObserver(() => el.style.setProperty('--bon-w', `${el.clientWidth}px`)); ro.observe(el)
+    return () => ro.disconnect()
+  }, [eventos.length > 0])
+  const alternar = (k: string) => setAberto(a => { const n = new Set(a); if (n.has(k)) n.delete(k); else n.add(k); return n })
+  const t = r?.total
+  const chip = (id: Filtro, txt: string, n?: number) => <button type="button" className="chip" aria-pressed={filtro === id} onClick={() => setFiltro(id)}>{txt}{n !== undefined && <span className="count">{int(n)}</span>}</button>
+
+  return (
+    <>
+      <PageHead section="Estoque" title="Auditoria de bonificação">
+        Cada nota de bonificação ao lado da nota faturada do mesmo fornecedor: quanto a bonificação baixa o custo (diluição), se foi lançada do jeito certo, a validade e a saída dos itens.
+      </PageHead>
+
+      <div className="toolbar bon-filtros" data-exportar="nao">
+        <label>De <input type="date" value={de} max={ate} onChange={e => e.target.value && setDe(e.target.value)} /></label>
+        <label>Até <input type="date" value={ate} min={de} onChange={e => e.target.value && setAte(e.target.value)} /></label>
+        <label>Fornecedor
+          <select value={forn} onChange={e => setForn(e.target.value)}>
+            <option value="">Todos</option>
+            {(lista.data?.rows ?? []).map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome || `Fornecedor ${f.idfornecedor}`}</option>)}
+          </select>
+        </label>
+        <label className="bon-check"><input type="checkbox" checked={ratear} onChange={e => setRatear(e.target.checked)} /> Ratear brinde/outro produto no custo do faturado</label>
+      </div>
+
+      {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading /> : <>
+        <div className="metrics">
+          <Metric icon={<Gift size={18} />} tone="purple" label="Bonificações" value={int(t!.eventos)} detail={`${brl(t!.valor_bonificado)} em mercadoria`} />
+          <Metric icon={<Percent size={18} />} tone="green" label="Bonificação média" value={pct(t!.bonificacao_pct, 2)} detail={`sobre ${brl(t!.valor_faturado)} faturado`} />
+          <Metric icon={<Receipt size={18} />} tone="red" label="Lançadas como compra" value={int(t!.lancadas_como_compra)} detail={`${brl(t!.custo_indevido)} de custo que a loja não pagou`} />
+          <Metric icon={<CalendarClock size={18} />} tone="gold" label="Problema de validade" value={int(t!.validade_problema)} detail="validade curta, menor que a faturada ou vence antes de vender" onClick={() => setFiltro(filtro === 'validade' ? 'todos' : 'validade')} pressed={filtro === 'validade'} />
+        </div>
+
+        {t!.lancadas_como_compra > 0 && <div className="notice error bon-aviso" role="note"><TriangleAlert size={18} aria-hidden /><div>
+          <strong>{t!.lancadas_como_compra === t!.eventos ? 'Todas as bonificações do período foram lançadas' : `${int(t!.lancadas_como_compra)} de ${int(t!.eventos)} bonificações foram lançadas`} com a natureza COMPRA.</strong>{' '}
+          Assim o ERP gera conta a pagar e dá custo cheio à mercadoria bonificada, e o custo médio sobe sem a loja ter pago. O certo é a natureza BONIFICAÇÃO (dentro ou fora do estado), que entra no estoque sem financeiro e sem custo; aí o próprio custo médio dilui.
+        </div></div>}
+
+        <div className="chips bon-chips" data-exportar="nao" role="group" aria-label="Mostrar">
+          {chip('todos', 'Todas', t!.eventos)}{chip('erro', 'Com problema', t!.com_erro)}{chip('validade', 'Validade', t!.validade_problema)}{chip('sem_saida', 'Sem saída', t!.sem_saida)}{chip('outro', 'Produto diferente', r.eventos.filter(e => e.itens_outro_produto > 0).length)}
+        </div>
+
+        {loading && <p className="muted bon-hint">Atualizando…</p>}
+        {!eventos.length ? <Empty>Nenhuma nota de bonificação {filtro === 'todos' ? 'no período' : 'com esse filtro'}.</Empty> :
+          <div className="table-wrap" ref={caixa} data-exportar-completo="bonificacao" data-exportar-titulo="Itens bonificados">
+            <table className="bon-tabela" data-ordenar="nao">
+              <caption className="sr-only">Bonificações do período</caption>
+              <thead><tr><th /><th>Entrada</th><th>Fornecedor</th><th>Notas</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">%</th><th className="r">Itens</th><th className="r">Custo indevido</th><th>Situação</th></tr></thead>
+              <tbody>{eventos.map(e => {
+                const ab = aberto.has(e.chave)
+                return <Fragment key={e.chave}>
+                  <tr className={`bon-ev bon-${e.nivel}`} onClick={() => alternar(e.chave)}>
+                    <td><button type="button" className="icon-btn" aria-expanded={ab} aria-label={ab ? 'Fechar detalhes' : 'Ver detalhes'} onClick={ev => { ev.stopPropagation(); alternar(e.chave) }}>{ab ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button></td>
+                    <td>{fmtData(e.data)}</td>
+                    <td className="wrap">{e.fornecedor}</td>
+                    <td className="wrap"><small>Faturada: {e.faturada ? `${nf(e.faturada)} (${fmtData(e.faturada.data)})` : <span className="bon-ruim">não encontrada</span>}</small>
+                      <small>Bonificação: {e.bonificacoes.map(b => `${nf(b)}${b.na_faturada ? ' (na própria nota)' : ''}`).join(', ')}</small></td>
+                    <td className="r money">{e.faturada ? brl(e.valor_faturado) : '—'}</td>
+                    <td className="r money">{brl(e.valor_bonificado)}</td>
+                    <td className="r">{pct(e.bonificacao_pct, 2)}</td>
+                    <td className="r bon-n-itens">{int(e.itens_bonificados)}<small>{e.itens_mesmo_produto} iguais</small>{e.itens_outro_produto > 0 && <small>{e.itens_outro_produto} {e.itens_outro_produto === 1 ? 'outro' : 'outros'}</small>}</td>
+                    <td className="r money">{e.custo_indevido > 0 ? <span className="bon-ruim">{brl(e.custo_indevido)}</span> : '—'}</td>
+                    <td><span className={`bon-tag bon-tag-${e.nivel}`}>{NIVEL[e.nivel]}</span>
+                      <small>{[...new Set(e.sinais.filter(s => s.nivel !== 'info').map(s => SINAL_ROT[s.codigo] ?? s.codigo))].join(' · ')}</small></td>
+                  </tr>
+                  {ab && <tr className="bon-det"><td colSpan={10}><Detalhe e={e} ratear={r.ratear} /></td></tr>}
+                </Fragment>
+              })}</tbody>
+            </table>
+          </div>}
+
+        <details className="bon-legenda" data-exportar="nao">
+          <summary>Como a auditoria calcula</summary>
+          <ul>
+            <li><b>Par de notas:</b> a nota de bonificação é ligada à nota faturada do mesmo fornecedor (cadastros unificados contam como um), de 4 dias antes a 4 dias depois, com mais produtos em comum. Bonificação dentro da própria nota faturada fica com ela.</li>
+            <li><b>Mesmo produto:</b> custo diluído = custo pago no faturado ÷ (unidades faturadas + bonificadas). Desconto = bonificadas ÷ total. Ex.: 10 pagas a R$ 100 + 2 bonificadas → R$ 1.000 ÷ 12 = R$ 83,33.</li>
+            <li><b>Produto diferente</b> (brinde, amostra, outro item): o item bonificado custa zero. Com o rateio ligado, o valor dele na nota reduz o custo de todos os itens faturados, na proporção do valor.</li>
+            <li><b>Custo faturado</b> é o custo que o ERP deu às linhas faturadas (com impostos e frete). <b>Custo lançado no ERP</b> é a média de faturado + bonificado como foi lançado. <b>Custo indevido</b> é o custo que entrou nas linhas bonificadas.</li>
+            <li><b>Validade:</b> bonificação vencida ou com validade errada, com menos de 90 dias, mais de 30 dias menor que a do faturado, ou que vence antes de vender faturado + bonificado no ritmo dos últimos 90 dias.</li>
+            <li><b>Sem saída:</b> item bonificado sem venda nos últimos 90 dias e sem venda desde a entrada.</li>
+          </ul>
+        </details>
+      </>}
+    </>
+  )
+}
+
+function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
+  const [todos, setTodos] = useState(false)
+  const itens = todos ? e.itens : e.itens.filter(i => i.qtd_bonificada > 0)
+  const ordem = { erro: 0, atencao: 1, info: 2 }
+  const sinais = [...e.sinais].sort((a, b) => ordem[a.nivel] - ordem[b.nivel])
+  return (
+    <div className="bon-detalhe">
+      <ul className="bon-sinais">{sinais.map((s, k) => <li key={k} className={`bon-s-${s.nivel}`}>{s.nivel === 'info' ? <CircleAlert size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />}<span>{s.texto}</span></li>)}</ul>
+      {e.valor_outro_produto > 0 && <p className="muted bon-hint">Brinde/outro produto: {brl(e.valor_outro_produto)} {ratear ? `rateados no custo dos itens faturados (−${pct(e.valor_faturado ? e.valor_outro_produto * 100 / e.valor_faturado : 0, 2)}).` : 'com custo zero, sem rateio.'}</p>}
+      <div className="table-wrap"><table className="bon-itens">
+        <caption className="sr-only">Itens</caption>
+        <thead><tr><th>Produto</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">Desconto</th><th className="r">Custo faturado</th><th className="r">Custo diluído</th><th className="r">Lançado no ERP</th><th>Validade fat. → bonif.</th><th>Vence em</th><th className="r">Venda/dia</th><th className="r">Vendido desde</th></tr></thead>
+        <tbody>{itens.map(i => {
+          const v = situacaoValidade(i), dif = i.custo_erp !== null && i.custo_diluido > 0 ? i.custo_erp - i.custo_diluido : i.custo_erp !== null && i.so_bonificado ? i.custo_erp : null
+          return <tr key={i.id}>
+            <td className="wrap">{i.descricao}<small>{i.so_bonificado ? 'só na bonificação' : i.mesmo_produto ? 'faturado e bonificado' : 'só faturado'}{i.classe ? ` · curva ${i.classe}` : ''}{i.lotes_bonificado.length ? ` · lote bonif. ${i.lotes_bonificado.join(', ')}` : ''}</small></td>
+            <td className="r">{i.qtd_faturada ? dec(i.qtd_faturada) : '—'}</td>
+            <td className="r">{i.qtd_bonificada ? <b>{dec(i.qtd_bonificada)}</b> : '—'}</td>
+            <td className="r">{pct(i.desconto_pct, 1)}</td>
+            <td className="r money">{i.custo_faturado === null ? '—' : brl(i.custo_faturado)}</td>
+            <td className="r money"><b>{brl(i.custo_diluido)}</b></td>
+            <td className="r money">{i.custo_erp === null ? '—' : brl(i.custo_erp)}{dif !== null && Math.abs(dif) >= 0.01 && <small className={dif > 0 ? 'bon-ruim' : ''}>{dif > 0 ? '+' : '−'}{brl(Math.abs(dif))}/un</small>}</td>
+            <td>{i.validade_faturado ? fmtData(i.validade_faturado) : '—'} → {i.validade_bonificado ? fmtData(i.validade_bonificado) : '—'}</td>
+            <td>{v ? <span className={v.cls}>{v.txt}</span> : '—'}</td>
+            <td className="r">{i.venda_dia > 0 ? dec(i.venda_dia) : <span className={i.qtd_bonificada ? 'bon-alerta' : ''}>sem venda</span>}</td>
+            <td className="r">{dec(i.vendido_desde)}</td>
+          </tr>
+        })}</tbody>
+      </table></div>
+      {e.itens.some(i => i.qtd_bonificada === 0) && <button type="button" className="btn secondary small" onClick={() => setTodos(!todos)}>{todos ? 'Mostrar só os bonificados' : `Mostrar também os ${e.itens.filter(i => !i.qtd_bonificada).length} itens só faturados`}</button>}
+    </div>
+  )
+}

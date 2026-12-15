@@ -21,6 +21,7 @@ import SetoresRegras from './pages/SetoresRegras'
 import Sincronizacao from './pages/Sincronizacao'
 import Compras from './pages/Compras'
 import Pedido from './pages/Pedido'
+import Bonificacao from './pages/Bonificacao'
 import { instalarOrdenacaoTabelas } from './ordenarTabelas'
 
 instalarOrdenacaoTabelas()
@@ -45,7 +46,7 @@ const VendasPrazo = lazy(() => import('./pages/VendasPrazo'))
 const ATALHOS = [
   { to: '/', label: 'Início', icon: LayoutDashboard, end: true },
   { to: '/mes', label: 'Vendas', icon: CalendarRange, prefixos: ['/mes', '/vendedoras', '/clientes'] },
-  { to: '/produtos', label: 'Estoque', icon: Package, prefixos: ['/produtos', '/compras', '/pedido', '/fornecedores', '/conciliacao', '/setores', '/log'] },
+  { to: '/produtos', label: 'Estoque', icon: Package, prefixos: ['/produtos', '/compras', '/pedido', '/bonificacao', '/fornecedores', '/conciliacao', '/setores', '/log'] },
   { to: '/validades', label: 'Validades', icon: CalendarClock },
 ]
 
@@ -216,6 +217,7 @@ function App() {
           <Route path="/mes" element={<Mes />} />
           <Route path="/compras" element={<Compras />} />
           <Route path="/pedido" element={<Pedido />} />
+          <Route path="/bonificacao" element={<Bonificacao />} />
           <Route path="/conciliacao" element={<Conciliacao />} />
           <Route path="/qualidade" element={<Qualidade />} />
           <Route path="/vendedoras" element={<Vendedoras />} />

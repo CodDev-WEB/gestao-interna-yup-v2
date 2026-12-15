@@ -14,6 +14,7 @@ import { lerPonte } from './ponte'
 import { giroFornecedor } from './giro'
 import { controleEmpresa, controleNota, lerNota } from './controleNotas'
 import { pedidoItens } from './pedido'
+import { auditoriaBonificacao } from './bonificacao'
 import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
@@ -633,6 +634,9 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     // Sugestivo de pedido: dados dos itens escolhidos (ou dos itens de um fornecedor) para montar o pedido.
     case 'pedido-itens':
       return pedidoItens(db, q, hojeBelem())
+    // Auditoria de bonificação: nota de bonificação × nota faturada, diluição, lançamento, validade e saída.
+    case 'bonificacao':
+      return auditoriaBonificacao(db, q, hojeBelem())
     case 'pedidos':
       return listarPedidos(db, q)
     case 'pedido':

@@ -1602,3 +1602,40 @@ select, .select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .ped-barra-pct { display: inline-block; width: 60px; height: 6px; border-radius: 3px; background: #eef1f4; margin-right: 8px; vertical-align: middle; overflow: hidden; }
 .ped-barra-pct i { display: block; height: 100%; background: var(--turquoise-ink, #0b7d87); }
 .ped-tabela .ped-curva { padding-left: 4px; padding-right: 4px; }
+
+/* Auditoria de bonificação */
+.bon-filtros label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.bon-filtros select { max-width: 260px; }
+.bon-check { font-weight: 500 !important; }
+.bon-aviso div { min-width: 0; }
+.bon-chips { margin: 0 0 12px; }
+.bon-hint { font-size: 13px; margin: 6px 0; }
+.bon-tabela tr.bon-ev { cursor: pointer; }
+.bon-tabela tr.bon-ev:hover td { background: var(--panel-2, #f6f8fa); }
+.bon-tabela td:nth-child(3) { min-width: 140px; }
+.bon-tabela td:nth-child(4) { min-width: 170px; }
+.bon-tabela td:last-child { min-width: 160px; }
+.bon-tag { display: inline-block; border-radius: 999px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
+.bon-tag-erro { background: var(--critical-soft); color: var(--critical); }
+.bon-tag-atencao { background: var(--warning-soft); color: var(--warning); }
+.bon-tag-ok { background: #e6f6ec; color: var(--good); }
+.bon-ruim { color: var(--critical); font-weight: 600; }
+td small.bon-ruim { color: var(--critical); }
+.bon-alerta { color: var(--warning); font-weight: 600; }
+.bon-bom { color: var(--good); }
+.bon-det > td { background: var(--panel-2, #f6f8fa); padding: 12px 14px; }
+.bon-detalhe { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; box-sizing: border-box; }
+.bon-sinais { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.bon-sinais li { display: flex; gap: 6px; align-items: flex-start; white-space: normal; }
+.bon-sinais li svg { flex: none; margin-top: 2px; }
+.bon-s-erro { color: #8e332d; }
+.bon-s-atencao { color: #6b4a00; }
+.bon-s-info { color: var(--muted); }
+.bon-itens td:first-child { min-width: 200px; }
+.bon-detalhe .btn { justify-self: start; }
+.bon-legenda { margin-top: 18px; font-size: 13px; color: var(--ink-2); }
+.bon-legenda summary { cursor: pointer; font-weight: 600; }
+.bon-legenda li { margin: 4px 0; }
+.bon-n-itens small { white-space: nowrap; }
+.bon-det > td { position: relative; }
+.bon-detalhe { position: sticky; left: 14px; width: calc(var(--bon-w, 100%) - 28px); }
