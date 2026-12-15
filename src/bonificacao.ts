@@ -28,14 +28,14 @@ const dias = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) 
 const blocos = (ids: number[], t = 150) => { const out: number[][] = []; for (let i = 0; i < ids.length; i += t) out.push(ids.slice(i, i + t)); return out }
 const nomePessoa = (p?: { nome: string | null; sobrenome: string | null }) => p ? [p.nome, p.sobrenome].map(x => String(x ?? '').trim()).filter(Boolean).join(' ') || null : null
 // Produto da linha: o código do item; linha sem produto vinculado (código 0) fica separada pela descrição.
-const chaveDe = (l: { idmercadoriavariacao: number | null; descricao: string | null }) => Number(l.idmercadoriavariacao) > 0 ? String(Number(l.idmercadoriavariacao)) : `d:${String(l.descricao ?? '').trim().toUpperCase()}`
+export const chaveDe = (l: { idmercadoriavariacao: number | null; descricao: string | null }) => Number(l.idmercadoriavariacao) > 0 ? String(Number(l.idmercadoriavariacao)) : `d:${String(l.descricao ?? '').trim().toUpperCase()}`
 const loteReal = (l: string | null) => { const t = String(l ?? '').trim(); return t && !/^0*1?$/.test(t) ? t : null }
 const JANELA = 4
 const NATUREZA_BONIF = new Set([10005, 10006])
 const VALIDADE_CURTA = 90
 
 type Doc = { _iddocumento: number; datahora: string; idpessoa: number | null; modelo: string | null; numero: string | null; idnaturezaoperacao: number | null; tipomovimentofinanceiro: string | null; status: string | null }
-type Lin = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number | null; descricao: string | null; qtd: Num; qtdestoque: Num; valtotalliquido: Num; flagbonificacao: string | null; lote: string | null; dtvalidade: string | null }
+export type Lin = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number | null; descricao: string | null; qtd: Num; qtdestoque: Num; valtotalliquido: Num; flagbonificacao: string | null; lote: string | null; dtvalidade: string | null }
 export type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string }
 
 export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoje: string) {
@@ -46,50 +46,8 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
   const fq = q.get('fornecedor'), fornFiltro = fq && /^\d{1,10}$/.test(fq) ? Number(fq) : null
   const ratear = q.get('ratear') !== '0'
 
-  // Notas de entrada do período (com folga da janela) e cadastros unificados de fornecedor.
-  const [docs, unif] = await Promise.all([
-    db.selectAll<Doc>('erp_documento', `idempresa=eq.1&tipomovimento=eq.E&modelo=in.(55,1A)&status=not.in.(C,X)&sync_deleted_at=is.null&datahora=gte.${soma(de, -JANELA)}T03:00:00Z&datahora=lt.${soma(ate, JANELA + 1)}T03:00:00Z&select=_iddocumento,datahora,idpessoa,modelo,numero,idnaturezaoperacao,tipomovimentofinanceiro,status&order=datahora.asc`),
-    db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', 'select=idpessoa,idprincipal').catch(() => []),
-  ])
-  const principal = new Map(unif.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
-  const fornDe = (d: Doc) => { const p = Number(d.idpessoa ?? 0); return principal.get(p) ?? p }
-  const doc = new Map(docs.map(d => [Number(d._iddocumento), d]))
-
-  // Linhas de bonificação do período.
-  const bonLin = (await Promise.all(blocos(docs.map(d => Number(d._iddocumento))).map(b => db.selectAll<Lin>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&flagbonificacao=eq.T&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,qtdestoque,valtotalliquido,flagbonificacao,lote,dtvalidade`)))).flat()
-  const docsBon = [...new Set(bonLin.map(l => Number(l._iddocumento)))].filter(id => {
-    const d = doc.get(id)!; const dia = diaDe(d.datahora)
-    return dia >= de && dia <= ate && (fornFiltro === null || fornDe(d) === fornFiltro)
-  })
+  const { doc, porDoc, fat, bon, grupos, fornDe, docsBon } = await parear(db, de, ate, fornFiltro)
   if (!docsBon.length) return { de, ate, ratear, eventos: [], total: resumo([]) }
-
-  // Candidatas a nota faturada: notas do mesmo fornecedor dentro da janela.
-  const fornBon = new Set(docsBon.map(id => fornDe(doc.get(id)!)))
-  const candidatas = docs.filter(d => fornBon.has(fornDe(d)))
-  const linhas = (await Promise.all(blocos([...new Set([...candidatas.map(d => Number(d._iddocumento)), ...docsBon])]).map(b => db.selectAll<Lin>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,qtdestoque,valtotalliquido,flagbonificacao,lote,dtvalidade&order=_iddocumento.asc,_idsequencia.asc`)))).flat()
-  const porDoc = new Map<number, Lin[]>()
-  for (const l of linhas) { const k = Number(l._iddocumento); porDoc.set(k, [...(porDoc.get(k) ?? []), l]) }
-  const fat = (id: number) => (porDoc.get(id) ?? []).filter(l => l.flagbonificacao !== 'T')
-  const bon = (id: number) => (porDoc.get(id) ?? []).filter(l => l.flagbonificacao === 'T')
-
-  // Cada nota de bonificação com a sua nota faturada.
-  const grupos = new Map<string, { faturada: number | null; bonificacoes: number[] }>()
-  for (const id of docsBon) {
-    const d = doc.get(id)!, t = Date.parse(d.datahora)
-    let alvo: number | null = fat(id).length ? id : null
-    // Cadastro genérico (consumidor/cliente especial) não identifica fornecedor: não dá para achar a nota faturada.
-    if (alvo === null && Number(d.idpessoa ?? 0) > 1) {
-      const itensBon = new Set(bon(id).map(chaveDe))
-      const c = candidatas.filter(x => Number(x._iddocumento) !== id && fornDe(x) === fornDe(d) && fat(Number(x._iddocumento)).length > 0 && Math.abs(Date.parse(x.datahora) - t) <= JANELA * DIA)
-        .map(x => ({ id: Number(x._iddocumento), comum: new Set(fat(Number(x._iddocumento)).map(chaveDe).filter(i => itensBon.has(i))).size, dt: Math.abs(Date.parse(x.datahora) - t), nf: x.modelo === '55' ? 0 : 1 }))
-        .sort((a, b) => b.comum - a.comum || a.nf - b.nf || a.dt - b.dt)
-      alvo = c[0]?.id ?? null
-    }
-    const k = alvo === null ? `b${id}` : `f${alvo}`
-    const g = grupos.get(k) ?? { faturada: alvo, bonificacoes: [] }
-    if (!g.bonificacoes.includes(id)) g.bonificacoes.push(id)
-    grupos.set(k, g)
-  }
 
   // Custos lançados, produtos, ritmo de venda e vendas desde a entrada.
   const todasLin = [...grupos.values()].flatMap(g => [...(g.faturada ? porDoc.get(g.faturada) ?? [] : []), ...g.bonificacoes.flatMap(b => g.faturada === b ? [] : bon(b))])
@@ -109,16 +67,13 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
   const rep = new Map(repo.map(r => [Number(r.idmercadoriavariacao), r]))
   const nome = new Map(nomes.map(p => [Number(p._idpessoa), nomePessoa(p) ?? `Fornecedor ${p._idpessoa}`]))
 
-  const un = (l: Lin) => (n(l.qtdestoque) > 0 ? n(l.qtdestoque) : n(l.qtd))
   const eventos = [...grupos.values()].map(g => {
     const fd = g.faturada ? doc.get(g.faturada)! : null, bd = g.bonificacoes.map(id => doc.get(id)!)
     const data = diaDe((fd ?? bd[0]).datahora)
     const lf = g.faturada ? fat(g.faturada) : []
-    const lb = [...(g.faturada && g.bonificacoes.includes(g.faturada) ? bon(g.faturada) : []), ...g.bonificacoes.filter(b => b !== g.faturada).flatMap(b => bon(b))]
-    const valorFat = lf.reduce((a, l) => a + n(l.valtotalliquido), 0), valorBon = lb.reduce((a, l) => a + n(l.valtotalliquido), 0)
-    const itensFat = new Set(lf.map(chaveDe))
-    const valorOutros = lb.filter(l => !itensFat.has(chaveDe(l))).reduce((a, l) => a + n(l.valtotalliquido), 0)
-    const fatorRateio = ratear && valorFat > 0 ? Math.min(1, valorOutros / valorFat) : 0
+    const lb = linhasBonificadas(g, bon)
+    const valorBon = lb.reduce((a, l) => a + n(l.valtotalliquido), 0)
+    const { k, taxa, valorFat, valorOutros } = rateio(lf, lb, custo, ratear)
     const sinais: Sinal[] = []
 
     // Natureza da operação das notas de bonificação.
@@ -140,7 +95,8 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
       const cl = (l: Lin) => custo.get(`${l._iddocumento}|${l._idsequencia}`)
       const custoFat = f.length && f.every(l => cl(l) !== undefined) ? f.reduce((a, l) => a + cl(l)! * un(l), 0) : pago
       // Custo correto (diluído) por unidade de estoque.
-      const custoCerto = qf > 0 ? (custoFat * (1 - fatorRateio)) / (qf + qb) : 0
+      // Mesmo produto: o pago se divide pelas unidades faturadas + bonificadas. Brinde: com rateio, a parte dele no valor pago.
+      const custoCerto = qf > 0 ? (custoFat * k) / (qf + qb) : qb > 0 && k < 1 ? (valorB * taxa * k) / qb : 0
       // O que o ERP lançou: média do custo lançado nas linhas (faturadas e bonificadas) deste produto.
       const lancadoTot = [...f, ...b].reduce((a, l) => a + custo.get(`${l._iddocumento}|${l._idsequencia}`)! * un(l), 0)
       const temCusto = [...f, ...b].every(l => custo.has(`${l._iddocumento}|${l._idsequencia}`))
@@ -157,7 +113,7 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
       const descricao = p?.descricao ?? b[0]?.descricao ?? f[0]?.descricao ?? `Item ${id}`
       if (idm === null && qb > 0) sinais.push({ nivel: 'atencao', codigo: 'sem_cadastro', item: id, texto: `${descricao}: a linha da bonificação está sem produto vinculado no ERP; a mercadoria não entra no estoque do item até ser vinculada.` })
       if (qb > 0) {
-        if (custoBonLancado > 0.005) sinais.push({ nivel: 'erro', codigo: 'custo_bonificado', item: id, texto: `${descricao}: a bonificação entrou com custo (${fmt(custoBonLancado)} no total), e a loja não pagou por ela.${custoErp !== null ? qf > 0 ? ` Custo lançado ${fmt(custoErp)} por unidade; diluído seria ${fmt(custoCerto)}.` : ' Como não veio na nota faturada, o custo certo é zero.' : ''}` })
+        if (custoBonLancado > 0.005) sinais.push({ nivel: 'erro', codigo: 'custo_bonificado', item: id, texto: `${descricao}: a bonificação entrou com custo (${fmt(custoBonLancado)} no total), e a loja não pagou por ela.${custoErp !== null ? qf > 0 ? ` Custo lançado ${fmt(custoErp)} por unidade; diluído seria ${fmt(custoCerto)}.` : k < 1 ? ` Não veio na nota faturada; com o rateio, o custo certo é ${fmt(custoCerto)} por unidade.` : ' Como não veio na nota faturada, o custo certo é zero.' : ''}` })
         if (valB && valF && dias(valB, valF) > 30) sinais.push({ nivel: 'atencao', codigo: 'validade_menor', item: id, texto: `${descricao}: validade da bonificação (${br(valB)}) é ${dias(valB, valF)} dias menor que a do faturado (${br(valF)}).` })
         if (diasVencer !== null && diasVencer < 0) sinais.push({ nivel: 'erro', codigo: 'validade_curta', item: id, texto: `${descricao}: validade da bonificação ${br(valB!)} é anterior à entrada; chegou vencida ou a validade foi digitada errada.` })
         else if (diasVencer !== null && diasVencer < VALIDADE_CURTA) sinais.push({ nivel: diasVencer < 30 ? 'erro' : 'atencao', codigo: 'validade_curta', item: id, texto: `${descricao}: a bonificação chegou vencendo em ${diasVencer} dias (${br(valB!)}).` })
@@ -178,7 +134,7 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     }).sort((a, b) => Number(b.qtd_bonificada > 0) - Number(a.qtd_bonificada > 0) || a.descricao.localeCompare(b.descricao, 'pt-BR'))
 
     const soOutros = linhasItem.filter(i => i.so_bonificado)
-    if (fd && soOutros.length) sinais.push({ nivel: 'info', codigo: 'outro_produto', texto: `${soOutros.length} ${soOutros.length === 1 ? 'item bonificado não veio' : 'itens bonificados não vieram'} na nota faturada (brinde, amostra ou outro produto): ${fmt(valorOutros)}${ratear ? ', rateados no custo dos itens faturados' : ', com custo zero'}.` })
+    if (fd && soOutros.length) sinais.push({ nivel: 'info', codigo: 'outro_produto', texto: `${soOutros.length} ${soOutros.length === 1 ? 'item bonificado não veio' : 'itens bonificados não vieram'} na nota faturada (brinde, amostra ou outro produto): ${fmt(valorOutros)}${k < 1 ? `; com o rateio, o valor pago se divide entre faturados e brinde e o custo dos faturados cai ${fmtQ((1 - k) * 100)}%` : ', com custo zero'}.` })
     const mesmo = linhasItem.filter(i => i.mesmo_produto).length
     const nivel = sinais.some(s => s.nivel === 'erro') ? 'erro' : sinais.some(s => s.nivel === 'atencao') ? 'atencao' : 'ok'
     const forn = fornDe(fd ?? bd[0])
@@ -187,7 +143,7 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
       faturada: fd ? { id: Number(fd._iddocumento), numero: fd.numero, data: diaDe(fd.datahora), modelo: fd.modelo } : null,
       bonificacoes: bd.map(d => ({ id: Number(d._iddocumento), numero: d.numero, data: diaDe(d.datahora), natureza: d.idnaturezaoperacao, como_compra: Number(d._iddocumento) !== g.faturada && !NATUREZA_BONIF.has(Number(d.idnaturezaoperacao)), na_faturada: Number(d._iddocumento) === g.faturada })),
       valor_faturado: r2(valorFat), valor_bonificado: r2(valorBon), bonificacao_pct: valorFat > 0 ? r2(valorBon * 100 / valorFat) : null,
-      valor_outro_produto: r2(valorOutros), itens_bonificados: linhasItem.filter(i => i.qtd_bonificada > 0).length, itens_mesmo_produto: mesmo, itens_outro_produto: soOutros.length,
+      valor_outro_produto: r2(valorOutros), rateio_pct: r2((1 - k) * 100), itens_bonificados: linhasItem.filter(i => i.qtd_bonificada > 0).length, itens_mesmo_produto: mesmo, itens_outro_produto: soOutros.length,
       custo_indevido: r2(custoIndevido), nivel, sinais, itens: linhasItem,
     }
   }).sort((a, b) => b.data.localeCompare(a.data))
@@ -208,3 +164,71 @@ function resumo(es: { valor_faturado: number; valor_bonificado: number; custo_in
 const fmt = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const fmtQ = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 const br = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+
+export type Grupo = { faturada: number | null; bonificacoes: number[] }
+/** Notas de bonificação com entrada de `de` a `ate`, cada uma ligada à sua nota faturada (grupos por nota faturada). */
+export async function parear(db: Supabase, de: string, ate: string, fornFiltro: number | null) {
+  // Notas de entrada do período (com folga da janela) e cadastros unificados de fornecedor.
+  const [docs, unif] = await Promise.all([
+    db.selectAll<Doc>('erp_documento', `idempresa=eq.1&tipomovimento=eq.E&modelo=in.(55,1A)&status=not.in.(C,X)&sync_deleted_at=is.null&datahora=gte.${soma(de, -JANELA)}T03:00:00Z&datahora=lt.${soma(ate, JANELA + 1)}T03:00:00Z&select=_iddocumento,datahora,idpessoa,modelo,numero,idnaturezaoperacao,tipomovimentofinanceiro,status&order=datahora.asc`),
+    db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', 'select=idpessoa,idprincipal').catch(() => []),
+  ])
+  const principal = new Map(unif.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
+  const fornDe = (d: Doc) => { const p = Number(d.idpessoa ?? 0); return principal.get(p) ?? p }
+  const doc = new Map(docs.map(d => [Number(d._iddocumento), d]))
+
+  // Linhas de bonificação do período.
+  const bonLin = (await Promise.all(blocos(docs.map(d => Number(d._iddocumento))).map(b => db.selectAll<Lin>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&flagbonificacao=eq.T&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,qtdestoque,valtotalliquido,flagbonificacao,lote,dtvalidade`)))).flat()
+  const docsBon = [...new Set(bonLin.map(l => Number(l._iddocumento)))].filter(id => {
+    const d = doc.get(id)!; const dia = diaDe(d.datahora)
+    return dia >= de && dia <= ate && (fornFiltro === null || fornDe(d) === fornFiltro)
+  })
+
+  if (!docsBon.length) return { doc, porDoc: new Map<number, Lin[]>(), fat: (_: number): Lin[] => [], bon: (_: number): Lin[] => [], grupos: new Map<string, Grupo>(), fornDe, docsBon }
+
+  // Candidatas a nota faturada: notas do mesmo fornecedor dentro da janela.
+  const fornBon = new Set(docsBon.map(id => fornDe(doc.get(id)!)))
+  const candidatas = docs.filter(d => fornBon.has(fornDe(d)))
+  const linhas = (await Promise.all(blocos([...new Set([...candidatas.map(d => Number(d._iddocumento)), ...docsBon])]).map(b => db.selectAll<Lin>('erp_documento_mercadoria', `_iddocumento=in.(${b.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,qtdestoque,valtotalliquido,flagbonificacao,lote,dtvalidade&order=_iddocumento.asc,_idsequencia.asc`)))).flat()
+  const porDoc = new Map<number, Lin[]>()
+  for (const l of linhas) { const k = Number(l._iddocumento); porDoc.set(k, [...(porDoc.get(k) ?? []), l]) }
+  const fat = (id: number) => (porDoc.get(id) ?? []).filter(l => l.flagbonificacao !== 'T')
+  const bon = (id: number) => (porDoc.get(id) ?? []).filter(l => l.flagbonificacao === 'T')
+
+  // Cada nota de bonificação com a sua nota faturada.
+  const grupos = new Map<string, Grupo>()
+  for (const id of docsBon) {
+    const d = doc.get(id)!, t = Date.parse(d.datahora)
+    let alvo: number | null = fat(id).length ? id : null
+    // Cadastro genérico (consumidor/cliente especial) não identifica fornecedor: não dá para achar a nota faturada.
+    if (alvo === null && Number(d.idpessoa ?? 0) > 1) {
+      const itensBon = new Set(bon(id).map(chaveDe))
+      const c = candidatas.filter(x => Number(x._iddocumento) !== id && fornDe(x) === fornDe(d) && fat(Number(x._iddocumento)).length > 0 && Math.abs(Date.parse(x.datahora) - t) <= JANELA * DIA)
+        .map(x => ({ id: Number(x._iddocumento), comum: new Set(fat(Number(x._iddocumento)).map(chaveDe).filter(i => itensBon.has(i))).size, dt: Math.abs(Date.parse(x.datahora) - t), nf: x.modelo === '55' ? 0 : 1 }))
+        .sort((a, b) => b.comum - a.comum || a.nf - b.nf || a.dt - b.dt)
+      alvo = c[0]?.id ?? null
+    }
+    const k = alvo === null ? `b${id}` : `f${alvo}`
+    const g = grupos.get(k) ?? { faturada: alvo, bonificacoes: [] }
+    if (!g.bonificacoes.includes(id)) g.bonificacoes.push(id)
+    grupos.set(k, g)
+  }
+
+  return { doc, porDoc, fat, bon, grupos, fornDe, docsBon }
+}
+
+/** Linhas bonificadas de um grupo (as da própria nota faturada e as das notas de bonificação). */
+export const linhasBonificadas = (g: Grupo, bon: (id: number) => Lin[]) => [...(g.faturada && g.bonificacoes.includes(g.faturada) ? bon(g.faturada) : []), ...g.bonificacoes.filter(b => b !== g.faturada).flatMap(b => bon(b))]
+/** Rateio do brinde: o valor pago na nota faturada se divide entre os itens faturados e os bonificados que não vieram
+ *  faturados, na proporção do valor na nota. k = parte que fica com os faturados; taxa = custo do ERP ÷ valor da nota
+ *  (impostos e frete), para dar ao brinde o mesmo acréscimo. Sem rateio (ou sem nota faturada), k = 1 e o brinde custa zero. */
+export function rateio(lf: Lin[], lb: Lin[], custo: Map<string, number>, ratear: boolean) {
+  const valorFat = lf.reduce((a, l) => a + n(l.valtotalliquido), 0)
+  const noFat = new Set(lf.map(chaveDe))
+  const valorOutros = lb.filter(l => !noFat.has(chaveDe(l))).reduce((a, l) => a + n(l.valtotalliquido), 0)
+  const custoFat = lf.every(l => custo.has(`${l._iddocumento}|${l._idsequencia}`)) ? lf.reduce((a, l) => a + custo.get(`${l._iddocumento}|${l._idsequencia}`)! * un(l), 0) : 0
+  const k = ratear && valorFat > 0 ? valorFat / (valorFat + valorOutros) : 1
+  const taxa = valorFat > 0 && custoFat > 0 ? custoFat / valorFat : 1
+  return { k, taxa, valorFat, valorOutros, noFat, comRateio: ratear && valorFat > 0 && valorOutros > 0 }
+}
+export const un = (l: { qtd: Num; qtdestoque: Num }) => (n(l.qtdestoque) > 0 ? n(l.qtdestoque) : n(l.qtd))
