@@ -2,15 +2,15 @@
 // Mostra a diluição (custo correto), se foi lançada do jeito certo no ERP, a validade e a saída dos itens bonificados.
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, Gift, Percent, Receipt, TriangleAlert } from 'lucide-react'
+import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, Gift, Package, Percent, Receipt, TrendingDown, TriangleAlert } from 'lucide-react'
 import { useApi } from '../api'
 import { brl, data as fmtData, dec, int, pct } from '../format'
-import { Empty, ErrorState, Loading, Metric, PageHead } from '../ui'
+import { Empty, ErrorState, Loading, Metric, PageHead, Tabs } from '../ui'
 import { registrarExportacaoCompleta } from '../exportar'
 
-type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: number }
+type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string }
 type Item = {
-  id: number; descricao: string; classe: string | null; mesmo_produto: boolean; so_bonificado: boolean
+  id: string; idmercadoriavariacao: number | null; descricao: string; classe: string | null; mesmo_produto: boolean; so_bonificado: boolean
   qtd_faturada: number; qtd_bonificada: number; valor_pago: number; valor_bonificado: number
   custo_nota: number | null; custo_faturado: number | null; custo_bonificado_lancado: number; custo_diluido: number; custo_erp: number | null; desconto_pct: number | null
   validade_faturado: string | null; validade_bonificado: string | null; lotes_faturado: string[]; lotes_bonificado: string[]; dias_para_vencer: number | null
@@ -27,6 +27,13 @@ type Evento = {
 type Total = { eventos: number; valor_faturado: number; valor_bonificado: number; bonificacao_pct: number | null; com_erro: number; com_atencao: number; ok: number; custo_indevido: number; lancadas_como_compra: number; validade_problema: number; sem_saida: number }
 type Res = { de: string; ate: string; ratear: boolean; eventos: Evento[]; total: Total }
 type Forn = { idfornecedor: number; nome: string | null }
+type Inflado = {
+  id: number; descricao: string; fornecedor: string; bonificacoes_custo: number; unidades_bonificadas: number; ultima_bonificacao: string | null
+  custo_medio_erp: number | null; custo_medio_correto: number | null; inflado_unidade: number; inflado_pct: number | null
+  estoque: number; valor_inflado_estoque: number; saidas_desde: number; lucro_nao_mostrado: number
+}
+type ResInflado = { desde: string; itens: Inflado[]; total: { itens: number; ainda_inflados: number; custo_lancado_bonificacoes: number; valor_inflado_estoque: number; lucro_nao_mostrado: number } }
+type Aba = 'notas' | 'custo'
 type Filtro = 'todos' | 'erro' | 'validade' | 'sem_saida' | 'outro'
 
 const hoje = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)
@@ -35,7 +42,7 @@ const NIVEL = { erro: 'Problema', atencao: 'Atenção', ok: 'OK' } as const
 const SINAL_ROT: Record<string, string> = {
   natureza: 'Lançada como compra', custo_bonificado: 'Bonificação com custo', custo_nao_diluido: 'Custo não diluído', sem_faturada: 'Sem nota faturada',
   sem_fornecedor: 'Sem fornecedor', outro_produto: 'Produto diferente', validade_menor: 'Validade menor', validade_curta: 'Validade curta',
-  vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente',
+  vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente', sem_cadastro: 'Sem produto vinculado',
 }
 const VALIDADE = new Set(['validade_menor', 'validade_curta', 'vence_antes'])
 const nf = (n: Nota) => `NF ${n.numero ?? n.id}`
@@ -55,10 +62,11 @@ export default function Bonificacao() {
   const [forn, setForn] = useState('')
   const [ratear, setRatear] = useState(true)
   const [filtro, setFiltro] = useState<Filtro>('todos')
+  const [aba, setAba] = useState<Aba>('notas')
   const [aberto, setAberto] = useState<Set<string>>(new Set())
   const lista = useApi<{ rows: Forn[] }>('dash/fornecedores?limit=200&offset=0&ordem=nome&dir=asc')
   const qs = `de=${de}&ate=${ate}${forn ? `&fornecedor=${forn}` : ''}${ratear ? '' : '&ratear=0'}`
-  const { data: r, error, loading, reload } = useApi<Res>(`dash/bonificacao?${qs}`)
+  const { data: r, error, loading, reload } = useApi<Res>(aba === 'notas' ? `dash/bonificacao?${qs}` : null)
 
   const eventos = useMemo(() => (r?.eventos ?? []).filter(e =>
     filtro === 'todos' ? true
@@ -99,23 +107,23 @@ export default function Bonificacao() {
 
   return (
     <>
-      <PageHead section="Estoque" title="Auditoria de bonificação">
+      <PageHead section="Estoque" title="Auditoria de bonificação" tabs={<Tabs abas label="Visão" value={aba} onChange={setAba} options={[{ id: 'notas', label: 'Notas de bonificação' }, { id: 'custo', label: 'Custo médio inflado' }]} />}>
         Cada nota de bonificação ao lado da nota faturada do mesmo fornecedor: quanto a bonificação baixa o custo (diluição), se foi lançada do jeito certo, a validade e a saída dos itens.
       </PageHead>
 
       <div className="toolbar bon-filtros" data-exportar="nao">
-        <label>De <input type="date" value={de} max={ate} onChange={e => e.target.value && setDe(e.target.value)} /></label>
-        <label>Até <input type="date" value={ate} min={de} onChange={e => e.target.value && setAte(e.target.value)} /></label>
+        {aba === 'notas' && <><label>De <input type="date" value={de} max={ate} onChange={e => e.target.value && setDe(e.target.value)} /></label>
+        <label>Até <input type="date" value={ate} min={de} onChange={e => e.target.value && setAte(e.target.value)} /></label></>}
         <label>Fornecedor
           <select value={forn} onChange={e => setForn(e.target.value)}>
             <option value="">Todos</option>
             {(lista.data?.rows ?? []).map(f => <option key={f.idfornecedor} value={f.idfornecedor}>{f.nome || `Fornecedor ${f.idfornecedor}`}</option>)}
           </select>
         </label>
-        <label className="bon-check"><input type="checkbox" checked={ratear} onChange={e => setRatear(e.target.checked)} /> Ratear brinde/outro produto no custo do faturado</label>
+        {aba === 'notas' && <label className="bon-check"><input type="checkbox" checked={ratear} onChange={e => setRatear(e.target.checked)} /> Ratear brinde/outro produto no custo do faturado</label>}
       </div>
 
-      {error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading /> : <>
+      {aba === 'custo' ? <CustoInflado forn={forn} /> : error ? <ErrorState message={error} onRetry={reload} /> : !r ? <Loading /> : <>
         <div className="metrics">
           <Metric icon={<Gift size={18} />} tone="purple" label="Bonificações" value={int(t!.eventos)} detail={`${brl(t!.valor_bonificado)} em mercadoria`} />
           <Metric icon={<Percent size={18} />} tone="green" label="Bonificação média" value={pct(t!.bonificacao_pct, 2)} detail={`sobre ${brl(t!.valor_faturado)} faturado`} />
@@ -209,4 +217,51 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
       {e.itens.some(i => i.qtd_bonificada === 0) && <button type="button" className="btn secondary small" onClick={() => setTodos(!todos)}>{todos ? 'Mostrar só os bonificados' : `Mostrar também os ${e.itens.filter(i => !i.qtd_bonificada).length} itens só faturados`}</button>}
     </div>
   )
+}
+
+function CustoInflado({ forn }: { forn: string }) {
+  const [todos, setTodos] = useState(false)
+  const { data: r, error, reload } = useApi<ResInflado>(`dash/bonificacao-custo${forn ? `?fornecedor=${forn}` : ''}`)
+  if (error) return <ErrorState message={error} onRetry={reload} />
+  if (!r) return <Loading />
+  const t = r.total, itens = todos ? r.itens : r.itens.filter(i => i.inflado_unidade >= 0.01)
+  return <>
+    <div className="metrics">
+      <Metric icon={<Package size={18} />} tone="red" label="Itens com custo médio inflado" value={int(t.ainda_inflados)} detail={`de ${int(t.itens)} que receberam bonificação com custo`} />
+      <Metric icon={<Receipt size={18} />} tone="gold" label="A mais no estoque hoje" value={brl(t.valor_inflado_estoque)} detail="estoque atual × custo a mais por unidade" />
+      <Metric icon={<TrendingDown size={18} />} tone="purple" label="Lucro que não apareceu" value={brl(t.lucro_nao_mostrado)} detail="custo a mais nas saídas desde a bonificação" />
+      <Metric icon={<Gift size={18} />} tone="blue" label="Custo lançado nas bonificações" value={brl(t.custo_lancado_bonificacoes)} detail={`notas desde ${fmtData(r.desde)}`} />
+    </div>
+    <p className="muted bon-hint">Custo médio que o ERP tem hoje e o que teria se as bonificações dos últimos 12 meses entrassem com custo zero. Compras feitas depois da bonificação já diluíram parte da diferença; o que ainda está inflado aparece aqui. Para corrigir, ajuste no ERP o custo médio do item para o <b>custo correto</b> e lance as próximas bonificações com a natureza BONIFICAÇÃO.</p>
+    <div className="chips bon-chips" data-exportar="nao" role="group" aria-label="Mostrar">
+      <button type="button" className="chip" aria-pressed={!todos} onClick={() => setTodos(false)}>Ainda inflados<span className="count">{int(t.ainda_inflados)}</span></button>
+      <button type="button" className="chip" aria-pressed={todos} onClick={() => setTodos(true)}>Todos que receberam bonificação<span className="count">{int(t.itens)}</span></button>
+    </div>
+    {!itens.length ? <Empty>Nenhum item com custo médio inflado por bonificação.</Empty> :
+      <div className="table-wrap" data-exportar-titulo="Custo médio inflado"><table className="bon-inflado">
+        <caption className="sr-only">Custo médio inflado pela bonificação</caption>
+        <thead><tr><th>Produto</th><th className="r">Custo médio no ERP</th><th className="r">Custo correto</th><th className="r">A mais por unidade</th><th className="r">Estoque</th><th className="r">A mais no estoque</th><th className="r">Lucro que não apareceu</th><th className="r">Custo nas bonificações</th><th>Última bonificação</th></tr></thead>
+        <tbody>{itens.map(i => <tr key={i.id}>
+          <td className="wrap">{i.descricao}<small>{i.fornecedor}</small></td>
+          <td className="r money">{i.custo_medio_erp === null ? '—' : brl(i.custo_medio_erp)}</td>
+          <td className="r money"><b>{i.custo_medio_correto === null ? '—' : brl(i.custo_medio_correto)}</b>{i.custo_medio_correto === 0 && <small>só veio bonificado</small>}</td>
+          <td className="r money">{i.inflado_unidade >= 0.01 ? <span className="bon-ruim">+{brl(i.inflado_unidade)}</span> : '—'}{i.inflado_pct !== null && i.inflado_unidade >= 0.01 && <small>+{pct(i.inflado_pct, 1)}</small>}</td>
+          <td className="r">{dec(i.estoque)}</td>
+          <td className="r money">{i.valor_inflado_estoque > 0 ? brl(i.valor_inflado_estoque) : '—'}</td>
+          <td className="r money">{i.lucro_nao_mostrado > 0 ? brl(i.lucro_nao_mostrado) : '—'}{i.saidas_desde > 0 && <small>{dec(i.saidas_desde)} un saíram</small>}</td>
+          <td className="r money">{brl(i.bonificacoes_custo)}<small>{dec(i.unidades_bonificadas)} un</small></td>
+          <td>{i.ultima_bonificacao ? fmtData(i.ultima_bonificacao) : '—'}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    <details className="bon-legenda" data-exportar="nao">
+      <summary>Como o custo inflado é calculado</summary>
+      <ul>
+        <li>Para cada item, o histórico de estoque do ERP é refeito desde a primeira bonificação dos últimos 12 meses, olhando só a diferença que a bonificação lançada com custo causou no custo médio.</li>
+        <li>Na entrada da bonificação, a diferença sobe: custo lançado nela ÷ saldo depois da entrada. Ex.: 10 em estoque a R$ 100 + 2 bonificadas lançadas a R$ 100 → o ERP fica em R$ 100, o certo é R$ 1.000 ÷ 12 = R$ 83,33 (R$ 16,67 a mais).</li>
+        <li>Cada compra depois dilui a diferença (saldo antes ÷ saldo depois). Se o estoque tinha zerado, o custo médio recomeça pela compra e a diferença some.</li>
+        <li><b>Custo correto</b> = custo médio do ERP − diferença. "Só veio bonificado": o estoque inteiro veio de bonificação, então o custo certo é zero (sem ratear o brinde em outros itens).</li>
+        <li><b>Lucro que não apareceu</b>: cada saída de estoque (venda ou baixa) levou o custo a mais daquele momento, então o lucro mostrado nas vendas ficou menor. Não passa do custo que entrou com as bonificações.</li>
+      </ul>
+    </details>
+  </>
 }

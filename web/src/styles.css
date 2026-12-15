@@ -1639,3 +1639,4 @@ td small.bon-ruim { color: var(--critical); }
 .bon-n-itens small { white-space: nowrap; }
 .bon-det > td { position: relative; }
 .bon-detalhe { position: sticky; left: 14px; width: calc(var(--bon-w, 100%) - 28px); }
+.bon-inflado td:first-child { min-width: 220px; }

@@ -27,6 +27,8 @@ const soma = (d: string, k: number) => new Date(Date.parse(`${d}T12:00:00Z`) + k
 const dias = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DIA)
 const blocos = (ids: number[], t = 150) => { const out: number[][] = []; for (let i = 0; i < ids.length; i += t) out.push(ids.slice(i, i + t)); return out }
 const nomePessoa = (p?: { nome: string | null; sobrenome: string | null }) => p ? [p.nome, p.sobrenome].map(x => String(x ?? '').trim()).filter(Boolean).join(' ') || null : null
+// Produto da linha: o código do item; linha sem produto vinculado (código 0) fica separada pela descrição.
+const chaveDe = (l: { idmercadoriavariacao: number | null; descricao: string | null }) => Number(l.idmercadoriavariacao) > 0 ? String(Number(l.idmercadoriavariacao)) : `d:${String(l.descricao ?? '').trim().toUpperCase()}`
 const loteReal = (l: string | null) => { const t = String(l ?? '').trim(); return t && !/^0*1?$/.test(t) ? t : null }
 const JANELA = 4
 const NATUREZA_BONIF = new Set([10005, 10006])
@@ -34,7 +36,7 @@ const VALIDADE_CURTA = 90
 
 type Doc = { _iddocumento: number; datahora: string; idpessoa: number | null; modelo: string | null; numero: string | null; idnaturezaoperacao: number | null; tipomovimentofinanceiro: string | null; status: string | null }
 type Lin = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number | null; descricao: string | null; qtd: Num; qtdestoque: Num; valtotalliquido: Num; flagbonificacao: string | null; lote: string | null; dtvalidade: string | null }
-export type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: number }
+export type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string }
 
 export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoje: string) {
   const ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : hoje
@@ -77,9 +79,9 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     let alvo: number | null = fat(id).length ? id : null
     // Cadastro genérico (consumidor/cliente especial) não identifica fornecedor: não dá para achar a nota faturada.
     if (alvo === null && Number(d.idpessoa ?? 0) > 1) {
-      const itensBon = new Set(bon(id).map(l => Number(l.idmercadoriavariacao)))
+      const itensBon = new Set(bon(id).map(chaveDe))
       const c = candidatas.filter(x => Number(x._iddocumento) !== id && fornDe(x) === fornDe(d) && fat(Number(x._iddocumento)).length > 0 && Math.abs(Date.parse(x.datahora) - t) <= JANELA * DIA)
-        .map(x => ({ id: Number(x._iddocumento), comum: new Set(fat(Number(x._iddocumento)).map(l => Number(l.idmercadoriavariacao)).filter(i => itensBon.has(i))).size, dt: Math.abs(Date.parse(x.datahora) - t), nf: x.modelo === '55' ? 0 : 1 }))
+        .map(x => ({ id: Number(x._iddocumento), comum: new Set(fat(Number(x._iddocumento)).map(chaveDe).filter(i => itensBon.has(i))).size, dt: Math.abs(Date.parse(x.datahora) - t), nf: x.modelo === '55' ? 0 : 1 }))
         .sort((a, b) => b.comum - a.comum || a.nf - b.nf || a.dt - b.dt)
       alvo = c[0]?.id ?? null
     }
@@ -114,8 +116,8 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     const lf = g.faturada ? fat(g.faturada) : []
     const lb = [...(g.faturada && g.bonificacoes.includes(g.faturada) ? bon(g.faturada) : []), ...g.bonificacoes.filter(b => b !== g.faturada).flatMap(b => bon(b))]
     const valorFat = lf.reduce((a, l) => a + n(l.valtotalliquido), 0), valorBon = lb.reduce((a, l) => a + n(l.valtotalliquido), 0)
-    const itensFat = new Set(lf.map(l => Number(l.idmercadoriavariacao)))
-    const valorOutros = lb.filter(l => !itensFat.has(Number(l.idmercadoriavariacao))).reduce((a, l) => a + n(l.valtotalliquido), 0)
+    const itensFat = new Set(lf.map(chaveDe))
+    const valorOutros = lb.filter(l => !itensFat.has(chaveDe(l))).reduce((a, l) => a + n(l.valtotalliquido), 0)
     const fatorRateio = ratear && valorFat > 0 ? Math.min(1, valorOutros / valorFat) : 0
     const sinais: Sinal[] = []
 
@@ -126,10 +128,11 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     else if (!fd) sinais.push({ nivel: 'atencao', codigo: 'sem_faturada', texto: `Não achei a nota faturada deste fornecedor de ${JANELA} dias antes a ${JANELA} dias depois. Sem ela não dá para diluir.` })
 
     // Itens: um por produto, com faturado e bonificado lado a lado.
-    const ids = [...new Set([...lf, ...lb].map(l => Number(l.idmercadoriavariacao)))]
+    const ids = [...new Set([...lf, ...lb].map(chaveDe))]
     let custoIndevido = 0
     const linhasItem = ids.map(id => {
-      const f = lf.filter(l => Number(l.idmercadoriavariacao) === id), b = lb.filter(l => Number(l.idmercadoriavariacao) === id)
+      const f = lf.filter(l => chaveDe(l) === id), b = lb.filter(l => chaveDe(l) === id)
+      const idm = id.startsWith('d:') ? null : Number(id)
       const qf = f.reduce((a, l) => a + un(l), 0), qb = b.reduce((a, l) => a + un(l), 0)
       const pago = f.reduce((a, l) => a + n(l.valtotalliquido), 0), valorB = b.reduce((a, l) => a + n(l.valtotalliquido), 0)
       const custoNota = qf > 0 ? pago / qf : null
@@ -144,27 +147,28 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
       const custoErp = temCusto && qf + qb > 0 ? lancadoTot / (qf + qb) : null
       const custoBonLancado = b.reduce((a, l) => a + (custo.get(`${l._iddocumento}|${l._idsequencia}`) ?? 0) * un(l), 0)
       custoIndevido += custoBonLancado
-      const p = prod.get(id), r = rep.get(id), vd = n(r?.venda_media_diaria)
-      const vendido = vendas.filter(v => Number(v.idmercadoriavariacao) === id && v.data >= data).reduce((a, v) => a + n(v.qtd), 0)
+      const p = idm ? prod.get(idm) : undefined, r = idm ? rep.get(idm) : undefined, vd = n(r?.venda_media_diaria)
+      const vendido = vendas.filter(v => idm !== null && Number(v.idmercadoriavariacao) === idm && v.data >= data).reduce((a, v) => a + n(v.qtd), 0)
       const valB = b.map(l => l.dtvalidade?.slice(0, 10)).filter((x): x is string => !!x).sort()[0] ?? null
       const valF = f.map(l => l.dtvalidade?.slice(0, 10)).filter((x): x is string => !!x).sort().reverse()[0] ?? null
       const lotesB = [...new Set(b.map(l => loteReal(l.lote)).filter(Boolean))] as string[], lotesF = [...new Set(f.map(l => loteReal(l.lote)).filter(Boolean))] as string[]
       const diasVencer = valB ? dias(data, valB) : null
       const diasVender = vd > 0 && qb > 0 ? Math.ceil((qf + qb) / vd) : null
       const descricao = p?.descricao ?? b[0]?.descricao ?? f[0]?.descricao ?? `Item ${id}`
+      if (idm === null && qb > 0) sinais.push({ nivel: 'atencao', codigo: 'sem_cadastro', item: id, texto: `${descricao}: a linha da bonificação está sem produto vinculado no ERP; a mercadoria não entra no estoque do item até ser vinculada.` })
       if (qb > 0) {
         if (custoBonLancado > 0.005) sinais.push({ nivel: 'erro', codigo: 'custo_bonificado', item: id, texto: `${descricao}: a bonificação entrou com custo (${fmt(custoBonLancado)} no total), e a loja não pagou por ela.${custoErp !== null ? qf > 0 ? ` Custo lançado ${fmt(custoErp)} por unidade; diluído seria ${fmt(custoCerto)}.` : ' Como não veio na nota faturada, o custo certo é zero.' : ''}` })
         if (valB && valF && dias(valB, valF) > 30) sinais.push({ nivel: 'atencao', codigo: 'validade_menor', item: id, texto: `${descricao}: validade da bonificação (${br(valB)}) é ${dias(valB, valF)} dias menor que a do faturado (${br(valF)}).` })
         if (diasVencer !== null && diasVencer < 0) sinais.push({ nivel: 'erro', codigo: 'validade_curta', item: id, texto: `${descricao}: validade da bonificação ${br(valB!)} é anterior à entrada; chegou vencida ou a validade foi digitada errada.` })
         else if (diasVencer !== null && diasVencer < VALIDADE_CURTA) sinais.push({ nivel: diasVencer < 30 ? 'erro' : 'atencao', codigo: 'validade_curta', item: id, texto: `${descricao}: a bonificação chegou vencendo em ${diasVencer} dias (${br(valB!)}).` })
         if (diasVencer !== null && diasVencer >= 0 && diasVender !== null && diasVender > diasVencer) sinais.push({ nivel: 'erro', codigo: 'vence_antes', item: id, texto: `${descricao}: no ritmo de venda (${fmtQ(vd)}/dia) leva ${diasVender} dias para vender faturado + bonificado, mas vence em ${diasVencer}.` })
-        if (vd <= 0 && vendido <= 0) sinais.push({ nivel: 'atencao', codigo: 'sem_saida', item: id, texto: `${descricao}: item sem venda nos últimos 90 dias; a bonificação pode ficar parada.` })
+        if (idm !== null && vd <= 0 && vendido <= 0) sinais.push({ nivel: 'atencao', codigo: 'sem_saida', item: id, texto: `${descricao}: item sem venda nos últimos 90 dias; a bonificação pode ficar parada.` })
         if (lotesB.length && lotesF.length && !lotesB.some(x => lotesF.includes(x))) sinais.push({ nivel: 'info', codigo: 'lote_diferente', item: id, texto: `${descricao}: lote da bonificação (${lotesB.join(', ')}) diferente do faturado (${lotesF.join(', ')}).` })
       }
       if (qf > 0 && qb > 0 && custoBonLancado <= 0.005 && custoErp !== null && custoCerto > 0 && Math.abs(custoErp - custoCerto) / custoCerto > 0.01)
         sinais.push({ nivel: 'atencao', codigo: 'custo_nao_diluido', item: id, texto: `${descricao}: custo lançado ${fmt(custoErp)} por unidade; diluído com a bonificação seria ${fmt(custoCerto)}.` })
       return {
-        id, descricao, classe: (r?.classe as string | null) ?? null, mesmo_produto: qf > 0 && qb > 0, so_bonificado: qf === 0 && qb > 0,
+        id, idmercadoriavariacao: idm, descricao, classe: (r?.classe as string | null) ?? null, mesmo_produto: qf > 0 && qb > 0, so_bonificado: qf === 0 && qb > 0,
         qtd_faturada: qf, qtd_bonificada: qb, valor_pago: r2(pago), valor_bonificado: r2(valorB),
         custo_nota: custoNota === null ? null : r4(custoNota), custo_faturado: qf > 0 ? r4(custoFat / qf) : null, custo_bonificado_lancado: r2(custoBonLancado), custo_diluido: r4(custoCerto), custo_erp: custoErp === null ? null : r4(custoErp),
         desconto_pct: qf + qb > 0 && qf > 0 ? r2(qb * 100 / (qf + qb)) : null,
