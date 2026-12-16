@@ -32,11 +32,13 @@ export const chaveDe = (l: { idmercadoriavariacao: number | null; descricao: str
 const loteReal = (l: string | null) => { const t = String(l ?? '').trim(); return t && !/^0*1?$/.test(t) ? t : null }
 const JANELA = 4
 const NATUREZA_BONIF = new Set([10005, 10006])
+const NATUREZA_NOME: Record<number, string> = { 4: 'COMPRA DENTRO DO ESTADO', 5: 'COMPRA FORA DO ESTADO' }
 const VALIDADE_CURTA = 90
 
 type Doc = { _iddocumento: number; datahora: string; idpessoa: number | null; modelo: string | null; numero: string | null; idnaturezaoperacao: number | null; tipomovimentofinanceiro: string | null; status: string | null }
 export type Lin = { _iddocumento: number; _idsequencia: number; idmercadoriavariacao: number | null; descricao: string | null; qtd: Num; qtdestoque: Num; valtotalliquido: Num; flagbonificacao: string | null; lote: string | null; dtvalidade: string | null }
-export type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string }
+/** texto: o que aconteceu (com nota, quantidades e valores); impacto: quanto custa em R$; acao: como corrigir. */
+export type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string; impacto?: number; acao?: string }
 
 export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoje: string) {
   const ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : hoje
@@ -75,12 +77,24 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     const valorBon = lb.reduce((a, l) => a + n(l.valtotalliquido), 0)
     const { k, taxa, valorFat, valorOutros } = rateio(lf, lb, custo, ratear)
     const sinais: Sinal[] = []
+    const nf = (id: number) => `NF ${doc.get(id)?.numero ?? id}`
+    const nfsDe = (ls: Lin[]) => [...new Set(ls.map(l => Number(l._iddocumento)))].map(nf).join(', ')
+    const fmtDia = (iso: string) => br(diaDe(iso))
 
-    // Natureza da operação das notas de bonificação.
-    const comoCompra = bd.filter(d => Number(d._iddocumento) !== g.faturada && !NATUREZA_BONIF.has(Number(d.idnaturezaoperacao)))
-    if (comoCompra.length) sinais.push({ nivel: 'erro', codigo: 'natureza', texto: `${comoCompra.length === 1 ? 'A nota de bonificação foi lançada' : `${comoCompra.length} notas de bonificação foram lançadas`} como COMPRA${comoCompra.some(d => d.tipomovimentofinanceiro === 'P') ? ', gerando conta a pagar e custo' : ''}. O certo é a natureza BONIFICAÇÃO (dentro ou fora do estado), que não gera financeiro nem custo.` })
-    if (!fd && bd.every(d => Number(d.idpessoa ?? 0) <= 1)) sinais.push({ nivel: 'atencao', codigo: 'sem_fornecedor', texto: 'A nota de bonificação foi lançada num cadastro genérico (sem o fornecedor). Lance no cadastro do fornecedor que mandou a mercadoria.' })
-    else if (!fd) sinais.push({ nivel: 'atencao', codigo: 'sem_faturada', texto: `Não achei a nota faturada deste fornecedor de ${JANELA} dias antes a ${JANELA} dias depois. Sem ela não dá para diluir.` })
+    // Natureza da operação das notas de bonificação: uma por nota, com o valor que virou conta a pagar.
+    for (const d of bd.filter(d => Number(d._iddocumento) !== g.faturada && !NATUREZA_BONIF.has(Number(d.idnaturezaoperacao)))) {
+      const id = Number(d._iddocumento), valor = bon(id).reduce((a, l) => a + n(l.valtotalliquido), 0)
+      const nat = Number(d.idnaturezaoperacao), certa = nat === 5 ? 'BONIFICAÇÃO FORA DO ESTADO' : 'BONIFICAÇÃO DENTRO DO ESTADO'
+      sinais.push({ nivel: 'erro', codigo: 'natureza', impacto: valor,
+        texto: `${nf(id)} de ${fmtDia(d.datahora)} (${fmt(valor)} em mercadoria bonificada) foi lançada com a natureza ${NATUREZA_NOME[nat] ?? `nº ${nat}`}${d.tipomovimentofinanceiro === 'P' ? `, que gera conta a pagar de ${fmt(valor)} e dá custo cheio aos itens` : ''}.`,
+        acao: `No ERP, abra a ${nf(id)}, troque a natureza da operação para ${certa} e confira se ficou conta a pagar dessa nota no financeiro (a loja não deve pagar a bonificação).` })
+    }
+    if (!fd && bd.every(d => Number(d.idpessoa ?? 0) <= 1)) sinais.push({ nivel: 'atencao', codigo: 'sem_fornecedor',
+      texto: `${bd.map(d => nf(Number(d._iddocumento))).join(', ')} foi lançada no cadastro genérico (consumidor), não no cadastro do fornecedor. Assim a nota não aparece nas compras do fornecedor e não dá para ligá-la à nota faturada.`,
+      acao: 'No ERP, troque o participante da nota para o fornecedor que mandou a mercadoria.' })
+    else if (!fd) sinais.push({ nivel: 'atencao', codigo: 'sem_faturada',
+      texto: `Não há nota faturada deste fornecedor de ${JANELA} dias antes a ${JANELA} dias depois de ${bd.map(d => `${nf(Number(d._iddocumento))} (${fmtDia(d.datahora)})`).join(', ')}. Ou a bonificação veio sozinha (mercadoria grátis, sem compra), ou a compra foi lançada em outra data ou em outro cadastro.`,
+      acao: 'Confira com o fornecedor a qual pedido a bonificação pertence. Se veio sozinha, o custo certo dos itens é zero.' })
 
     // Itens: um por produto, com faturado e bonificado lado a lado.
     const ids = [...new Set([...lf, ...lb].map(chaveDe))]
@@ -111,23 +125,54 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
       const diasVencer = valB ? dias(data, valB) : null
       const diasVender = vd > 0 && qb > 0 ? Math.ceil((qf + qb) / vd) : null
       const descricao = p?.descricao ?? b[0]?.descricao ?? f[0]?.descricao ?? `Item ${id}`
-      if (idm === null && qb > 0) sinais.push({ nivel: 'atencao', codigo: 'sem_cadastro', item: id, texto: `${descricao}: a linha da bonificação está sem produto vinculado no ERP; a mercadoria não entra no estoque do item até ser vinculada.` })
+      const q = (x: number) => `${fmtQ(x)} ${x === 1 ? 'unidade' : 'unidades'}`
+      if (idm === null && qb > 0) sinais.push({ nivel: 'atencao', codigo: 'sem_cadastro', item: id, impacto: valorB,
+        texto: `${descricao}: na ${nfsDe(b)}, a linha com ${q(qb)} bonificadas (${fmt(valorB)}) está sem produto vinculado no ERP. Essas unidades não entram no estoque do item: o sistema mostra menos estoque do que há na prateleira.`,
+        acao: `No ERP, abra a ${nfsDe(b)} e vincule a linha "${descricao}" ao cadastro do produto.` })
       if (qb > 0) {
-        if (custoBonLancado > 0.005) sinais.push({ nivel: 'erro', codigo: 'custo_bonificado', item: id, texto: `${descricao}: a bonificação entrou com custo (${fmt(custoBonLancado)} no total), e a loja não pagou por ela.${custoErp !== null ? qf > 0 ? ` Custo lançado ${fmt(custoErp)} por unidade; diluído seria ${fmt(custoCerto)}.` : k < 1 ? ` Não veio na nota faturada; com o rateio, o custo certo é ${fmt(custoCerto)} por unidade.` : ' Como não veio na nota faturada, o custo certo é zero.' : ''}` })
-        if (valB && valF && dias(valB, valF) > 30) sinais.push({ nivel: 'atencao', codigo: 'validade_menor', item: id, texto: `${descricao}: validade da bonificação (${br(valB)}) é ${dias(valB, valF)} dias menor que a do faturado (${br(valF)}).` })
-        if (diasVencer !== null && diasVencer < 0) sinais.push({ nivel: 'erro', codigo: 'validade_curta', item: id, texto: `${descricao}: validade da bonificação ${br(valB!)} é anterior à entrada; chegou vencida ou a validade foi digitada errada.` })
-        else if (diasVencer !== null && diasVencer < VALIDADE_CURTA) sinais.push({ nivel: diasVencer < 30 ? 'erro' : 'atencao', codigo: 'validade_curta', item: id, texto: `${descricao}: a bonificação chegou vencendo em ${diasVencer} dias (${br(valB!)}).` })
-        if (diasVencer !== null && diasVencer >= 0 && diasVender !== null && diasVender > diasVencer) sinais.push({ nivel: 'erro', codigo: 'vence_antes', item: id, texto: `${descricao}: no ritmo de venda (${fmtQ(vd)}/dia) leva ${diasVender} dias para vender faturado + bonificado, mas vence em ${diasVencer}.` })
-        if (idm !== null && vd <= 0 && vendido <= 0) sinais.push({ nivel: 'atencao', codigo: 'sem_saida', item: id, texto: `${descricao}: item sem venda nos últimos 90 dias; a bonificação pode ficar parada.` })
-        if (lotesB.length && lotesF.length && !lotesB.some(x => lotesF.includes(x))) sinais.push({ nivel: 'info', codigo: 'lote_diferente', item: id, texto: `${descricao}: lote da bonificação (${lotesB.join(', ')}) diferente do faturado (${lotesF.join(', ')}).` })
+        if (custoBonLancado > 0.005) {
+          const unid = custoBonLancado / qb, aMaisUn = custoErp !== null ? custoErp - custoCerto : null
+          sinais.push({ nivel: 'erro', codigo: 'custo_bonificado', item: id, impacto: custoBonLancado,
+            texto: `${descricao}: ${q(qb)} bonificadas entraram com custo de ${fmt(unid)} cada (${fmt(custoBonLancado)} no total, ${nfsDe(b)}), mas a loja não pagou por elas.` +
+              (custoErp === null ? '' : qf > 0
+                ? ` Com as ${q(qf)} compradas a ${fmt(custoFat / qf)}, o custo do item ficou em ${fmt(custoErp)} por unidade; o certo, dividindo o valor pago por ${q(qf + qb)}, é ${fmt(custoCerto)} (${fmt(aMaisUn!)} a mais por unidade).`
+                : k < 1 ? ` O produto não veio na nota faturada (é brinde); com o rateio do valor pago, o custo certo é ${fmt(custoCerto)} por unidade, não ${fmt(custoErp)}.`
+                : ` O produto não veio em nenhuma compra; o custo certo é zero, não ${fmt(custoErp)}.`),
+            acao: `Corrija a natureza da ${nfsDe(b)} para BONIFICAÇÃO (o custo dessas unidades vira zero) ou ajuste no ERP o custo médio do item para ${fmt(custoCerto)}.` })
+        }
+        if (valB && valF && dias(valB, valF) > 30) sinais.push({ nivel: 'atencao', codigo: 'validade_menor', item: id,
+          texto: `${descricao}: as ${q(qb)} bonificadas vencem em ${br(valB)}; as compradas, em ${br(valF)}. São ${dias(valB, valF)} dias a menos: o fornecedor mandou na bonificação um lote mais velho.`,
+          acao: 'Venda primeiro as unidades da bonificação (deixe-as na frente da prateleira) e cobre do fornecedor bonificação no mesmo lote da compra.' })
+        if (diasVencer !== null && diasVencer < 0) sinais.push({ nivel: 'erro', codigo: 'validade_curta', item: id, impacto: custoCerto * qb || valorB,
+          texto: `${descricao}: a validade lançada para as ${q(qb)} bonificadas é ${br(valB!)}, antes da entrada (${br(data)}). Ou a mercadoria chegou vencida, ou a validade foi digitada errada na ${nfsDe(b)}.`,
+          acao: 'Confira a validade na embalagem. Se chegou vencida, devolva ao fornecedor; se foi erro de digitação, corrija a validade da nota no ERP.' })
+        else if (diasVencer !== null && diasVencer < VALIDADE_CURTA) sinais.push({ nivel: diasVencer < 30 ? 'erro' : 'atencao', codigo: 'validade_curta', item: id,
+          texto: `${descricao}: as ${q(qb)} bonificadas chegaram vencendo em ${br(valB!)}, só ${diasVencer} dias depois da entrada.`,
+          acao: diasVencer < 30 ? 'Coloque em promoção já ou negocie a troca com o fornecedor.' : 'Programe a venda dessas unidades primeiro; se não girar, negocie a troca com o fornecedor.' })
+        if (diasVencer !== null && diasVencer >= 0 && diasVender !== null && diasVender > diasVencer) {
+          const sobra = Math.max(0, Math.ceil(qf + qb - vd * diasVencer))
+          sinais.push({ nivel: 'erro', codigo: 'vence_antes', item: id, impacto: sobra * (custoCerto || (custoNota ?? 0)),
+            texto: `${descricao}: vende ${fmtQ(vd)} por dia; para vender as ${q(qf + qb)} (compradas + bonificadas) leva ${diasVender} dias, mas a bonificação vence em ${diasVencer} dias (${br(valB!)}). Devem sobrar cerca de ${q(sobra)} vencidas.`,
+            acao: 'Faça promoção ou combo desse item agora, ou negocie com o fornecedor bonificação com validade maior (ou em outro produto que gire).' })
+        }
+        if (idm !== null && vd <= 0 && vendido <= 0) sinais.push({ nivel: 'atencao', codigo: 'sem_saida', item: id, impacto: valorB,
+          texto: `${descricao}: não vendeu nenhuma unidade nos últimos 90 dias nem desde a entrada. As ${q(qb)} bonificadas (${fmt(valorB)}) devem ficar paradas no estoque.`,
+          acao: 'Na próxima negociação, peça a bonificação em itens de giro (curva A). Para estas unidades, faça exposição ou promoção.' })
+        if (lotesB.length && lotesF.length && !lotesB.some(x => lotesF.includes(x))) sinais.push({ nivel: 'info', codigo: 'lote_diferente', item: id,
+          texto: `${descricao}: lote da bonificação ${lotesB.join(', ')}, diferente do lote da compra ${lotesF.join(', ')}.`,
+          acao: 'Separe os lotes no estoque e venda primeiro o que vence antes.' })
       }
-      // Preço por unidade na nota de bonificação diferente do preço pago no mesmo produto (o valor bonificado fica maior ou menor do que a mercadoria custou).
+      // Preço por unidade na nota de bonificação diferente do preço pago no mesmo produto.
       if (qf > 0 && qb > 0 && custoNota && valorB > 0) {
         const pb = valorB / qb, d = (pb - custoNota) / custoNota
-        if (Math.abs(d) > 0.05) sinais.push({ nivel: 'info', codigo: 'valor_diferente', item: id, texto: `${descricao}: na bonificação a unidade vale ${fmt(pb)}, na compra ${fmt(custoNota)} (${d > 0 ? '+' : '−'}${fmtQ(Math.abs(d) * 100)}%). O valor bonificado fica ${d > 0 ? 'maior' : 'menor'} do que a mercadoria custa${custoBonLancado > 0.005 ? ', e o ERP lançou a bonificação por esse valor' : ''}.` })
+        if (Math.abs(d) > 0.05) sinais.push({ nivel: 'info', codigo: 'valor_diferente', item: id, impacto: d > 0 && custoBonLancado > 0.005 ? (pb - custoNota) * qb : undefined,
+          texto: `${descricao}: na ${nfsDe(b)} a unidade bonificada vale ${fmt(pb)}; na compra, ${fmt(custoNota)} (${d > 0 ? '+' : '−'}${fmtQ(Math.abs(d) * 100)}%). ${d > 0 ? `A bonificação parece valer mais do que vale de verdade${custoBonLancado > 0.005 ? `, e o ERP usou esse valor maior como custo (${fmt((pb - custoNota) * qb)} a mais)` : ''}.` : 'O valor declarado da bonificação está abaixo do preço de compra; o desconto real é maior do que o valor da nota mostra.'}`,
+          acao: d > 0 ? 'Use a quantidade (não o valor da nota) para medir o desconto da bonificação. Se a nota for corrigida para BONIFICAÇÃO, esse valor não entra no custo.' : undefined })
       }
       if (qf > 0 && qb > 0 && custoBonLancado <= 0.005 && custoErp !== null && custoCerto > 0 && Math.abs(custoErp - custoCerto) / custoCerto > 0.01)
-        sinais.push({ nivel: 'atencao', codigo: 'custo_nao_diluido', item: id, texto: `${descricao}: custo lançado ${fmt(custoErp)} por unidade; diluído com a bonificação seria ${fmt(custoCerto)}.` })
+        sinais.push({ nivel: 'atencao', codigo: 'custo_nao_diluido', item: id, impacto: Math.abs(custoErp - custoCerto) * (qf + qb),
+          texto: `${descricao}: o custo do item ficou em ${fmt(custoErp)} por unidade; com as ${q(qb)} bonificadas diluindo as ${q(qf)} compradas, o certo é ${fmt(custoCerto)}.`,
+          acao: `Ajuste no ERP o custo médio do item para ${fmt(custoCerto)}.` })
       return {
         id, idmercadoriavariacao: idm, descricao, classe: (r?.classe as string | null) ?? null, mesmo_produto: qf > 0 && qb > 0, so_bonificado: qf === 0 && qb > 0,
         qtd_faturada: qf, qtd_bonificada: qb, valor_pago: r2(pago), valor_bonificado: r2(valorB),
@@ -139,7 +184,8 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
     }).sort((a, b) => Number(b.qtd_bonificada > 0) - Number(a.qtd_bonificada > 0) || a.descricao.localeCompare(b.descricao, 'pt-BR'))
 
     const soOutros = linhasItem.filter(i => i.so_bonificado)
-    if (fd && soOutros.length) sinais.push({ nivel: 'info', codigo: 'outro_produto', texto: `${soOutros.length} ${soOutros.length === 1 ? 'item bonificado não veio' : 'itens bonificados não vieram'} na nota faturada (brinde, amostra ou outro produto): ${fmt(valorOutros)}${k < 1 ? `; com o rateio, o valor pago se divide entre faturados e brinde e o custo dos faturados cai ${fmtQ((1 - k) * 100)}%` : ', com custo zero'}.` })
+    if (fd && soOutros.length) sinais.push({ nivel: 'info', codigo: 'outro_produto', impacto: valorOutros,
+      texto: `${soOutros.length === 1 ? 'Um produto bonificado não veio' : `${soOutros.length} produtos bonificados não vieram`} na ${nf(fd._iddocumento)} (brinde, amostra ou outro item): ${soOutros.map(i => `${i.descricao} (${fmtQ(i.qtd_bonificada)} un, ${fmt(i.valor_bonificado)})`).join('; ')}. ${k < 1 ? `Com o rateio, o valor pago se divide entre os itens comprados e o brinde: o custo dos comprados cai ${fmtQ((1 - k) * 100)}% e o brinde fica com a parte dele.` : 'Sem rateio, o custo certo desses itens é zero.'}` })
     const mesmo = linhasItem.filter(i => i.mesmo_produto).length
     const nivel = sinais.some(s => s.nivel === 'erro') ? 'erro' : sinais.some(s => s.nivel === 'atencao') ? 'atencao' : 'ok'
     const forn = fornDe(fd ?? bd[0])

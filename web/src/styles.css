@@ -1646,3 +1646,19 @@ td small.bon-ruim { color: var(--critical); }
 .bon-resumo dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bon-tabela td.bon-n-itens { min-width: 86px; }
 .bon-itens td small { white-space: nowrap; }
+.bon-grupos { display: grid; gap: 10px; }
+.bon-grupo { border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; background: var(--panel); padding: 10px 14px; display: grid; gap: 6px; font-size: 13px; white-space: normal; }
+.bon-g-erro { border-left-color: var(--critical); }
+.bon-g-atencao { border-left-color: var(--warning); }
+.bon-g-info { border-left-color: var(--line-2, #c7ccd1); }
+.bon-grupo header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bon-g-erro header svg { color: var(--critical); }
+.bon-g-atencao header svg { color: var(--warning); }
+.bon-grupo header strong { font-size: 14px; }
+.bon-impacto { margin-left: auto; font-weight: 700; color: var(--critical); font-variant-numeric: tabular-nums; }
+.bon-g-info .bon-impacto { color: var(--ink-2); }
+.bon-porque { margin: 0; color: var(--ink-2); }
+.bon-ocorr { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.bon-impacto-li { font-weight: 600; white-space: nowrap; }
+.bon-acao-li { display: block; color: var(--good); margin-top: 1px; }
+.bon-acao { margin: 0; color: var(--good); }

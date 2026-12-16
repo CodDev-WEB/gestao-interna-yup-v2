@@ -8,7 +8,7 @@ import { brl, data as fmtData, dec, int, pct } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs } from '../ui'
 import { registrarExportacaoCompleta } from '../exportar'
 
-type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string }
+type Sinal = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string; impacto?: number; acao?: string }
 type Item = {
   id: string; idmercadoriavariacao: number | null; descricao: string; classe: string | null; mesmo_produto: boolean; so_bonificado: boolean
   qtd_faturada: number; qtd_bonificada: number; valor_pago: number; valor_bonificado: number
@@ -43,6 +43,22 @@ const SINAL_ROT: Record<string, string> = {
   natureza: 'Lançada como compra', custo_bonificado: 'Bonificação com custo', custo_nao_diluido: 'Custo não diluído', sem_faturada: 'Sem nota faturada',
   sem_fornecedor: 'Sem fornecedor', outro_produto: 'Produto diferente', validade_menor: 'Validade menor', validade_curta: 'Validade curta',
   vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente', sem_cadastro: 'Sem produto vinculado', valor_diferente: 'Preço diferente da compra',
+}
+/** Por que cada tipo de sinal importa (aparece no topo de cada grupo). */
+const EXPLICA: Record<string, string> = {
+  natureza: 'Bonificação é mercadoria que a loja recebe sem pagar. Lançada como COMPRA, o ERP cria uma conta a pagar que não existe e dá custo cheio aos itens; o custo médio sobe e o lucro das vendas aparece menor do que é.',
+  custo_bonificado: 'O custo médio é a média do que a loja pagou por unidade. Unidade bonificada com custo entra na média como se tivesse sido paga, então o custo fica acima do real e a margem dos relatórios fica abaixo do real.',
+  custo_nao_diluido: 'A bonificação entrou sem custo, mas o custo médio do item não ficou no valor diluído. Pode ter havido ajuste manual ou outra entrada no meio.',
+  sem_faturada: 'Sem a nota de compra ligada, não dá para saber quanto foi pago pelo pacote todo nem calcular o desconto real da bonificação.',
+  sem_fornecedor: 'Nota no cadastro genérico some das compras do fornecedor e não pode ser comparada com a compra que a originou.',
+  sem_cadastro: 'Linha de nota sem produto vinculado não movimenta o estoque do item: o sistema mostra menos estoque do que há e o custo não é diluído.',
+  validade_curta: 'Bonificação perto do vencimento pode virar perda antes de ser vendida; a vantagem da bonificação some.',
+  validade_menor: 'Quando a bonificação vem num lote mais velho que a compra, o fornecedor está usando a bonificação para escoar estoque perto do vencimento.',
+  vence_antes: 'No ritmo atual de vendas, a loja não consegue vender tudo antes do vencimento. O que sobrar vira perda.',
+  sem_saida: 'Item sem venda não vira dinheiro: a bonificação fica parada no estoque e ocupa espaço.',
+  lote_diferente: 'Lotes diferentes do mesmo produto precisam ser separados para vender primeiro o que vence antes.',
+  valor_diferente: 'O valor por unidade na nota de bonificação deveria ser o mesmo da compra. Diferente disso, o valor bonificado (e o desconto calculado por ele) não corresponde à realidade.',
+  outro_produto: 'Brinde ou produto diferente do comprado: não dilui o custo de nenhum item comprado, a menos que seja rateado.',
 }
 const VALIDADE = new Set(['validade_menor', 'validade_curta', 'vence_antes'])
 const nf = (n: Nota) => `NF ${n.numero ?? n.id}`
@@ -85,13 +101,14 @@ export default function Bonificacao() {
       { chave: 'ce', titulo: 'Custo lançado no ERP', tipo: 'moeda' }, { chave: 'cb', titulo: 'Custo lançado na bonificação', tipo: 'moeda' },
       { chave: 'vf', titulo: 'Validade faturado', tipo: 'data' }, { chave: 'vb', titulo: 'Validade bonificado', tipo: 'data' },
       { chave: 'vd', titulo: 'Venda/dia', tipo: 'numero' }, { chave: 'vendido', titulo: 'Vendido desde a entrada', tipo: 'numero' },
-      { chave: 'sinais', titulo: 'Sinais', tipo: 'texto' },
+      { chave: 'sinais', titulo: 'Sinais', tipo: 'texto' }, { chave: 'detalhe', titulo: 'O que aconteceu e como corrigir', tipo: 'texto' },
     ],
     linhas: eventos.flatMap(e => e.itens.filter(i => i.qtd_bonificada > 0).map(i => ({
       data: e.data, fornecedor: e.fornecedor, faturada: e.faturada ? nf(e.faturada) : 'não encontrada', bonificacao: e.bonificacoes.map(nf).join(', '),
       produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, vc: i.valor_pago || null, vcu: i.custo_nota, vbo: i.valor_bonificado, vbu: i.qtd_bonificada ? i.valor_bonificado / i.qtd_bonificada : null, vpct: i.valor_pago ? i.valor_bonificado * 100 / i.valor_pago : null, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
       vf: i.validade_faturado, vb: i.validade_bonificado, vd: i.venda_dia, vendido: i.vendido_desde,
       sinais: e.sinais.filter(s => s.item === i.id).map(s => SINAL_ROT[s.codigo] ?? s.codigo).join(', '),
+      detalhe: e.sinais.filter(s => s.item === i.id || (!s.item && s.codigo === 'natureza')).map(s => `${s.texto}${s.acao ? ` Como corrigir: ${s.acao}` : ''}`).join(' | '),
     }))),
   })), [eventos])
 
@@ -191,7 +208,19 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
   const itens = todos ? e.itens : e.itens.filter(i => i.qtd_bonificada > 0)
   const soma = (f: (i: Item) => number) => itens.reduce((a, i) => a + f(i), 0)
   const ordem = { erro: 0, atencao: 1, info: 2 }
-  const sinais = [...e.sinais].sort((a, b) => ordem[a.nivel] - ordem[b.nivel])
+  // Sinais agrupados por tipo: o mais grave primeiro e, no mesmo nível, o de maior impacto em R$.
+  const grupos = useMemo(() => {
+    const m = new Map<string, { codigo: string; nivel: Sinal['nivel']; lista: Sinal[]; impacto: number; acoes: string[] }>()
+    for (const x of e.sinais) {
+      const g = m.get(x.codigo) ?? { codigo: x.codigo, nivel: x.nivel, lista: [], impacto: 0, acoes: [] }
+      if (ordem[x.nivel] < ordem[g.nivel]) g.nivel = x.nivel
+      g.lista.push(x); g.impacto += x.impacto ?? 0
+      if (x.acao && !g.acoes.includes(x.acao)) g.acoes.push(x.acao)
+      m.set(x.codigo, g)
+    }
+    for (const g of m.values()) g.lista.sort((a, b) => (b.impacto ?? 0) - (a.impacto ?? 0))
+    return [...m.values()].sort((a, b) => ordem[a.nivel] - ordem[b.nivel] || b.impacto - a.impacto)
+  }, [e.sinais])
   return (
     <div className="bon-detalhe">
       <dl className="bon-resumo">
@@ -200,7 +229,20 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
         <div><dt>Bonificado sobre a compra</dt><dd>{pct(e.bonificacao_pct, 2)}</dd></div>
         <div><dt>Mesmo produto · outro produto</dt><dd>{brl(e.valor_bonificado - e.valor_outro_produto)} · {brl(e.valor_outro_produto)}</dd></div>
       </dl>
-      <ul className="bon-sinais">{sinais.map((s, k) => <li key={k} className={`bon-s-${s.nivel}`}>{s.nivel === 'info' ? <CircleAlert size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />}<span>{s.texto}</span></li>)}</ul>
+      <div className="bon-grupos">{grupos.map(g => (
+        <section key={g.codigo} className={`bon-grupo bon-g-${g.nivel}`} aria-label={SINAL_ROT[g.codigo] ?? g.codigo}>
+          <header>
+            {g.nivel === 'info' ? <CircleAlert size={16} aria-hidden /> : <TriangleAlert size={16} aria-hidden />}
+            <strong>{SINAL_ROT[g.codigo] ?? g.codigo}</strong>
+            <span className={`bon-tag bon-tag-${g.nivel === 'info' ? 'ok' : g.nivel}`}>{g.nivel === 'erro' ? 'Erro' : g.nivel === 'atencao' ? 'Atenção' : 'Informação'}</span>
+            {g.lista.length > 1 && <span className="muted">{g.lista.length} ocorrências</span>}
+            {g.impacto > 0.005 && <span className="bon-impacto">Impacto: {brl(g.impacto)}</span>}
+          </header>
+          {EXPLICA[g.codigo] && <p className="bon-porque"><b>Por que importa:</b> {EXPLICA[g.codigo]}</p>}
+          <ol className="bon-ocorr">{g.lista.map((x, k) => <li key={k}>{x.texto}{x.impacto !== undefined && x.impacto > 0.005 && g.lista.length > 1 && <span className="bon-impacto-li"> · {brl(x.impacto)}</span>}
+            {g.acoes.length > 1 && x.acao && <span className="bon-acao-li"><b>Como corrigir:</b> {x.acao}</span>}</li>)}</ol>
+          {g.acoes.length === 1 && <p className="bon-acao"><b>Como corrigir:</b> {g.acoes[0]}</p>}
+        </section>))}</div>
       {e.valor_outro_produto > 0 && <p className="muted bon-hint">Brinde/outro produto: {brl(e.valor_outro_produto)} {ratear && e.faturada ? `com o rateio, o valor pago se divide entre faturados e brinde: o custo dos faturados cai ${pct(e.rateio_pct, 2)} e o brinde fica com a parte dele.` : 'com custo zero, sem rateio.'}</p>}
       <div className="table-wrap"><table className="bon-itens">
         <caption className="sr-only">Itens</caption>
