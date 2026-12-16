@@ -1640,3 +1640,9 @@ td small.bon-ruim { color: var(--critical); }
 .bon-det > td { position: relative; }
 .bon-detalhe { position: sticky; left: 14px; width: calc(var(--bon-w, 100%) - 28px); }
 .bon-inflado td:first-child { min-width: 220px; }
+.bon-resumo { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.bon-resumo div { display: grid; gap: 2px; }
+.bon-resumo dt { font-size: 12px; color: var(--muted); }
+.bon-resumo dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bon-tabela td.bon-n-itens { min-width: 86px; }
+.bon-itens td small { white-space: nowrap; }

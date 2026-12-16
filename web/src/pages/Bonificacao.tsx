@@ -42,7 +42,7 @@ const NIVEL = { erro: 'Problema', atencao: 'Atenção', ok: 'OK' } as const
 const SINAL_ROT: Record<string, string> = {
   natureza: 'Lançada como compra', custo_bonificado: 'Bonificação com custo', custo_nao_diluido: 'Custo não diluído', sem_faturada: 'Sem nota faturada',
   sem_fornecedor: 'Sem fornecedor', outro_produto: 'Produto diferente', validade_menor: 'Validade menor', validade_curta: 'Validade curta',
-  vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente', sem_cadastro: 'Sem produto vinculado',
+  vence_antes: 'Vence antes de vender', sem_saida: 'Item sem saída', lote_diferente: 'Lote diferente', sem_cadastro: 'Sem produto vinculado', valor_diferente: 'Preço diferente da compra',
 }
 const VALIDADE = new Set(['validade_menor', 'validade_curta', 'vence_antes'])
 const nf = (n: Nota) => `NF ${n.numero ?? n.id}`
@@ -80,6 +80,7 @@ export default function Bonificacao() {
       { chave: 'data', titulo: 'Entrada', tipo: 'data' }, { chave: 'fornecedor', titulo: 'Fornecedor', tipo: 'texto' },
       { chave: 'faturada', titulo: 'Nota faturada', tipo: 'texto' }, { chave: 'bonificacao', titulo: 'Nota bonificação', tipo: 'texto' },
       { chave: 'produto', titulo: 'Produto', tipo: 'texto' }, { chave: 'qf', titulo: 'Qtd faturada', tipo: 'numero' }, { chave: 'qb', titulo: 'Qtd bonificada', tipo: 'numero' },
+      { chave: 'vc', titulo: 'Valor de compra', tipo: 'moeda' }, { chave: 'vcu', titulo: 'Compra por unidade', tipo: 'moeda' }, { chave: 'vbo', titulo: 'Valor bonificado', tipo: 'moeda' }, { chave: 'vbu', titulo: 'Bonificado por unidade', tipo: 'moeda' }, { chave: 'vpct', titulo: 'Bonificado sobre a compra %', tipo: 'pct' },
       { chave: 'desc', titulo: 'Desconto %', tipo: 'pct' }, { chave: 'cf', titulo: 'Custo faturado', tipo: 'moeda' }, { chave: 'cd', titulo: 'Custo diluído', tipo: 'moeda' },
       { chave: 'ce', titulo: 'Custo lançado no ERP', tipo: 'moeda' }, { chave: 'cb', titulo: 'Custo lançado na bonificação', tipo: 'moeda' },
       { chave: 'vf', titulo: 'Validade faturado', tipo: 'data' }, { chave: 'vb', titulo: 'Validade bonificado', tipo: 'data' },
@@ -88,7 +89,7 @@ export default function Bonificacao() {
     ],
     linhas: eventos.flatMap(e => e.itens.filter(i => i.qtd_bonificada > 0).map(i => ({
       data: e.data, fornecedor: e.fornecedor, faturada: e.faturada ? nf(e.faturada) : 'não encontrada', bonificacao: e.bonificacoes.map(nf).join(', '),
-      produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
+      produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, vc: i.valor_pago || null, vcu: i.custo_nota, vbo: i.valor_bonificado, vbu: i.qtd_bonificada ? i.valor_bonificado / i.qtd_bonificada : null, vpct: i.valor_pago ? i.valor_bonificado * 100 / i.valor_pago : null, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
       vf: i.validade_faturado, vb: i.validade_bonificado, vd: i.venda_dia, vendido: i.vendido_desde,
       sinais: e.sinais.filter(s => s.item === i.id).map(s => SINAL_ROT[s.codigo] ?? s.codigo).join(', '),
     }))),
@@ -145,7 +146,7 @@ export default function Bonificacao() {
           <div className="table-wrap" ref={caixa} data-exportar-completo="bonificacao" data-exportar-titulo="Itens bonificados">
             <table className="bon-tabela" data-ordenar="nao">
               <caption className="sr-only">Bonificações do período</caption>
-              <thead><tr><th /><th>Entrada</th><th>Fornecedor</th><th>Notas</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">%</th><th className="r">Itens</th><th className="r">Custo indevido</th><th>Situação</th></tr></thead>
+              <thead><tr><th /><th>Entrada</th><th>Fornecedor</th><th>Notas</th><th className="r">Valor de compra</th><th className="r">Valor bonificado</th><th className="r">% bonif.</th><th className="r">Itens</th><th className="r">Custo indevido</th><th>Situação</th></tr></thead>
               <tbody>{eventos.map(e => {
                 const ab = aberto.has(e.chave)
                 return <Fragment key={e.chave}>
@@ -188,21 +189,30 @@ export default function Bonificacao() {
 function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
   const [todos, setTodos] = useState(false)
   const itens = todos ? e.itens : e.itens.filter(i => i.qtd_bonificada > 0)
+  const soma = (f: (i: Item) => number) => itens.reduce((a, i) => a + f(i), 0)
   const ordem = { erro: 0, atencao: 1, info: 2 }
   const sinais = [...e.sinais].sort((a, b) => ordem[a.nivel] - ordem[b.nivel])
   return (
     <div className="bon-detalhe">
+      <dl className="bon-resumo">
+        <div><dt>Valor de compra (nota faturada)</dt><dd>{e.faturada ? brl(e.valor_faturado) : 'sem nota faturada'}</dd></div>
+        <div><dt>Valor bonificado</dt><dd>{brl(e.valor_bonificado)}</dd></div>
+        <div><dt>Bonificado sobre a compra</dt><dd>{pct(e.bonificacao_pct, 2)}</dd></div>
+        <div><dt>Mesmo produto · outro produto</dt><dd>{brl(e.valor_bonificado - e.valor_outro_produto)} · {brl(e.valor_outro_produto)}</dd></div>
+      </dl>
       <ul className="bon-sinais">{sinais.map((s, k) => <li key={k} className={`bon-s-${s.nivel}`}>{s.nivel === 'info' ? <CircleAlert size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />}<span>{s.texto}</span></li>)}</ul>
       {e.valor_outro_produto > 0 && <p className="muted bon-hint">Brinde/outro produto: {brl(e.valor_outro_produto)} {ratear && e.faturada ? `com o rateio, o valor pago se divide entre faturados e brinde: o custo dos faturados cai ${pct(e.rateio_pct, 2)} e o brinde fica com a parte dele.` : 'com custo zero, sem rateio.'}</p>}
       <div className="table-wrap"><table className="bon-itens">
         <caption className="sr-only">Itens</caption>
-        <thead><tr><th>Produto</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">Desconto</th><th className="r">Custo faturado</th><th className="r">Custo diluído</th><th className="r">Lançado no ERP</th><th>Validade fat. → bonif.</th><th>Vence em</th><th className="r">Venda/dia</th><th className="r">Vendido desde</th></tr></thead>
+        <thead><tr><th>Produto</th><th className="r">Qtd comprada</th><th className="r">Valor de compra</th><th className="r">Qtd bonificada</th><th className="r">Valor bonificado</th><th className="r">Desconto</th><th className="r">Custo faturado</th><th className="r">Custo diluído</th><th className="r">Lançado no ERP</th><th>Validade fat. → bonif.</th><th>Vence em</th><th className="r">Venda/dia</th><th className="r">Vendido desde</th></tr></thead>
         <tbody>{itens.map(i => {
           const v = situacaoValidade(i), dif = i.custo_erp !== null && i.custo_diluido > 0 ? i.custo_erp - i.custo_diluido : i.custo_erp !== null && i.so_bonificado ? i.custo_erp : null
           return <tr key={i.id}>
             <td className="wrap">{i.descricao}<small>{i.so_bonificado ? 'só na bonificação' : i.mesmo_produto ? 'faturado e bonificado' : 'só faturado'}{i.classe ? ` · curva ${i.classe}` : ''}{i.lotes_bonificado.length ? ` · lote bonif. ${i.lotes_bonificado.join(', ')}` : ''}</small></td>
             <td className="r">{i.qtd_faturada ? dec(i.qtd_faturada) : '—'}</td>
+            <td className="r money">{i.valor_pago ? <>{brl(i.valor_pago)}{i.custo_nota !== null && <small>{brl(i.custo_nota)}/un</small>}</> : '—'}</td>
             <td className="r">{i.qtd_bonificada ? <b>{dec(i.qtd_bonificada)}</b> : '—'}</td>
+            <td className="r money">{i.qtd_bonificada ? <>{brl(i.valor_bonificado)}<small>{brl(i.valor_bonificado / i.qtd_bonificada)}/un</small>{i.valor_pago > 0 && <small>{pct(i.valor_bonificado * 100 / i.valor_pago, 1)} da compra</small>}</> : '—'}</td>
             <td className="r">{pct(i.desconto_pct, 1)}</td>
             <td className="r money">{i.custo_faturado === null ? '—' : brl(i.custo_faturado)}</td>
             <td className="r money"><b>{brl(i.custo_diluido)}</b></td>
@@ -213,6 +223,14 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
             <td className="r">{dec(i.vendido_desde)}</td>
           </tr>
         })}</tbody>
+        <tfoot><tr>
+          <th scope="row">{todos ? 'Total da nota' : 'Total dos itens bonificados'}</th>
+          <td className="r">{dec(soma(i => i.qtd_faturada))}</td>
+          <td className="r money">{brl(soma(i => i.valor_pago))}</td>
+          <td className="r">{dec(soma(i => i.qtd_bonificada))}</td>
+          <td className="r money">{brl(soma(i => i.valor_bonificado))}{soma(i => i.valor_pago) > 0 && <small>{pct(soma(i => i.valor_bonificado) * 100 / soma(i => i.valor_pago), 2)} da compra destes itens</small>}</td>
+          <td colSpan={8} />
+        </tr></tfoot>
       </table></div>
       {e.itens.some(i => i.qtd_bonificada === 0) && <button type="button" className="btn secondary small" onClick={() => setTodos(!todos)}>{todos ? 'Mostrar só os bonificados' : `Mostrar também os ${e.itens.filter(i => !i.qtd_bonificada).length} itens só faturados`}</button>}
     </div>

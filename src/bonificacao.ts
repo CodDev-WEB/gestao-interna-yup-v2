@@ -121,6 +121,11 @@ export async function auditoriaBonificacao(db: Supabase, q: URLSearchParams, hoj
         if (idm !== null && vd <= 0 && vendido <= 0) sinais.push({ nivel: 'atencao', codigo: 'sem_saida', item: id, texto: `${descricao}: item sem venda nos últimos 90 dias; a bonificação pode ficar parada.` })
         if (lotesB.length && lotesF.length && !lotesB.some(x => lotesF.includes(x))) sinais.push({ nivel: 'info', codigo: 'lote_diferente', item: id, texto: `${descricao}: lote da bonificação (${lotesB.join(', ')}) diferente do faturado (${lotesF.join(', ')}).` })
       }
+      // Preço por unidade na nota de bonificação diferente do preço pago no mesmo produto (o valor bonificado fica maior ou menor do que a mercadoria custou).
+      if (qf > 0 && qb > 0 && custoNota && valorB > 0) {
+        const pb = valorB / qb, d = (pb - custoNota) / custoNota
+        if (Math.abs(d) > 0.05) sinais.push({ nivel: 'info', codigo: 'valor_diferente', item: id, texto: `${descricao}: na bonificação a unidade vale ${fmt(pb)}, na compra ${fmt(custoNota)} (${d > 0 ? '+' : '−'}${fmtQ(Math.abs(d) * 100)}%). O valor bonificado fica ${d > 0 ? 'maior' : 'menor'} do que a mercadoria custa${custoBonLancado > 0.005 ? ', e o ERP lançou a bonificação por esse valor' : ''}.` })
+      }
       if (qf > 0 && qb > 0 && custoBonLancado <= 0.005 && custoErp !== null && custoCerto > 0 && Math.abs(custoErp - custoCerto) / custoCerto > 0.01)
         sinais.push({ nivel: 'atencao', codigo: 'custo_nao_diluido', item: id, texto: `${descricao}: custo lançado ${fmt(custoErp)} por unidade; diluído com a bonificação seria ${fmt(custoCerto)}.` })
       return {
