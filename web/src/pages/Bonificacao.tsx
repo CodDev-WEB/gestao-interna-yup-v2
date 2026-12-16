@@ -97,7 +97,7 @@ export default function Bonificacao() {
       { chave: 'faturada', titulo: 'Nota faturada', tipo: 'texto' }, { chave: 'bonificacao', titulo: 'Nota bonificação', tipo: 'texto' },
       { chave: 'produto', titulo: 'Produto', tipo: 'texto' }, { chave: 'qf', titulo: 'Qtd faturada', tipo: 'numero' }, { chave: 'qb', titulo: 'Qtd bonificada', tipo: 'numero' },
       { chave: 'vc', titulo: 'Valor de compra', tipo: 'moeda' }, { chave: 'vcu', titulo: 'Compra por unidade', tipo: 'moeda' }, { chave: 'vbo', titulo: 'Valor bonificado', tipo: 'moeda' }, { chave: 'vbu', titulo: 'Bonificado por unidade', tipo: 'moeda' }, { chave: 'vpct', titulo: 'Bonificado sobre a compra %', tipo: 'pct' },
-      { chave: 'desc', titulo: 'Desconto %', tipo: 'pct' }, { chave: 'cf', titulo: 'Custo faturado', tipo: 'moeda' }, { chave: 'cd', titulo: 'Custo diluído', tipo: 'moeda' },
+      { chave: 'qt', titulo: 'Qtd total (F + B)', tipo: 'numero' }, { chave: 'vdil', titulo: 'Valor faturado ÷ qtd total', tipo: 'moeda' }, { chave: 'desc', titulo: 'Desconto %', tipo: 'pct' }, { chave: 'cf', titulo: 'Custo faturado', tipo: 'moeda' }, { chave: 'cd', titulo: 'Custo diluído c/ impostos', tipo: 'moeda' },
       { chave: 'ce', titulo: 'Custo lançado no ERP', tipo: 'moeda' }, { chave: 'cb', titulo: 'Custo lançado na bonificação', tipo: 'moeda' },
       { chave: 'vf', titulo: 'Validade faturado', tipo: 'data' }, { chave: 'vb', titulo: 'Validade bonificado', tipo: 'data' },
       { chave: 'vd', titulo: 'Venda/dia', tipo: 'numero' }, { chave: 'vendido', titulo: 'Vendido desde a entrada', tipo: 'numero' },
@@ -105,7 +105,7 @@ export default function Bonificacao() {
     ],
     linhas: eventos.flatMap(e => e.itens.filter(i => i.qtd_bonificada > 0).map(i => ({
       data: e.data, fornecedor: e.fornecedor, faturada: e.faturada ? nf(e.faturada) : 'não encontrada', bonificacao: e.bonificacoes.map(nf).join(', '),
-      produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, vc: i.valor_pago || null, vcu: i.custo_nota, vbo: i.valor_bonificado, vbu: i.qtd_bonificada ? i.valor_bonificado / i.qtd_bonificada : null, vpct: i.valor_pago ? i.valor_bonificado * 100 / i.valor_pago : null, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
+      produto: i.descricao, qf: i.qtd_faturada, qb: i.qtd_bonificada, qt: i.qtd_faturada + i.qtd_bonificada, vdil: i.qtd_faturada > 0 ? i.valor_pago / (i.qtd_faturada + i.qtd_bonificada) : null, vc: i.valor_pago || null, vcu: i.custo_nota, vbo: i.valor_bonificado, vbu: i.qtd_bonificada ? i.valor_bonificado / i.qtd_bonificada : null, vpct: i.valor_pago ? i.valor_bonificado * 100 / i.valor_pago : null, desc: i.desconto_pct, cf: i.custo_faturado, cd: i.custo_diluido, ce: i.custo_erp, cb: i.custo_bonificado_lancado,
       vf: i.validade_faturado, vb: i.validade_bonificado, vd: i.venda_dia, vendido: i.vendido_desde,
       sinais: e.sinais.filter(s => s.item === i.id).map(s => SINAL_ROT[s.codigo] ?? s.codigo).join(', '),
       detalhe: e.sinais.filter(s => s.item === i.id || (!s.item && s.codigo === 'natureza')).map(s => `${s.texto}${s.acao ? ` Como corrigir: ${s.acao}` : ''}`).join(' | '),
@@ -191,7 +191,7 @@ export default function Bonificacao() {
           <summary>Como a auditoria calcula</summary>
           <ul>
             <li><b>Par de notas:</b> a nota de bonificação é ligada à nota faturada do mesmo fornecedor (cadastros unificados contam como um), de 4 dias antes a 4 dias depois, com mais produtos em comum. Bonificação dentro da própria nota faturada fica com ela.</li>
-            <li><b>Mesmo produto:</b> custo diluído = custo pago no faturado ÷ (unidades faturadas + bonificadas). Desconto = bonificadas ÷ total. Ex.: 10 pagas a R$ 100 + 2 bonificadas → R$ 1.000 ÷ 12 = R$ 83,33.</li>
+            <li><b>Mesmo produto:</b> quantidade total = faturada + bonificada; <b>valor faturado ÷ quantidade total</b> = quanto cada unidade custou de verdade. Ex.: 10 pagas a R$ 100 (R$ 1.000) + 2 bonificadas → 10 + 2 = 12 → R$ 1.000 ÷ 12 = R$ 83,33. Desconto = bonificadas ÷ total (2 ÷ 12 = 16,7%). O <b>custo diluído c/ impostos</b> faz a mesma conta com o custo que o ERP deu à compra (impostos e frete).</li>
             <li><b>Produto diferente</b> (brinde, amostra, outro item): com o rateio ligado, o valor pago na nota faturada se divide entre os itens faturados e o brinde, na proporção do valor de cada um na nota. O brinde fica com a parte dele e os faturados ficam um pouco mais baratos. Sem rateio, ou quando a bonificação veio sem nota faturada, o brinde custa zero.</li>
             <li><b>Custo faturado</b> é o custo que o ERP deu às linhas faturadas (com impostos e frete). <b>Custo lançado no ERP</b> é a média de faturado + bonificado como foi lançado. <b>Custo indevido</b> é o custo que entrou nas linhas bonificadas.</li>
             <li><b>Validade:</b> bonificação vencida ou com validade errada, com menos de 90 dias, mais de 30 dias menor que a do faturado, ou que vence antes de vender faturado + bonificado no ritmo dos últimos 90 dias.</li>
@@ -246,7 +246,7 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
       {e.valor_outro_produto > 0 && <p className="muted bon-hint">Brinde/outro produto: {brl(e.valor_outro_produto)} {ratear && e.faturada ? `com o rateio, o valor pago se divide entre faturados e brinde: o custo dos faturados cai ${pct(e.rateio_pct, 2)} e o brinde fica com a parte dele.` : 'com custo zero, sem rateio.'}</p>}
       <div className="table-wrap"><table className="bon-itens">
         <caption className="sr-only">Itens</caption>
-        <thead><tr><th>Produto</th><th className="r">Qtd comprada</th><th className="r">Valor de compra</th><th className="r">Qtd bonificada</th><th className="r">Valor bonificado</th><th className="r">Desconto</th><th className="r">Custo faturado</th><th className="r">Custo diluído</th><th className="r">Lançado no ERP</th><th>Validade fat. → bonif.</th><th>Vence em</th><th className="r">Venda/dia</th><th className="r">Vendido desde</th></tr></thead>
+        <thead><tr><th>Produto</th><th className="r">Qtd comprada</th><th className="r">Valor de compra</th><th className="r">Qtd bonificada</th><th className="r">Valor bonificado</th><th className="r">Qtd total (F + B)</th><th className="r" title="Valor faturado do item dividido pela quantidade total (faturada + bonificada)">Valor faturado ÷ qtd total</th><th className="r">Desconto</th><th className="r">Custo faturado</th><th className="r" title="Mesma divisão usando o custo que o ERP deu à compra (com impostos e frete); com rateio, o brinde também entra">Custo diluído c/ impostos</th><th className="r">Lançado no ERP</th><th>Validade fat. → bonif.</th><th>Vence em</th><th className="r">Venda/dia</th><th className="r">Vendido desde</th></tr></thead>
         <tbody>{itens.map(i => {
           const v = situacaoValidade(i), dif = i.custo_erp !== null && i.custo_diluido > 0 ? i.custo_erp - i.custo_diluido : i.custo_erp !== null && i.so_bonificado ? i.custo_erp : null
           return <tr key={i.id}>
@@ -255,6 +255,8 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
             <td className="r money">{i.valor_pago ? <>{brl(i.valor_pago)}{i.custo_nota !== null && <small>{brl(i.custo_nota)}/un</small>}</> : '—'}</td>
             <td className="r">{i.qtd_bonificada ? <b>{dec(i.qtd_bonificada)}</b> : '—'}</td>
             <td className="r money">{i.qtd_bonificada ? <>{brl(i.valor_bonificado)}<small>{brl(i.valor_bonificado / i.qtd_bonificada)}/un</small>{i.valor_pago > 0 && <small>{pct(i.valor_bonificado * 100 / i.valor_pago, 1)} da compra</small>}</> : '—'}</td>
+            <td className="r">{i.qtd_faturada && i.qtd_bonificada ? <>{dec(i.qtd_faturada + i.qtd_bonificada)}<small>{dec(i.qtd_faturada)} + {dec(i.qtd_bonificada)}</small></> : dec(i.qtd_faturada + i.qtd_bonificada)}</td>
+            <td className="r money">{i.qtd_faturada > 0 ? <><b>{brl(i.valor_pago / (i.qtd_faturada + i.qtd_bonificada))}</b><small>{brl(i.valor_pago)} ÷ {dec(i.qtd_faturada + i.qtd_bonificada)}</small></> : <span className="muted" title="Não veio na nota faturada: não há valor faturado deste produto para dividir">—</span>}</td>
             <td className="r">{pct(i.desconto_pct, 1)}</td>
             <td className="r money">{i.custo_faturado === null ? '—' : brl(i.custo_faturado)}</td>
             <td className="r money"><b>{brl(i.custo_diluido)}</b></td>
@@ -271,7 +273,8 @@ function Detalhe({ e, ratear }: { e: Evento; ratear: boolean }) {
           <td className="r money">{brl(soma(i => i.valor_pago))}</td>
           <td className="r">{dec(soma(i => i.qtd_bonificada))}</td>
           <td className="r money">{brl(soma(i => i.valor_bonificado))}{soma(i => i.valor_pago) > 0 && <small>{pct(soma(i => i.valor_bonificado) * 100 / soma(i => i.valor_pago), 2)} da compra destes itens</small>}</td>
-          <td colSpan={8} />
+          <td className="r">{dec(soma(i => i.qtd_faturada + i.qtd_bonificada))}</td>
+          <td colSpan={9} />
         </tr></tfoot>
       </table></div>
       {e.itens.some(i => i.qtd_bonificada === 0) && <button type="button" className="btn secondary small" onClick={() => setTodos(!todos)}>{todos ? 'Mostrar só os bonificados' : `Mostrar também os ${e.itens.filter(i => !i.qtd_bonificada).length} itens só faturados`}</button>}
