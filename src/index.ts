@@ -528,10 +528,10 @@ export default {
     if (sobrouEstoque.length) { ctx.waitUntil(limparOutrasEmpresas(db).then(n => console.log('limpeza de outra empresa', n)).catch(e => console.error('limpeza falhou', e))); return } // limite de subrequests: esta rodada não sincroniza
     // A cada 15 minutos, depois da sincronização: recalcula a curva ABC pronta (mv_produto_abc) usada pelas telas de gestão.
     const atualizarGestao = new Date(controller.scheduledTime).getUTCMinutes() % 15 === 0
-    // Aguardada (não em waitUntil): o waitUntil é cortado ~30 s depois do retorno do cron; com o ERP lento a rodada
-    // morria no meio sem liberar a trava e a sincronização ficava parada 15 minutos. Aguardando, vale o limite do cron.
+    // O cron é cortado em ~30 s: com o ERP lento a rodada morria no meio sem liberar a trava e a sincronização
+    // ficava parada 15 minutos. Agora não começa leitura nova depois de 15 s e a trava do cron vale só 90 s.
     await (
-      runSync({ erp: new ErpClient(env), store: new PostgrestStore(new Supabase(env)) }, syncOptions(env, { trigger: 'cron' }))
+      runSync({ erp: new ErpClient(env), store: new PostgrestStore(new Supabase(env)) }, syncOptions(env, { trigger: 'cron', timeLimitMs: 15_000, lockTtlSeconds: 90 }))
         .then(r => { if (r.status === 'error' || r.status === 'partial') console.error('sync', r.status, r.message) })
         .catch(e => console.error('sync falhou', e))
         // Toda rodada: aplica movimentos de estoque, preços e cancelamentos que chegaram com as vendas.

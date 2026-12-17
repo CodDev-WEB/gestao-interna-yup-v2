@@ -27,6 +27,10 @@ export interface SyncOptions {
   utcOffset: string
   timeZone: string
   now?: () => Date
+  /** Não começa página nova do ERP depois deste tempo (ms) desde o início: o cron é cortado em ~30 s. */
+  timeLimitMs?: number
+  /** Validade da trava (s). No cron é curta: se a rodada for cortada, a próxima não espera 15 minutos. */
+  lockTtlSeconds?: number
 }
 
 export interface JobSummary { dataset: string; pages: number; rows: number; status: string; completed: boolean; error?: string; avisos?: number; avisos_nao_gravados?: Aviso[] }
@@ -45,8 +49,11 @@ const ERROR_RETRY_MINUTES = 15
 const MAX_PAGES_PER_JOB = 4
 
 class Budget {
-  constructor(private left: number) {}
+  private readonly t0 = Date.now()
+  constructor(private left: number, private readonly timeLimitMs?: number) {}
   get remaining() { return this.left }
+  /** Passou do tempo da rodada: para antes de começar outra leitura do ERP. */
+  get overTime() { return this.timeLimitMs !== undefined && Date.now() - this.t0 > this.timeLimitMs }
   take(n = 1) { if (this.left < n) throw new BudgetExhausted(); this.left -= n }
 }
 class BudgetExhausted extends Error { constructor() { super('Orçamento de subrequests esgotado.') } }
@@ -92,7 +99,7 @@ async function runJob(d: Dataset, s: JobState, deps: { erp: ErpLike; store: Stor
     s.window_from = d.kind === 'recent' ? addDays(localDate(opts.timeZone, now()), -opts.recentDays) : null
   }
   for (let page = 0; page < MAX_PAGES_PER_JOB; page++) {
-    if (budget.remaining < 3) return
+    if (budget.remaining < 3 || budget.overTime) return
     const sql = buildSelect(d, s.cursor, s.window_from)
     budget.take()
     const { rows } = await deps.erp.page(sql, 0, deps.erp.pageSize)
@@ -165,7 +172,7 @@ async function runJob(d: Dataset, s: JobState, deps: { erp: ErpLike; store: Stor
 export async function runSync(deps: { erp: ErpLike; store: Store }, opts: SyncOptions): Promise<SyncResult> {
   const now = () => (opts.now ?? (() => new Date()))()
   const startedAt = now().toISOString()
-  const budget = new Budget(opts.maxSubrequests)
+  const budget = new Budget(opts.maxSubrequests, opts.timeLimitMs)
   const jobs: JobSummary[] = []
   const owner = crypto.randomUUID()
   const base = (status: SyncResult['status'], message: string): SyncResult =>
@@ -175,7 +182,7 @@ export async function runSync(deps: { erp: ErpLike; store: Store }, opts: SyncOp
   if (unknown.length) return base('error', `Dataset(s) desconhecido(s): ${unknown.join(', ')}`)
 
   budget.take()
-  if (!(await deps.store.tryLock(owner, LOCK_TTL_SECONDS))) return base('skipped', 'Outra sincronização está em andamento.')
+  if (!(await deps.store.tryLock(owner, opts.lockTtlSeconds ?? LOCK_TTL_SECONDS))) return base('skipped', 'Outra sincronização está em andamento.')
   let fatal: string | null = null
   try {
     budget.take(2)
@@ -189,7 +196,7 @@ export async function runSync(deps: { erp: ErpLike; store: Store }, opts: SyncOp
     const base_ = opts.only?.length ? DATASETS.filter(d => opts.only!.includes(d.name)) : DATASETS
     const list = [...base_.filter(d => d.kind === 'append'), ...base_.filter(d => d.kind !== 'append')]
     for (const d of list) {
-      if (budget.remaining < 3) break
+      if (budget.remaining < 3 || budget.overTime) break
       const s = { ...emptyState(d), ...states.get(d.name), kind: d.kind }
       if (!s.enabled && !opts.only) continue
       if (!opts.only && !isDue(d, s, now())) continue
