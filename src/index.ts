@@ -5,6 +5,7 @@
 import type { Env } from './types'
 import { ErpClient, ErpError } from './erp/client'
 import { AuthError, Supabase, SupabaseError } from './supabase/client'
+import { lotesDoItem } from './sync/loteItem'
 import { DATASETS, DATASET_BY_NAME, type Dataset } from './sync/datasets'
 import { convertRow } from './sync/convert'
 import { buildCount, buildSelect } from './sync/sql'
@@ -105,6 +106,17 @@ function syncOptions(env: Env, extra: Partial<SyncOptions> & Pick<SyncOptions, '
   }
 }
 
+/** Log: se o item ainda não tem o histórico de lotes sincronizado, busca no ERP antes (falha não impede o log). */
+async function logComLotes(env: Env, q: URLSearchParams) {
+  const db = new Supabase(env)
+  const v = q.get('variacao') || (/^\d{1,9}$/.test((q.get('busca') ?? '').trim()) ? (q.get('busca') ?? '').trim() : '')
+  if (/^\d{1,12}$/.test(v)) {
+    try { await lotesDoItem(new ErpClient(env), db, Number(v), /^[+-]\d{2}:\d{2}$/.test(env.ERP_UTC_OFFSET || '') ? env.ERP_UTC_OFFSET! : '-03:00') }
+    catch (e) { console.error('lotes do item', e) }
+  }
+  return dash('log', q, db)
+}
+
 const configured = (env: Env) => Boolean(env.ERP_TOKEN && env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY)
 
 export default {
@@ -196,6 +208,7 @@ export default {
           const dados = rota === 'compras-prazo' ? await comprasPrazo(new ErpClient(env), new Supabase(env), url.searchParams)
             : rota === 'vendas-prazo' ? await vendasPrazo(new ErpClient(env), new Supabase(env), url.searchParams)
             : rota === 'cliente-extrato' ? await extratoCliente(new ErpClient(env), new Supabase(env), url.searchParams)
+            : rota === 'log' ? await logComLotes(env, url.searchParams)
             : await dash(rota, url.searchParams, new Supabase(env))
           const resp = json(dados)
           if (cacheavel) { const copia = new Response(resp.clone().body, resp); copia.headers.set('Cache-Control', rota === 'compras-prazo' || rota === 'vendas-prazo' ? 'max-age=300' : 'max-age=1800'); ctx?.waitUntil(caches.default.put(chave, copia).catch(() => undefined)) }
