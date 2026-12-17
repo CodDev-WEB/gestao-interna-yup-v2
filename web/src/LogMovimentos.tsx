@@ -19,11 +19,14 @@ export type Mov = {
   estoque_momento?: number | null; valor_estoque_antes?: number | null; valor_estoque_depois?: number | null
   /** Lançamento feito à mão (ajuste, lançamento manual, implantação, ajuste de lote, saldo sem documento). */
   manual?: boolean; alerta?: Alerta | null
-  par_datahora?: string | null; par_lote?: string | null; par_quantidade?: number | null; par_documento?: string | null; par_operacao?: string | null
+  /** Grupo de ajuste: lançamentos manuais do mesmo produto (e do cadastro B.O dele) em sequência, até 2 h entre um e outro. */
+  grupo?: string | null; grupo_lancamentos?: number | null; grupo_inicio?: string | null; grupo_fim?: string | null
+  grupo_liquido?: number | null; grupo_saiu?: number | null; grupo_entrou?: number | null; grupo_valor?: number | null
+  grupo_itens?: number | null; grupo_bo?: boolean | null; grupo_liquido_bo?: number | null; item_bo?: boolean | null
 }
 export type Alerta = 'compensado' | 'saida_sem_par' | 'entrada_sem_par' | 'sem_documento'
 export type ResumoManual = {
-  manuais: number; compensados: number; sem_documento: number
+  manuais: number; grupos?: number; compensados: number; sem_documento: number
   saidas_sem_par: number; saidas_sem_par_qtd: number; saidas_sem_par_valor: number
   entradas_sem_par: number; entradas_sem_par_qtd: number; entradas_sem_par_valor: number
   por_usuario: { usuario: string; idusuario: number | null; lancamentos: number; compensados: number; saidas: number; saidas_qtd: number; saidas_valor: number; entradas: number; entradas_qtd: number; entradas_valor: number }[]
@@ -32,9 +35,9 @@ export type RespLog = { linhas: Mov[]; total: number; manuais?: ResumoManual | n
 
 /** O que cada alerta de lançamento manual quer dizer. */
 export const ALERTAS: Record<Alerta, { nome: string; cls: string; texto: string }> = {
-  compensado: { nome: 'Compensado', cls: 'good', texto: 'Tem um lançamento manual oposto do mesmo item e quantidade em até 2 horas (troca de lote ou correção): o estoque não perdeu nada.' },
-  saida_sem_par: { nome: 'Saída sem compensação', cls: 'bad', texto: 'Produto tirado do estoque à mão sem entrada correspondente. Confirme o motivo (avaria, vencimento, consumo, perda); sem motivo registrado, pode ser desvio.' },
-  entrada_sem_par: { nome: 'Entrada sem nota', cls: 'warn', texto: 'Produto incluído no estoque à mão, sem nota e sem saída correspondente. Confira a origem (sobra de contagem, compra sem nota); entrada sem origem pode encobrir venda sem registro.' },
+  compensado: { nome: 'Compensado', cls: 'good', texto: 'Os lançamentos manuais deste produto feitos em sequência se anulam (troca de lote, correção ou passagem para o cadastro B.O): o estoque não perdeu nada.' },
+  saida_sem_par: { nome: 'Falta no ajuste', cls: 'bad', texto: 'Os lançamentos manuais deste produto tiraram mais do que puseram de volta. Confirme o motivo (avaria, vencimento, consumo, perda); sem motivo registrado, pode ser desvio.' },
+  entrada_sem_par: { nome: 'Sobra sem nota', cls: 'warn', texto: 'Os lançamentos manuais deste produto puseram mais do que tiraram, sem nota. Confira a origem (sobra de contagem, compra sem nota); entrada sem origem pode encobrir venda sem registro.' },
   sem_documento: { nome: 'Sem documento', cls: 'bad', texto: 'O saldo mudou sem nenhum documento no ERP. Investigue quem alterou.' },
 }
 
@@ -58,6 +61,20 @@ export const quando = (v: string) => {
 }
 const sinal = (n: number | null) => n === null ? '—' : `${n > 0 ? '+' : ''}${dec(n)}`
 
+const hm = (v: string) => quando(v).hora.slice(0, 5)
+/** O ajuste do qual o lançamento faz parte, em palavras: o que saiu, o que entrou e o que sobrou ou faltou. */
+function descreverGrupo(m: Mov) {
+  const n = m.grupo_lancamentos ?? 1, liq = m.grupo_liquido ?? 0
+  const janela = n > 1 && m.grupo_inicio && m.grupo_fim ? `${n} lançamentos entre ${hm(m.grupo_inicio)} e ${hm(m.grupo_fim)}` : 'lançamento isolado'
+  const movs = `saíram ${dec(m.grupo_saiu ?? 0)}, entraram ${dec(m.grupo_entrou ?? 0)}`
+  const bo = m.grupo_bo && (m.grupo_itens ?? 1) > 1 ? ` · ${dec(Math.max(m.grupo_liquido_bo ?? 0, 0))} un. passaram para o cadastro B.O (avaria/vencido)` : ''
+  if (m.item_bo && liq < 0 && !(m.grupo_itens && m.grupo_itens > 1)) return `Baixa do cadastro B.O (${janela}): ${movs}. Produto avariado ou vencido saiu do estoque, faltam ${dec(-liq)} un. (${brl(m.grupo_valor ?? null)} a custo). Confirme o descarte.`
+  if (liq === 0) return `Ajuste com ${janela}: ${movs}, saldo líquido zero${bo}.`
+  return liq < 0
+    ? `Ajuste com ${janela}: ${movs}${bo}. Faltam ${dec(-liq)} un. (${brl(m.grupo_valor ?? null)} a custo).`
+    : `Ajuste com ${janela}: ${movs}${bo}. Sobram ${dec(liq)} un. sem nota (${brl(m.grupo_valor ?? null)} a custo).`
+}
+
 /** Uma linha do log, para a tabela (célula a célula). */
 export function celulas(m: Mov, comProduto: boolean) {
   const t = tipoDe(m.tipo), q = quando(m.datahora), preco = m.origem === 'preco'
@@ -69,7 +86,7 @@ export function celulas(m: Mov, comProduto: boolean) {
       {m.lote && m.origem !== 'lote' && m.tipo !== 'ajuste_lote' && <small>lote {m.lote}</small>}
       {m.pessoa && <small>{m.pessoa}</small>}
       {m.alerta && <span className={`pill ${ALERTAS[m.alerta].cls}`} title={ALERTAS[m.alerta].texto} style={{ marginTop: 4 }}>{ALERTAS[m.alerta].nome}</span>}
-      {m.alerta === 'compensado' && m.par_datahora && <small>{(m.par_quantidade ?? 0) > 0 ? 'voltou' : 'saiu'} {dec(Math.abs(m.par_quantidade ?? 0))} un. às {quando(m.par_datahora).hora.slice(0, 5)}{quando(m.par_datahora).data !== quando(m.datahora).data ? ` de ${quando(m.par_datahora).data}` : ''}{m.par_lote ? ` · lote ${m.par_lote}` : ''}</small>}
+      {m.grupo && <small className={m.alerta === 'compensado' ? undefined : 'log-alerta'}>{descreverGrupo(m)}</small>}
       {(m.alerta === 'saida_sem_par' || m.alerta === 'entrada_sem_par' || m.alerta === 'sem_documento') && <small className="log-alerta">{ALERTAS[m.alerta].texto}</small>}
     </div>,
     produto: comProduto ? <ItemLink id={m.idmercadoriavariacao}>{m.produto ?? `Item ${m.idmercadoriavariacao}`}</ItemLink> : null,

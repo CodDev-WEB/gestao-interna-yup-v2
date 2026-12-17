@@ -44,7 +44,7 @@ export default function LogMovimentacoes() {
             <option value="entradas">Só o que aumentou o estoque</option>
             <option value="saidas">Só o que diminuiu o estoque</option>
             <option value="manuais">Lançamentos manuais (feitos à mão)</option>
-            <option value="suspeitos">Manuais sem compensação (possível perda ou desvio)</option>
+            <option value="suspeitos">Ajustes com falta ou sobra (possível perda ou desvio)</option>
             {TIPOS_LOG.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </select>
         </label>
@@ -70,23 +70,23 @@ function ResumoManuais({ r, tipo, usuario, filtrar }: { r: ResumoManual; tipo: s
     <section className="log-manuais" aria-label="Lançamentos manuais do período">
       <div className="metrics">
         <Metric icon={<Hand size={18} />} tone="turquoise" label="Lançamentos manuais" value={int(r.manuais)} detail="ajustes, lançamentos manuais, implantação e lote" onClick={() => filtrar(tipo === 'manuais' ? '' : 'manuais')} pressed={tipo === 'manuais'} />
-        <Metric icon={<Repeat size={18} />} tone="green" label="Compensados" value={int(r.compensados)} detail="saída e entrada que se anulam (troca de lote, correção)" />
-        <Metric icon={<PackageMinus size={18} />} tone="red" label="Saídas sem compensação" value={int(r.saidas_sem_par)} detail={`${dec(r.saidas_sem_par_qtd)} un. · ${brl(r.saidas_sem_par_valor)} a custo`} onClick={() => filtrar(tipo === 'suspeitos' ? '' : 'suspeitos')} pressed={tipo === 'suspeitos'} />
-        <Metric icon={<PackagePlus size={18} />} tone="gold" label="Entradas sem nota" value={int(r.entradas_sem_par)} detail={`${dec(r.entradas_sem_par_qtd)} un. · ${brl(r.entradas_sem_par_valor)} a custo`} />
+        <Metric icon={<Repeat size={18} />} tone="green" label="Ajustes compensados" value={int(r.compensados)} detail="ajustes que se anulam (troca de lote, correção, passagem para o B.O)" />
+        <Metric icon={<PackageMinus size={18} />} tone="red" label="Ajustes com falta" value={int(r.saidas_sem_par)} detail={`faltam ${dec(r.saidas_sem_par_qtd)} un. · ${brl(r.saidas_sem_par_valor)} a custo`} onClick={() => filtrar(tipo === 'suspeitos' ? '' : 'suspeitos')} pressed={tipo === 'suspeitos'} />
+        <Metric icon={<PackagePlus size={18} />} tone="gold" label="Ajustes com sobra (sem nota)" value={int(r.entradas_sem_par)} detail={`sobram ${dec(r.entradas_sem_par_qtd)} un. · ${brl(r.entradas_sem_par_valor)} a custo`} />
         {r.sem_documento > 0 && <Metric icon={<CircleAlert size={18} />} tone="red" label="Saldo mudou sem documento" value={int(r.sem_documento)} />}
       </div>
       {r.por_usuario.length > 0 && (
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Lançamentos manuais por quem lançou</caption>
-          <thead><tr><th>Quem lançou</th><th className="r">Manuais</th><th className="r">Compensados</th><th className="r">Saídas sem compensação</th><th className="r">Valor a custo</th><th className="r">Entradas sem nota</th><th className="r">Valor a custo</th><th></th></tr></thead>
+          <thead><tr><th>Quem lançou</th><th className="r">Manuais</th><th className="r">Ajustes compensados</th><th className="r">Ajustes com falta</th><th className="r">Valor a custo</th><th className="r">Ajustes com sobra</th><th className="r">Valor a custo</th><th></th></tr></thead>
           <tbody>{r.por_usuario.map(u => (
             <tr key={u.usuario + (u.idusuario ?? '')} className={u.saidas > 0 ? 'log-risco' : undefined}>
               <td data-label="Quem lançou"><span className="title">{u.usuario}</span></td>
               <td className="r num" data-label="Manuais">{int(u.lancamentos)}</td>
-              <td className="r num" data-label="Compensados">{int(u.compensados)}</td>
-              <td className="r num" data-label="Saídas sem compensação">{u.saidas ? <b className="down">{int(u.saidas)} ({dec(u.saidas_qtd)} un.)</b> : '—'}</td>
+              <td className="r num" data-label="Ajustes compensados">{int(u.compensados)}</td>
+              <td className="r num" data-label="Ajustes com falta">{u.saidas ? <b className="down">{int(u.saidas)} (faltam {dec(u.saidas_qtd)} un.)</b> : '—'}</td>
               <td className="r money" data-label="Valor a custo">{u.saidas ? brl(u.saidas_valor) : '—'}</td>
-              <td className="r num" data-label="Entradas sem nota">{u.entradas ? `${int(u.entradas)} (${dec(u.entradas_qtd)} un.)` : '—'}</td>
+              <td className="r num" data-label="Ajustes com sobra">{u.entradas ? `${int(u.entradas)} (sobram ${dec(u.entradas_qtd)} un.)` : '—'}</td>
               <td className="r money" data-label="Valor a custo">{u.entradas ? brl(u.entradas_valor) : '—'}</td>
               <td data-label="">{u.idusuario !== null && <button type="button" className="btn small" onClick={() => filtrar(tipo, usuario === String(u.idusuario) ? '' : String(u.idusuario))}>{usuario === String(u.idusuario) ? 'Ver todos' : 'Ver lançamentos'}</button>}</td>
             </tr>))}
