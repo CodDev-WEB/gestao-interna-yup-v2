@@ -31,7 +31,7 @@ export default function LogMovimentacoes() {
   return (
     <>
       <PageHead section="Estoque" title="Log de movimentações">
-        Tudo o que mudou nos itens: vendas, entradas, saídas, ajustes, devoluções e mudanças de preço, com quem lançou no ERP, data e hora, o documento e o saldo antes e depois. O mais recente aparece primeiro.
+        Tudo o que mudou nos itens: vendas, entradas, saídas, ajustes de estoque e de lote, devoluções e mudanças de preço, com quem lançou no ERP, data e hora, o documento e o saldo antes e depois. O mais recente aparece primeiro.
       </PageHead>
       <div className="toolbar">
         <label className="field-inline">De <input className="input" type="date" value={de} max={ate} onChange={e => e.target.value && setDe(e.target.value)} /></label>

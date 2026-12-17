@@ -85,6 +85,8 @@ const C = {
   mercadoria_tabela_preco: cols('_idempresa, _idmercadoriavariacao, _idtabela, valpreco, valcusto, flaginativo, dtalteracao'),
   mercadoria_tabela_preco_historico: cols('_idhistorico, _idempresa, _idmercadoriavariacao, _idtabela, datahora, valprecotual, valpreconovo, idusuarioalteracao, nomeusuarioalteracao'),
   mercadoria_estoque_historico: cols('_idhistorico, _iddocumento, _idlocalestoque, idmercadoriavariacao, datahora, qtdsaldoatual, qtdnovosaldo'),
+  // Saldo por lote ao longo do tempo: mostra os ajustes de lote (troca de lote/validade, correção de saldo do lote).
+  mercadoria_estoque_lote_historico: cols('_idhistorico, iddocumento, idlocalestoque, idmercadoriavariacao, datahora, lote, dtentrada, dtvalidade, qtdsaldoatual, qtdnovosaldo, observacao'),
   inventario: cols('_idinventario, idempresa, descricao, idlocalestoque, status, datahora, iddocumento, tipofinalidade'),
   inventario_mercadoria: cols('_idinventario, _idsequencia, idmercadoriavariacao, datahora, qtdcontada, qtdanterior, valcusto, valcustomedio, lote, dtvalidade'),
 }
@@ -110,6 +112,8 @@ const SO_YUP_DOC = `t._iddocumento NOT IN (SELECT d._iddocumento FROM documento 
 export const DATASETS: Dataset[] = [
   ds('documento', 'documento', 'append', 5, 'Documentos novos (vendas, compras, devoluções...)', undefined, `t.idempresa = ${EMPRESA_YUP}`),
   ds('documento_mercadoria', 'documento_mercadoria', 'append', 5, 'Itens dos documentos novos', undefined, SO_YUP_DOC),
+  ds('mercadoria_estoque_lote_historico', 'mercadoria_estoque_lote_historico', 'append', 30, 'Histórico de saldos por lote (ajustes de lote)', undefined,
+    `t.idlocalestoque IN (SELECT l._idlocal FROM local_estoque l WHERE l._idempresa = ${EMPRESA_YUP}) AND (t.iddocumento IS NULL OR t.iddocumento NOT IN (SELECT d._iddocumento FROM documento d WHERE d.idempresa <> ${EMPRESA_YUP}))`),
   ds('documento_mercadoria_custo', 'documento_mercadoria_custo', 'append', 5, 'Custo dos itens dos documentos novos', undefined, SO_YUP_DOC),
   ds('mercadoria_secao', 'mercadoria_secao', 'snapshot', 1440, 'Seções (setores) das mercadorias'),
   ds('mercadoria_grupo', 'mercadoria_grupo', 'snapshot', 1440, 'Grupos das mercadorias'),

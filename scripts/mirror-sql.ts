@@ -11,6 +11,7 @@ const INDEXES: Record<string, string[]> = {
   documento_mercadoria: ['idmercadoriavariacao', 'idsecao'],
   mercadoria_variacao: ['idmercadoria'],
   mercadoria_estoque_historico: ['idmercadoriavariacao, datahora'],
+  mercadoria_estoque_lote_historico: ['idmercadoriavariacao, datahora', 'datahora'],
   mercadoria_tabela_preco_historico: ['_idmercadoriavariacao, datahora'],
 }
 

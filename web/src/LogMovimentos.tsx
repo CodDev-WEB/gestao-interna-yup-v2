@@ -1,4 +1,4 @@
-// Log de modificações dos itens: cada mudança de saldo (venda, entrada, saída, ajuste, devolução) e de preço,
+// Log de modificações dos itens: cada mudança de saldo (venda, entrada, saída, ajuste, devolução, ajuste de lote) e de preço,
 // com quem lançou, data e hora, documento, saldo antes e depois e valor. Usado na ficha do item (aba Log) e na
 // página Log de movimentações (todos os itens, com filtros).
 
@@ -9,9 +9,11 @@ import { ItemLink } from './ProdutoPainel'
 import { Empty, ErrorState, Loading } from './ui'
 
 export type Mov = {
-  id: string; origem: 'estoque' | 'preco'; datahora: string; idmercadoriavariacao: number; produto: string | null; tipo: string; operacao: string; cancelado: boolean | null
+  id: string; origem: 'estoque' | 'preco' | 'lote'; datahora: string; idmercadoriavariacao: number; produto: string | null; tipo: string; operacao: string; cancelado: boolean | null
   antes: number | null; depois: number | null; quantidade: number | null; iddocumento: number | null; documento: string | null
   idusuario: number | null; usuario: string | null; idpessoa: number | null; pessoa: string | null; valor: number | null; vendedora: string | null; registros: number | null
+  /** Lote(s) envolvidos (ajuste de lote ou movimento com lote informado no ERP). */
+  lote?: string | null
 }
 export type RespLog = { linhas: Mov[]; total: number }
 
@@ -20,6 +22,7 @@ export const TIPOS_LOG: { id: string; nome: string; cls: string }[] = [
   { id: 'entrada', nome: 'Entrada (compra)', cls: 'good' },
   { id: 'devolucao', nome: 'Devolução', cls: 'warn' },
   { id: 'ajuste', nome: 'Ajuste de estoque', cls: 'bad' },
+  { id: 'ajuste_lote', nome: 'Ajuste de lote', cls: 'warn' },
   { id: 'outra_entrada', nome: 'Outra entrada', cls: 'good' },
   { id: 'outra_saida', nome: 'Outra saída', cls: 'bad' },
   { id: 'implantacao', nome: 'Implantação', cls: 'neutral' },
@@ -42,12 +45,13 @@ export function celulas(m: Mov, comProduto: boolean) {
     operacao: <>
       <span className={`pill ${t.cls}`}>{t.nome}</span>{m.cancelado && <span className="pill neutral" style={{ marginLeft: 4 }}>cancelado</span>}
       <small>{m.operacao}{m.documento ? ` · ${m.documento}` : ''}</small>
+      {m.lote && m.origem !== 'lote' && <small>lote {m.lote}</small>}
       {m.pessoa && <small>{m.pessoa}</small>}
     </>,
     produto: comProduto ? <ItemLink id={m.idmercadoriavariacao}>{m.produto ?? `Item ${m.idmercadoriavariacao}`}</ItemLink> : null,
     movimento: preco
       ? <><b>{brl(m.depois)}</b><small>preço antes {brl(m.antes)}</small></>
-      : <><b className={m.quantidade !== null && m.quantidade < 0 ? 'down' : 'up'}>{sinal(m.quantidade)} un.</b><small>saldo {dec(m.antes)} → {dec(m.depois)}</small>{(m.registros ?? 1) > 1 && <small title="O ERP grava um registro por bipe ou alteração; aqui eles aparecem somados.">{m.registros} lançamentos no ERP</small>}</>,
+      : <><b className={m.quantidade !== null && m.quantidade < 0 ? 'down' : 'up'}>{sinal(m.quantidade)} un.</b><small>{m.origem === 'lote' ? 'saldo do lote' : 'saldo'} {dec(m.antes)} → {dec(m.depois)}</small>{(m.registros ?? 1) > 1 && <small title="O ERP grava um registro por bipe ou alteração; aqui eles aparecem somados.">{m.registros} lançamentos no ERP</small>}</>,
     valor: m.valor !== null ? brl(m.valor) : <span className="muted">—</span>,
     quem: m.usuario ? <>{m.usuario}{m.vendedora && m.vendedora !== m.usuario && <small>vendedora: {m.vendedora}</small>}</> : <span className="muted">{preco ? 'ainda não lido do ERP' : '—'}</span>,
   }
@@ -72,7 +76,7 @@ export function LogItem({ variacao }: { variacao: number }) {
   if (!linhas.length) return <Empty>Nenhuma movimentação registrada para este item.</Empty>
   return (
     <>
-      <p className="hint">Cada mudança de saldo e de preço do item, da mais recente para a mais antiga: quem lançou no ERP, quando, o documento e o saldo antes e depois. Quando o ERP registra um item várias vezes no mesmo documento (cada unidade bipada, por exemplo), aparece uma linha só com o total.</p>
+      <p className="hint">Cada mudança de saldo, de lote e de preço do item, da mais recente para a mais antiga: quem lançou no ERP, quando, o documento e o saldo antes e depois. Quando o ERP registra um item várias vezes no mesmo documento (cada unidade bipada, por exemplo), aparece uma linha só com o total.</p>
       <div className="table-wrap cards-sm"><table>
         <caption className="sr-only">Log de modificações do item</caption>
         <thead><tr><th>Quando</th><th>Operação</th><th className="r">Movimento</th><th className="r">Valor</th><th>Quem lançou</th></tr></thead>

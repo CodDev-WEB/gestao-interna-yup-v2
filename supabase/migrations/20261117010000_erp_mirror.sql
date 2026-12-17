@@ -62,6 +62,27 @@ create index if not exists erp_documento_mercadoria_seen_idx on public.erp_docum
 create index if not exists erp_documento_mercadoria_ix1 on public.erp_documento_mercadoria (idmercadoriavariacao);
 create index if not exists erp_documento_mercadoria_ix2 on public.erp_documento_mercadoria (idsecao);
 
+create table if not exists public.erp_mercadoria_estoque_lote_historico (
+  _idhistorico bigint not null,
+  sync_seen_at timestamptz not null default now(),
+  sync_deleted_at timestamptz,
+  primary key (_idhistorico)
+);
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists iddocumento bigint;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists idlocalestoque bigint;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists idmercadoriavariacao bigint;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists datahora timestamptz;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists lote text;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists dtentrada date;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists dtvalidade date;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists qtdsaldoatual numeric;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists qtdnovosaldo numeric;
+alter table public.erp_mercadoria_estoque_lote_historico add column if not exists observacao text;
+alter table public.erp_mercadoria_estoque_lote_historico enable row level security;
+create index if not exists erp_mercadoria_estoque_lote_historico_seen_idx on public.erp_mercadoria_estoque_lote_historico (sync_seen_at);
+create index if not exists erp_mercadoria_estoque_lote_historico_ix1 on public.erp_mercadoria_estoque_lote_historico (idmercadoriavariacao, datahora);
+create index if not exists erp_mercadoria_estoque_lote_historico_ix2 on public.erp_mercadoria_estoque_lote_historico (datahora);
+
 create table if not exists public.erp_documento_mercadoria_custo (
   _iddocumento bigint not null,
   _idsequencia bigint not null,
