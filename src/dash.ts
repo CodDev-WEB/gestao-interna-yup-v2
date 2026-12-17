@@ -506,7 +506,7 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
 
     // Log de modificações dos itens (saldo, preço): quem, quando, operação, documento, antes e depois.
     case 'log': {
-      const v = q.get('variacao'), tipo = pick(q.get('tipo'), ['venda', 'devolucao', 'entrada', 'implantacao', 'ajuste', 'ajuste_lote', 'outra_entrada', 'outra_saida', 'preco', 'entradas', 'saidas', 'outro'])
+      const v = q.get('variacao'), tipo = pick(q.get('tipo'), ['venda', 'devolucao', 'entrada', 'implantacao', 'ajuste', 'ajuste_lote', 'outra_entrada', 'outra_saida', 'preco', 'entradas', 'saidas', 'manuais', 'suspeitos', 'outro'])
       const u = q.get('usuario'), s = busca(q.get('busca'))
       const de = ISO.test(q.get('de') ?? '') ? q.get('de') : null, ate = ISO.test(q.get('ate') ?? '') ? q.get('ate') : null
       const p = { variacao: v && /^\d{1,12}$/.test(v) ? Number(v) : null, tipo, usuario: u && /^\d{1,12}$/.test(u) ? Number(u) : null, busca: s || null, de, ate,

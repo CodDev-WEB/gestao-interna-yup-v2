@@ -1662,3 +1662,14 @@ td small.bon-ruim { color: var(--critical); }
 .bon-impacto-li { font-weight: 600; white-space: nowrap; }
 .bon-acao-li { display: block; color: var(--good); margin-top: 1px; }
 .bon-acao { margin: 0; color: var(--good); }
+
+/* Log: lançamentos manuais (auditoria de perda/desvio) */
+.log-manuais { display: grid; gap: 12px; margin-bottom: 16px; }
+.log-manuais .metrics { margin-bottom: 0; }
+.log-manuais tr.log-risco td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+small.log-alerta { color: var(--critical); max-width: 42ch; white-space: normal; }
+.log-cel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.log-cel .pill { align-self: flex-start; }
+td .log-cel { align-items: inherit; }
+td.r .log-cel { align-items: flex-end; }
+@media (max-width: 720px) { .log-cel { align-items: flex-end; text-align: right; } .log-cel .pill { align-self: flex-end; } small.log-alerta { max-width: 100%; } }

@@ -1,7 +1,9 @@
 // Log de movimentações de todos os itens: filtros por período, tipo, quem lançou e produto.
 import { useApi, type Page } from '../api'
-import { celulas, TIPOS_LOG, type Mov, type RespLog } from '../LogMovimentos'
-import { type Col, DataTable, Empty, ErrorState, Loading, PageHead, SearchBox, useParam, useTableState } from '../ui'
+import { CircleAlert, Hand, PackageMinus, PackagePlus, Repeat } from 'lucide-react'
+import { celulas, TIPOS_LOG, type Mov, type RespLog, type ResumoManual } from '../LogMovimentos'
+import { brl, dec, int } from '../format'
+import { type Col, DataTable, Empty, ErrorState, Loading, Metric, PageHead, SearchBox, useParam, useTableState } from '../ui'
 
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Belem' }).format(new Date())
 const menos = (iso: string, d: number) => { const [y, m, dd] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd - d)).toISOString().slice(0, 10) }
@@ -31,7 +33,7 @@ export default function LogMovimentacoes() {
   return (
     <>
       <PageHead section="Estoque" title="Log de movimentações">
-        Tudo o que mudou nos itens: vendas, entradas, saídas, ajustes de estoque e de lote, devoluções e mudanças de preço, com quem lançou no ERP, data e hora, o documento e o saldo antes e depois. O mais recente aparece primeiro.
+        Tudo o que mudou nos itens: vendas, entradas, saídas, ajustes de estoque e de lote, devoluções e mudanças de preço, com quem lançou no ERP, data e hora, o documento e o saldo antes e depois. Lançamentos feitos à mão mostram o valor a custo e se foram compensados (troca de lote, correção) ou não, para achar perda ou desvio. O mais recente aparece primeiro.
       </PageHead>
       <div className="toolbar">
         <label className="field-inline">De <input className="input" type="date" value={de} max={ate} onChange={e => e.target.value && setDe(e.target.value)} /></label>
@@ -41,6 +43,8 @@ export default function LogMovimentacoes() {
             <option value="">Todos</option>
             <option value="entradas">Só o que aumentou o estoque</option>
             <option value="saidas">Só o que diminuiu o estoque</option>
+            <option value="manuais">Lançamentos manuais (feitos à mão)</option>
+            <option value="suspeitos">Manuais sem compensação (possível perda ou desvio)</option>
             {TIPOS_LOG.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </select>
         </label>
@@ -52,9 +56,43 @@ export default function LogMovimentacoes() {
         </label>
         <SearchBox value={busca} onChange={setBusca} placeholder="Produto: nome ou código" />
       </div>
+      {r?.manuais && r.manuais.manuais > 0 && <ResumoManuais r={r.manuais} tipo={tipo} usuario={usuario} filtrar={(t, u) => { if (u !== undefined) setUsuario(u); else setTipo(t) }} />}
       {error ? <ErrorState message={error} onRetry={reload} /> : !page ? <Loading /> : page.rows.length === 0 ? <Empty>Nenhuma movimentação com esses filtros.</Empty> : (
         <DataTable busy={loading} caption="Log de movimentações" cols={cols} rows={page.rows} total={page.total} page={t.page} pageSize={t.pageSize} onPage={t.onPage} onPageSize={t.onPageSize} rowKey={m => m.id} />
       )}
     </>
+  )
+}
+
+/** Lançamentos manuais do período: o que foi compensado e o que saiu ou entrou sem explicação, por quem lançou. */
+function ResumoManuais({ r, tipo, usuario, filtrar }: { r: ResumoManual; tipo: string; usuario: string; filtrar: (tipo: string, usuario?: string) => void }) {
+  return (
+    <section className="log-manuais" aria-label="Lançamentos manuais do período">
+      <div className="metrics">
+        <Metric icon={<Hand size={18} />} tone="turquoise" label="Lançamentos manuais" value={int(r.manuais)} detail="ajustes, lançamentos manuais, implantação e lote" onClick={() => filtrar(tipo === 'manuais' ? '' : 'manuais')} pressed={tipo === 'manuais'} />
+        <Metric icon={<Repeat size={18} />} tone="green" label="Compensados" value={int(r.compensados)} detail="saída e entrada que se anulam (troca de lote, correção)" />
+        <Metric icon={<PackageMinus size={18} />} tone="red" label="Saídas sem compensação" value={int(r.saidas_sem_par)} detail={`${dec(r.saidas_sem_par_qtd)} un. · ${brl(r.saidas_sem_par_valor)} a custo`} onClick={() => filtrar(tipo === 'suspeitos' ? '' : 'suspeitos')} pressed={tipo === 'suspeitos'} />
+        <Metric icon={<PackagePlus size={18} />} tone="gold" label="Entradas sem nota" value={int(r.entradas_sem_par)} detail={`${dec(r.entradas_sem_par_qtd)} un. · ${brl(r.entradas_sem_par_valor)} a custo`} />
+        {r.sem_documento > 0 && <Metric icon={<CircleAlert size={18} />} tone="red" label="Saldo mudou sem documento" value={int(r.sem_documento)} />}
+      </div>
+      {r.por_usuario.length > 0 && (
+        <div className="table-wrap cards-sm"><table>
+          <caption className="sr-only">Lançamentos manuais por quem lançou</caption>
+          <thead><tr><th>Quem lançou</th><th className="r">Manuais</th><th className="r">Compensados</th><th className="r">Saídas sem compensação</th><th className="r">Valor a custo</th><th className="r">Entradas sem nota</th><th className="r">Valor a custo</th><th></th></tr></thead>
+          <tbody>{r.por_usuario.map(u => (
+            <tr key={u.usuario + (u.idusuario ?? '')} className={u.saidas > 0 ? 'log-risco' : undefined}>
+              <td data-label="Quem lançou"><span className="title">{u.usuario}</span></td>
+              <td className="r num" data-label="Manuais">{int(u.lancamentos)}</td>
+              <td className="r num" data-label="Compensados">{int(u.compensados)}</td>
+              <td className="r num" data-label="Saídas sem compensação">{u.saidas ? <b className="down">{int(u.saidas)} ({dec(u.saidas_qtd)} un.)</b> : '—'}</td>
+              <td className="r money" data-label="Valor a custo">{u.saidas ? brl(u.saidas_valor) : '—'}</td>
+              <td className="r num" data-label="Entradas sem nota">{u.entradas ? `${int(u.entradas)} (${dec(u.entradas_qtd)} un.)` : '—'}</td>
+              <td className="r money" data-label="Valor a custo">{u.entradas ? brl(u.entradas_valor) : '—'}</td>
+              <td data-label="">{u.idusuario !== null && <button type="button" className="btn small" onClick={() => filtrar(tipo, usuario === String(u.idusuario) ? '' : String(u.idusuario))}>{usuario === String(u.idusuario) ? 'Ver todos' : 'Ver lançamentos'}</button>}</td>
+            </tr>))}
+          </tbody>
+        </table></div>
+      )}
+    </section>
   )
 }
