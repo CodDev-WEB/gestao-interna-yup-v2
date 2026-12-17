@@ -528,7 +528,9 @@ export default {
     if (sobrouEstoque.length) { ctx.waitUntil(limparOutrasEmpresas(db).then(n => console.log('limpeza de outra empresa', n)).catch(e => console.error('limpeza falhou', e))); return } // limite de subrequests: esta rodada não sincroniza
     // A cada 15 minutos, depois da sincronização: recalcula a curva ABC pronta (mv_produto_abc) usada pelas telas de gestão.
     const atualizarGestao = new Date(controller.scheduledTime).getUTCMinutes() % 15 === 0
-    ctx.waitUntil(
+    // Aguardada (não em waitUntil): o waitUntil é cortado ~30 s depois do retorno do cron; com o ERP lento a rodada
+    // morria no meio sem liberar a trava e a sincronização ficava parada 15 minutos. Aguardando, vale o limite do cron.
+    await (
       runSync({ erp: new ErpClient(env), store: new PostgrestStore(new Supabase(env)) }, syncOptions(env, { trigger: 'cron' }))
         .then(r => { if (r.status === 'error' || r.status === 'partial') console.error('sync', r.status, r.message) })
         .catch(e => console.error('sync falhou', e))
@@ -536,7 +538,7 @@ export default {
         .then(() => db.rpc('alinhar_espelho', {}).catch(e => console.error('alinhar_espelho falhou', e)))
         .then(() => atualizarGestao ? db.rpc('atualizar_gestao', {}).catch(e => console.error('atualizar_gestao falhou', e)) : undefined)
         // Baixa nas prateleiras as vendas novas (depois de atualizar a base de vendas). Sem as tabelas ainda, só ignora.
-        .then(() => atualizarGestao ? db.rpc('map_processar_vendas', {}).catch(() => undefined) : undefined),
+        .then(() => atualizarGestao ? db.rpc('map_processar_vendas', {}).catch(() => undefined) : undefined)
     )
   },
 } satisfies ExportedHandler<Env>
