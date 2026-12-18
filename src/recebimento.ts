@@ -225,7 +225,7 @@ export async function salvarContagemRecebimento(db: Supabase, b: Record<string, 
     return {
       auditoria_id: id, chave_item: chave, idmercadoriavariacao: it.idmercadoriavariacao,
       recebido: qtdOuNull(x.recebido, 'recebido'), avariado: qtdOuNull(x.avariado, 'avariado'), fisico: qtdOuNull(x.fisico, 'fisico'),
-      sistema_no_momento: it.idmercadoriavariacao ? it.sistema_sem_nota : null,
+      sistema_no_momento: it.idmercadoriavariacao ? it.estoque_sistema : null,
       observacao: typeof x.observacao === 'string' ? x.observacao.trim().slice(0, 500) : '',
       contado_por: quem?.slice(0, 120) ?? null, contado_em: new Date().toISOString(),
     }
@@ -240,8 +240,8 @@ export async function salvarContagemRecebimento(db: Supabase, b: Record<string, 
     await db.insert('cnt_contagem', novasCnt.map(l => {
       const it = porChave.get(l.chave_item)!
       return {
-        idmercadoriavariacao: l.idmercadoriavariacao, qtd_contada: l.fisico, qtd_sistema: it.sistema_sem_nota, custo_unitario: it.custo_medio,
-        classe: classe.get(l.idmercadoriavariacao!) ?? 'C', motivo: null, observacao: `Conferência de recebimento nº ${id} (sem a mercadoria nova)`, contado_por: (quem ?? '').slice(0, 120),
+        idmercadoriavariacao: l.idmercadoriavariacao, qtd_contada: l.fisico, qtd_sistema: it.estoque_sistema, custo_unitario: it.custo_medio,
+        classe: classe.get(l.idmercadoriavariacao!) ?? 'C', motivo: null, observacao: `Conferência de recebimento nº ${id}${it.lancado ? ' (com a mercadoria nova, nota já lançada)' : ' (sem a mercadoria nova, nota não lançada)'}`, contado_por: (quem ?? '').slice(0, 120),
       }
     })).catch(() => undefined)
   }
@@ -337,7 +337,7 @@ function montarItem(chave: string, ls: Linha[]) {
     custo_nota: null as number | null, custo_correto: 0, desconto_bonif_pct: null as number | null, so_bonificado: false, mesmo_produto: false,
     lotes: ls.flatMap(l => l.it.lotes.map(x => ({ ...x, nota: l.nota.numero, bonificacao: l.it.bonificacao }))),
     // Sistema e ERP
-    estoque_sistema: null as number | null, custo_medio: null as number | null, custo_medio_antes: null as number | null, novo_custo_medio: null as number | null, venda_dia: 0, classe: null as string | null,
+    estoque_sistema: null as number | null, custo_medio: null as number | null, custo_medio_antes: null as number | null, estoque_antes: null as number | null, novo_custo_medio: null as number | null, venda_dia: 0, classe: null as string | null,
     lancado: false, qtd_lancada: 0, custo_lancado: null as number | null, lotes_lancados: [] as string[], validades_lancadas: [] as string[],
     sistema_sem_nota: null as number | null,
     // Preço
@@ -349,7 +349,7 @@ function montarItem(chave: string, ls: Linha[]) {
     // Contagem
     contagem: null as null | { recebido: number | null; avariado: number | null; fisico: number | null; observacao: string; contado_por: string | null; contado_em: string },
     dif_fornecedor: null as number | null, dif_estoque: null as number | null, valor_dif_estoque: null as number | null, ajuste: null as number | null,
-    esperado_depois: null as number | null, sistema_depois: null as number | null,
+    esperado_depois: null as number | null, sistema_depois: null as number | null, sistema_contagem: null as number | null, contagem_apos_lancamento: false,
     nivel: 'ok' as 'erro' | 'atencao' | 'ok',
   }
 }
@@ -399,14 +399,15 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   // 2) Lançamento no ERP: mesma numeração, entrada da loja, de 5 dias antes da emissão a 120 dias depois.
   const docsPorNota = new Map<string, Doc | null>()
   const linsPorDoc = new Map<number, LinErp[]>()
-  const custoLin = new Map<string, number>()
+  const custoLin = new Map<string, number>(), medioLin = new Map<string, number>(), dataDoc = new Map<number, string>()
   const numeros = [...new Set(notas.map(x => x.numero))]
   if (numeros.length) {
     const docs = await db.select<Doc>('erp_documento', `idempresa=eq.1&tipomovimento=eq.E&numero=in.(${numeros.map(x => `"${x}"`).join(',')})&sync_deleted_at=is.null&select=_iddocumento,datahora,numero,serie,modelo,status,idnaturezaoperacao,idpessoa,tipomovimentofinanceiro,idusuario&order=datahora.desc`)
     const ids = docs.map(d => d._iddocumento)
     const lins = ids.length ? await db.selectAll<LinErp>('erp_documento_mercadoria', `_iddocumento=in.(${ids.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idsequencia,idmercadoriavariacao,descricao,qtd,qtdfator,qtdestoque,valtotalliquido,flagbonificacao,lote,dtvalidade&order=_idsequencia.asc`) : []
-    const custos = ids.length ? await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: Num }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${ids.join(',')})&select=_iddocumento,_idsequencia,valcusto`) : []
-    for (const c of custos) custoLin.set(`${c._iddocumento}|${c._idsequencia}`, n(c.valcusto))
+    const custos = ids.length ? await db.selectAll<{ _iddocumento: number; _idsequencia: number; valcusto: Num; valcustomedio: Num }>('erp_documento_mercadoria_custo', `_iddocumento=in.(${ids.join(',')})&select=_iddocumento,_idsequencia,valcusto,valcustomedio`) : []
+    for (const c of custos) { custoLin.set(`${c._iddocumento}|${c._idsequencia}`, n(c.valcusto)); if (c.valcustomedio !== null) medioLin.set(`${c._iddocumento}|${c._idsequencia}`, n(c.valcustomedio)) }
+    for (const d of docs) dataDoc.set(Number(d._iddocumento), d.datahora)
     for (const l of lins) linsPorDoc.set(Number(l._iddocumento), [...(linsPorDoc.get(Number(l._iddocumento)) ?? []), l])
     for (const nt of notas) {
       const em = nt.emissao ? Date.parse(nt.emissao) : Date.now()
@@ -443,6 +444,9 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     Promise.all(blocos(prodIds).map(b => db.select<{ idmercadoriavariacao: number; classe: string }>('mv_produto_abc', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,classe`))).then(x => x.flat()).catch(() => []),
     db.rpc<{ idmercadoriavariacao: number; iddocumento: number; datahora: string; numero: string | null; qtd: Num; valor: Num; custo: Num }[]>('rec_ultimas_compras', { p_ids: prodIds, p_excluir: docIds, p_ate: new Date(Date.parse(maisVelha) + DIA).toISOString() }).catch(e => { throw faltaTabela(e) }),
   ]) : [[], [], [], [], []]
+  // Saldo do item no momento exato em que cada nota entrou no ERP (antes da entrada).
+  const docsNota = [...new Set([...erpDe.values()].flat().map(l => Number(l._iddocumento)))]
+  const saldoHist = docsNota.length && prodIds.length ? await db.selectAll<{ _iddocumento: number; _idlocalestoque: number; idmercadoriavariacao: number; datahora: string; qtdsaldoatual: Num; qtdnovosaldo: Num }>('erp_mercadoria_estoque_historico', `_iddocumento=in.(${docsNota.join(',')})&idmercadoriavariacao=in.(${prodIds.join(',')})&sync_deleted_at=is.null&select=_iddocumento,_idlocalestoque,idmercadoriavariacao,datahora,qtdsaldoatual,qtdnovosaldo&order=datahora.asc`).catch(() => []) : []
   // Histórico do preço de venda (quem mudou, quando, de quanto para quanto): explica o preço atual.
   const hist = prodIds.length ? (await Promise.all(blocos(prodIds).map(b => db.selectAll<{ _idmercadoriavariacao: number; _idtabela: number; datahora: string; valprecotual: Num; valpreconovo: Num; nomeusuarioalteracao: string | null }>('erp_mercadoria_tabela_preco_historico', `_idempresa=eq.1&_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,datahora,valprecotual,valpreconovo,nomeusuarioalteracao&order=datahora.desc`))).catch(() => [])).flat() : []
   const prod = new Map(prods.map(p => [Number(p.idmercadoriavariacao), p]))
@@ -498,8 +502,8 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     item.qtd_total = r4(item.qtd_faturada + item.qtd_bonificada)
     item.so_bonificado = item.qtd_faturada === 0 && item.qtd_bonificada > 0
     item.mesmo_produto = item.qtd_faturada > 0 && item.qtd_bonificada > 0
-    item.custo_nota = item.qtd_faturada > 0 ? r4(item.valor_faturado / item.qtd_faturada) : null
-    item.custo_correto = item.qtd_faturada > 0 ? r4(item.valor_faturado / item.qtd_total) : 0
+    item.custo_nota = item.qtd_faturada > 0 ? item.valor_faturado / item.qtd_faturada : null
+    item.custo_correto = item.qtd_faturada > 0 ? item.valor_faturado / item.qtd_total : 0
     item.desconto_bonif_pct = item.mesmo_produto ? r2(item.qtd_bonificada * 100 / item.qtd_total) : item.so_bonificado ? 100 : null
 
     if (!id) add({ nivel: 'erro', codigo: 'sem_cadastro', texto: `${item.descricao_nota} (código ${item.cprod}${item.ean ? `, barras ${item.ean}` : ', sem código de barras'}): não achei o produto no cadastro da loja.`, impacto: item.valor_faturado, acao: 'Vincule ao produto certo (botão "Vincular"). Se o produto é novo, cadastre no ERP com o código de barras da nota antes de dar entrada.' })
@@ -515,20 +519,33 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     item.lancado = lin.length > 0
     item.qtd_lancada = r4(lin.reduce((s, l) => s + n(l.qtdestoque), 0))
     const valorCustoLanc = lin.reduce((s, l) => s + (custoLin.get(`${l._iddocumento}|${l._idsequencia}`) ?? 0) * n(l.qtdestoque), 0)
-    item.custo_lancado = item.qtd_lancada > 0 ? r4(valorCustoLanc / item.qtd_lancada) : null
+    item.custo_lancado = item.qtd_lancada > 0 ? valorCustoLanc / item.qtd_lancada : null
     item.lotes_lancados = [...new Set(lin.map(l => String(l.lote ?? '').trim()).filter(Boolean))]
     item.validades_lancadas = [...new Set(lin.map(l => l.dtvalidade).filter(Boolean) as string[])].sort()
     item.sistema_sem_nota = item.estoque_sistema === null ? null : r4(item.estoque_sistema - item.qtd_lancada)
-    const base = Math.max(0, item.sistema_sem_nota ?? 0)
-    // Com a nota já lançada, o custo médio de hoje já inclui esta entrada (com o custo que foi lançado):
-    // tira essa entrada para achar o custo médio de antes e refaz a média com o custo correto.
-    let cmAntes = item.custo_medio
-    if (cmAntes !== null && item.lancado && item.custo_lancado !== null && base > 0) {
-      const x = (cmAntes * (base + item.qtd_lancada) - item.custo_lancado * item.qtd_lancada) / base
-      if (x > 0) cmAntes = r4(x)
-    }
+    // Estoque e custo médio de ANTES da nota, exatos:
+    //  - nota lançada: saldo antes da 1ª entrada desta nota (histórico de estoque do ERP, no instante do lançamento) e o
+    //    custo médio que o ERP gravou na linha: médio depois = (saldo × médio antes + qtd × custo da linha) ÷ (saldo + qtd)
+    //    → médio antes = (médio depois × (saldo + qtd) − qtd × custo da linha) ÷ saldo;
+    //  - nota não lançada: o estoque e o custo médio de agora.
+    let base: number | null = null, cmAntes: number | null = null
+    if (item.lancado && id) {
+      const ordem = [...lin].sort((a, b) => (dataDoc.get(Number(a._iddocumento)) ?? '').localeCompare(dataDoc.get(Number(b._iddocumento)) ?? '') || Number(a._idsequencia) - Number(b._idsequencia))
+      const doc1 = Number(ordem[0]._iddocumento), l1 = ordem.filter(l => Number(l._iddocumento) === doc1)
+      const h = saldoHist.filter(x => Number(x._iddocumento) === doc1 && Number(x.idmercadoriavariacao) === id)
+      if (h.length) {
+        base = n(h[0].qtdsaldoatual)
+        const q1 = l1.reduce((s, l) => s + n(l.qtdestoque), 0), v1 = l1.reduce((s, l) => s + (custoLin.get(`${l._iddocumento}|${l._idsequencia}`) ?? 0) * n(l.qtdestoque), 0)
+        const m1 = medioLin.get(`${l1[l1.length - 1]._iddocumento}|${l1[l1.length - 1]._idsequencia}`)
+        if (m1 !== undefined && base > 0) cmAntes = (m1 * (base + q1) - v1) / base
+      }
+    } else if (!item.lancado) { base = item.estoque_sistema; cmAntes = item.custo_medio }
+    item.estoque_antes = base
     item.custo_medio_antes = cmAntes
-    if (cmAntes !== null) item.novo_custo_medio = base + item.qtd_total > 0 ? r4((base * cmAntes + item.valor_faturado) / (base + item.qtd_total)) : null
+    if (base !== null) {
+      const b0 = Math.max(0, base)
+      item.novo_custo_medio = b0 + item.qtd_total > 0 ? (b0 > 0 && cmAntes !== null ? (b0 * cmAntes + item.valor_faturado) / (b0 + item.qtd_total) : item.valor_faturado / item.qtd_total) : null
+    }
 
     // Lançamento no ERP × nota
     if (item.lancado) {
@@ -605,7 +622,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
           item.preco_dif_ref_pct = r2((pv / item.preco_ref - 1) * 100)
           item.markup_atual = r4(pv / rep)
           item.margem_real_pct = r2((pv - (item.novo_custo_medio ?? item.custo_correto)) * 100 / pv)
-          const estoqueDepois = Math.max(0, (item.sistema_sem_nota ?? 0)) + item.qtd_total
+          const estoqueDepois = Math.max(0, item.estoque_sistema ?? 0) + (item.lancado ? 0 : item.qtd_total)
           // Tolerância de 1% (preço arredondado para ,99 fica um pouco abaixo da conta exata).
           if (pv < item.preco_ref * 0.99) {
             item.deixa_de_ganhar = r2((item.preco_ref - pv) * estoqueDepois)
@@ -625,15 +642,21 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
         if (Math.abs(item.dif_fornecedor) > 0.001) add({ nivel: 'erro', codigo: item.dif_fornecedor < 0 ? 'falta_fornecedor' : 'sobra_fornecedor', texto: item.dif_fornecedor < 0 ? `${nome}: a nota cobra/manda ${q(item.qtd_total)} un., mas chegaram ${q(rec)} (faltam ${q(-item.dif_fornecedor)}).` : `${nome}: chegaram ${q(rec)} un., ${q(item.dif_fornecedor)} a mais que a nota (${q(item.qtd_total)}).`, impacto: Math.abs(item.dif_fornecedor) * (item.custo_correto || item.custo_nota || 0), acao: item.dif_fornecedor < 0 ? 'Registre a falta no canhoto/conhecimento e peça ao fornecedor o reenvio ou nota de devolução/abatimento. Não lance no ERP unidades que não chegaram.' : 'Avise o fornecedor: a sobra não está na nota (deve vir nota complementar ou a mercadoria volta).' })
       }
       if (ava > 0) add({ nivel: 'erro', codigo: 'avaria_recebimento', texto: `${nome}: ${q(ava)} un. chegou(aram) avariada(s)/vencida(s).`, impacto: ava * (item.custo_correto || item.custo_nota || 0), acao: 'Separe as unidades, fotografe e faça a devolução ou o pedido de troca ao fornecedor.' })
-      if (fis !== null && item.sistema_sem_nota !== null) {
-        item.dif_estoque = r4(fis - item.sistema_sem_nota)
-        item.valor_dif_estoque = r2(item.dif_estoque * (item.custo_medio ?? item.custo_correto))
-        if (Math.abs(item.dif_estoque) > 0.001) add({ nivel: 'erro', codigo: 'divergencia_estoque', texto: `${nome}: antes desta mercadoria a loja tinha ${q(fis)} un. na contagem, e o sistema ${q(item.sistema_sem_nota)}${item.lancado ? ` (${q(item.estoque_sistema ?? 0)} hoje − ${q(item.qtd_lancada)} desta nota)` : ''}. ${item.dif_estoque < 0 ? 'Faltam' : 'Sobram'} ${q(Math.abs(item.dif_estoque))} un. (${fmt(Math.abs(item.valor_dif_estoque))}).`, impacto: Math.abs(item.valor_dif_estoque), acao: item.dif_estoque < 0 ? 'Procure em outros locais (depósito, vitrine, cadastro B.O). Não achando, faça o ajuste de saída no ERP com o motivo e veja no Log de movimentações quem lançou as últimas saídas.' : 'Procure venda lançada em outro cadastro ou entrada não lançada. Confirmado, faça o ajuste de entrada no ERP.' })
-      }
-      if (rec !== null || fis !== null) {
-        item.esperado_depois = fis !== null ? r4(fis + (rec ?? item.qtd_total) - ava) : null
-        item.sistema_depois = item.sistema_sem_nota === null ? null : r4(item.sistema_sem_nota + (item.lancado ? item.qtd_lancada : item.qtd_total))
-        item.ajuste = item.esperado_depois !== null && item.sistema_depois !== null ? r4(item.esperado_depois - item.sistema_depois) : null
+      // Sistema no instante da contagem (gravado ao salvar). Contagem depois do lançamento da nota inclui a mercadoria nova.
+      const sisM = c.sistema_no_momento === null ? null : n(c.sistema_no_momento)
+      const datasLanc = (erpDe.get(item.chave) ?? []).map(l => dataDoc.get(Number(l._iddocumento)) ?? '').filter(Boolean).sort()
+      const depoisDoLanc = datasLanc.length > 0 && c.contado_em >= datasLanc[datasLanc.length - 1]
+      item.contagem_apos_lancamento = depoisDoLanc
+      item.sistema_contagem = sisM
+      // Diferença da loja antes desta mercadoria: contagem depois do lançamento tira o que chegou (recebido − avariado) e o que entrou no sistema.
+      if (fis !== null && sisM !== null) {
+        const chegou = (rec ?? item.qtd_total) - ava
+        item.dif_estoque = r4(depoisDoLanc ? (fis - chegou) - (sisM - item.qtd_lancada) : fis - sisM)
+        item.ajuste = r4(depoisDoLanc ? fis - sisM : (fis + chegou) - (sisM + item.qtd_total))
+        item.esperado_depois = r4(depoisDoLanc ? fis : fis + chegou)
+        item.sistema_depois = r4(depoisDoLanc ? sisM : sisM + item.qtd_total)
+        item.valor_dif_estoque = r2(item.dif_estoque * (item.novo_custo_medio ?? item.custo_medio ?? item.custo_correto))
+        if (Math.abs(item.dif_estoque) > 0.001) add({ nivel: 'erro', codigo: 'divergencia_estoque', texto: (depoisDoLanc ? `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })} havia ${q(fis)} un. na loja (${q(chegou)} desta entrega + ${q(fis - chegou)} de antes) e o sistema tinha ${q(sisM)} (${q(item.qtd_lancada)} desta nota + ${q(sisM - item.qtd_lancada)} de antes).` : `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })}, sem a mercadoria nova, havia ${q(fis)} un. na loja e o sistema tinha ${q(sisM)}.`) + ` ${item.dif_estoque < 0 ? 'Faltam' : 'Sobram'} ${q(Math.abs(item.dif_estoque))} un. (${fmt(Math.abs(item.valor_dif_estoque))}).`, impacto: Math.abs(item.valor_dif_estoque), acao: item.dif_estoque < 0 ? 'Procure em outros locais (depósito, vitrine, cadastro B.O). Não achando, faça o ajuste de saída no ERP com o motivo e veja no Log de movimentações quem lançou as últimas saídas.' : 'Procure venda lançada em outro cadastro ou entrada não lançada. Confirmado, faça o ajuste de entrada no ERP.' })
       }
     } else if (notasRow.length) add({ nivel: 'info', codigo: 'contagem_pendente', texto: `${nome}: falta a contagem (recebido e físico).`, acao: 'Conte o que chegou e o que havia na loja.' })
 

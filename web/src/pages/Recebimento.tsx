@@ -17,7 +17,7 @@ type Item = {
   qtd_faturada_nota: number; qtd_bonificada_nota: number; qtd_faturada: number; qtd_bonificada: number; qtd_total: number
   valor_faturado: number; valor_bonificado: number; custo_nota: number | null; custo_correto: number; desconto_bonif_pct: number | null; so_bonificado: boolean; mesmo_produto: boolean
   lotes: Lote[]; estoque_sistema: number | null; custo_medio: number | null; custo_medio_antes: number | null; novo_custo_medio: number | null; venda_dia: number; classe: string | null
-  lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null
+  lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null; estoque_antes: number | null; sistema_contagem: number | null; contagem_apos_lancamento: boolean
   preco_historico: { data: string; de: number; para: number; usuario: string | null }[]; preco_desde: string | null; preco_motivo: string | null; preco_dif_ref: number | null; preco_dif_ref_pct: number | null
   setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
@@ -304,7 +304,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <div className="panel-head">
-          <div><h2>Conferência física</h2><p>Recebido: o que chegou (contado na caixa). Avariado: chegou quebrado ou vencido. Físico: o que já havia na loja <b>sem</b> a mercadoria nova. O sistema compara com a nota e com o estoque do ERP sem esta nota.</p></div>
+          <div><h2>Conferência física</h2><p>Recebido: o que chegou (contado na caixa). Avariado: chegou quebrado ou vencido. Físico na loja: conte o que há na loja agora. Se a nota <b>já foi lançada</b> no ERP, conte tudo, inclusive o que chegou (sem as avariadas); se <b>ainda não foi lançada</b>, conte sem a mercadoria nova. Ao salvar, o sistema grava o saldo do ERP daquele instante e compara com ele.</p></div>
           {!fechada && <div className="rec-botoes" data-exportar="nao">
             <button type="button" className="btn secondary small" onClick={preencherNota} title="Preenche o recebido com a quantidade da nota nos itens ainda sem contagem">Recebido = nota</button>
             <button type="button" className="btn small" onClick={salvar} disabled={!pendentes || salvando}><Save size={15} aria-hidden />{salvando ? 'Salvando…' : `Salvar contagem${pendentes ? ` (${pendentes})` : ''}`}</button>
@@ -312,7 +312,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
         </div>
         <div className="table-wrap cards-sm"><table className="rec-tabela">
           <caption className="sr-only">Conferência física</caption>
-          <thead><tr><th>Produto</th><th className="r">Nota (un.)</th><th className="r">Recebido</th><th className="r">Avariado</th><th className="r">Físico na loja</th><th className="r">Sistema sem a nota</th><th className="r">Fornecedor</th><th className="r">Físico × sistema</th><th className="r">Ajuste no ERP</th><th>Obs.</th></tr></thead>
+          <thead><tr><th>Produto</th><th className="r">Nota (un.)</th><th className="r">Recebido</th><th className="r">Avariado</th><th className="r">Físico na loja</th><th className="r">Sistema na contagem</th><th className="r">Fornecedor</th><th className="r">Físico × sistema</th><th className="r">Ajuste no ERP</th><th>Obs.</th></tr></thead>
           <tbody>{d.itens.map(i => (
             <Fragment key={i.chave}>
               <tr className={`rec-${i.nivel}`}>
@@ -322,7 +322,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
                 <td data-label="Recebido" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Recebido de ${nomeDe(i)}`} value={valor(i, 'recebido')} onChange={e => mudar(i, 'recebido', e.target.value)} disabled={fechada} /></td>
                 <td data-label="Avariado" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Avariado de ${nomeDe(i)}`} value={valor(i, 'avariado')} onChange={e => mudar(i, 'avariado', e.target.value)} disabled={fechada} /></td>
                 <td data-label="Físico na loja" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Físico na loja de ${nomeDe(i)}`} value={valor(i, 'fisico')} onChange={e => mudar(i, 'fisico', e.target.value)} disabled={fechada} /></td>
-                <td data-label="Sistema sem a nota" className="r"><div className="log-cel">{i.sistema_sem_nota === null ? '—' : dec(i.sistema_sem_nota)}{i.lancado && i.estoque_sistema !== null && <small>{dec(i.estoque_sistema)} hoje − {dec(i.qtd_lancada)} da nota</small>}</div></td>
+                <td data-label="Sistema na contagem" className="r"><div className="log-cel">{i.sistema_contagem !== null ? <>{dec(i.sistema_contagem)}<small>{i.contagem_apos_lancamento ? 'com esta nota' : 'sem esta nota'} · {i.contagem ? new Date(i.contagem.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : ''}</small></> : i.estoque_sistema === null ? '—' : <>{dec(i.estoque_sistema)}<small>agora{i.lancado ? ' · nota já lançada: conte com a mercadoria nova' : ' · conte sem a mercadoria nova'}</small></>}</div></td>
                 <td data-label="Fornecedor" className="r"><span className={i.dif_fornecedor ? 'bon-ruim' : ''}>{sinal(i.dif_fornecedor)}</span></td>
                 <td data-label="Físico × sistema" className="r"><div className="log-cel"><span className={i.dif_estoque ? 'bon-ruim' : ''}>{sinal(i.dif_estoque)}</span>{i.valor_dif_estoque ? <small>{brl(i.valor_dif_estoque)}</small> : null}</div></td>
                 <td data-label="Ajuste no ERP" className="r"><div className="log-cel"><b className={i.ajuste ? 'bon-ruim' : ''}>{sinal(i.ajuste)}</b>{i.esperado_depois !== null && <small>loja {dec(i.esperado_depois)} · sistema {i.sistema_depois === null ? '—' : dec(i.sistema_depois)}</small>}</div></td>
@@ -337,7 +337,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <h2>Custo e rateio da bonificação</h2>
-        <p>Custo correto = valor pago ÷ (qtd faturada + qtd bonificada). Item que veio só na bonificação: custo zero. Custo médio correto = (estoque de antes × custo médio de antes + valor pago) ÷ (estoque + quantidade recebida). Em vermelho na coluna "Lançado no ERP": quanto o custo lançado ficou acima do custo correto, por unidade (ex.: +R$ 2,49/un = cada unidade entrou R$ 2,49 mais cara do que a loja realmente pagou).</p>
+        <p>Custo correto = valor pago ÷ (qtd faturada + qtd bonificada). Item que veio só na bonificação: custo zero. Custo médio correto = (estoque antes da nota × custo médio antes da nota + valor pago) ÷ (estoque antes + quantidade recebida). Estoque e custo médio de antes vêm do ERP no instante do lançamento (histórico de estoque e custo gravado na linha da nota). Em vermelho na coluna "Lançado no ERP": quanto o custo lançado ficou acima do custo correto, por unidade (ex.: +R$ 2,49/un = cada unidade entrou R$ 2,49 mais cara do que a loja realmente pagou).</p>
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Custo e rateio</caption>
           <thead><tr><th>Produto</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">Valor pago</th><th className="r">Custo na nota</th><th className="r">Custo correto</th><th className="r">Desconto da bonif.</th><th className="r">Lançado no ERP</th><th className="r" title="Custo médio de hoje no ERP e o custo médio que o item deveria ter com o custo correto desta nota">Custo médio no ERP → correto</th></tr></thead>
@@ -352,7 +352,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
               <td data-label="Custo correto" className="r money"><div className="log-cel"><b>{brl(i.custo_correto)}</b>{i.mesmo_produto && <small>{brl(i.valor_faturado)} ÷ {dec(i.qtd_total)}</small>}</div></td>
               <td data-label="Desconto da bonif." className="r">{pct(i.desconto_bonif_pct, 1)}</td>
               <td data-label="Lançado no ERP" className="r money"><div className="log-cel">{i.custo_lancado === null ? (i.lancado ? '—' : 'não lançado') : brl(i.custo_lancado)}{dif !== null && Math.abs(dif) >= 0.02 && <small className={dif > 0 ? 'bon-ruim' : ''}>{dif > 0 ? '+' : '−'}{brl(Math.abs(dif))}/un</small>}</div></td>
-              <td data-label="Custo médio no ERP → correto" className="r money"><div className="log-cel">{i.custo_medio === null ? '—' : brl(i.custo_medio)}{i.novo_custo_medio !== null && <small>→ {brl(i.novo_custo_medio)}</small>}{i.custo_medio_antes !== null && i.lancado && i.custo_medio_antes !== i.custo_medio && <small>antes da nota: {brl(i.custo_medio_antes)}</small>}</div></td>
+              <td data-label="Custo médio no ERP → correto" className="r money"><div className="log-cel">{i.custo_medio === null ? '—' : brl(i.custo_medio)}{i.novo_custo_medio !== null && <small>→ {brl(i.novo_custo_medio)}</small>}{i.estoque_antes !== null && <small>antes da nota: {dec(i.estoque_antes)} un.{i.custo_medio_antes !== null ? ` a ${brl(i.custo_medio_antes)}` : ''}</small>}</div></td>
             </tr>
           })}</tbody>
         </table></div>
