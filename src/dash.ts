@@ -16,6 +16,7 @@ import { controleEmpresa, controleNota, lerNota } from './controleNotas'
 import { pedidoItens } from './pedido'
 import { auditoriaBonificacao } from './bonificacao'
 import { custoInfladoBonificacao } from './bonificacaoCusto'
+import { detalheRecebimento, listarRecebimentos } from './recebimento'
 import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
@@ -638,6 +639,11 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     // Auditoria de bonificação: nota de bonificação × nota faturada, diluição, lançamento, validade e saída.
     case 'bonificacao':
       return auditoriaBonificacao(db, q, hojeBelem())
+    // Conferência de recebimento: XML da NF-e × contagem × sistema × lançamento no ERP.
+    case 'recebimentos':
+      return listarRecebimentos(db)
+    case 'recebimento':
+      return detalheRecebimento(db, q)
     case 'bonificacao-custo':
       return custoInfladoBonificacao(db, q, hojeBelem())
     case 'pedidos':
