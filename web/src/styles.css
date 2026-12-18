@@ -1722,3 +1722,4 @@ input.rec-obs { width: 100%; min-width: 120px; min-height: 34px; }
   .cards-sm td input.rec-obs { width: 60%; }
   .rec-vinc-linha td::before { display: none; }
 }
+small.rec-motivo { display: block; max-width: 420px; white-space: normal; color: var(--ink-2); margin-top: 3px; }

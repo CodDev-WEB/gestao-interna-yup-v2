@@ -341,6 +341,8 @@ function montarItem(chave: string, ls: Linha[]) {
     lancado: false, qtd_lancada: 0, custo_lancado: null as number | null, lotes_lancados: [] as string[], validades_lancadas: [] as string[],
     sistema_sem_nota: null as number | null,
     // Preço
+    preco_historico: [] as { data: string; de: number; para: number; usuario: string | null }[], preco_desde: null as string | null, preco_motivo: null as string | null,
+    preco_dif_ref: null as number | null, preco_dif_ref_pct: null as number | null,
     setor: null as string | null, markup_alvo: null as number | null, markup_origem: null as string | null,
     preco_venda: null as number | null, preco_ref: null as number | null, markup_atual: null as number | null, margem_real_pct: null as number | null,
     deixa_de_ganhar: 0, ultimas_compras: [] as { data: string; numero: string | null; custo: number; qtd: number }[], menor_custo: null as number | null, pago_a_mais: 0,
@@ -441,10 +443,13 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     Promise.all(blocos(prodIds).map(b => db.select<{ idmercadoriavariacao: number; classe: string }>('mv_produto_abc', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,classe`))).then(x => x.flat()).catch(() => []),
     db.rpc<{ idmercadoriavariacao: number; iddocumento: number; datahora: string; numero: string | null; qtd: Num; valor: Num; custo: Num }[]>('rec_ultimas_compras', { p_ids: prodIds, p_excluir: docIds, p_ate: new Date(Date.parse(maisVelha) + DIA).toISOString() }).catch(e => { throw faltaTabela(e) }),
   ]) : [[], [], [], [], []]
+  // Histórico do preço de venda (quem mudou, quando, de quanto para quanto): explica o preço atual.
+  const hist = prodIds.length ? (await Promise.all(blocos(prodIds).map(b => db.selectAll<{ _idmercadoriavariacao: number; _idtabela: number; datahora: string; valprecotual: Num; valpreconovo: Num; nomeusuarioalteracao: string | null }>('erp_mercadoria_tabela_preco_historico', `_idempresa=eq.1&_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,datahora,valprecotual,valpreconovo,nomeusuarioalteracao&order=datahora.desc`))).catch(() => [])).flat() : []
   const prod = new Map(prods.map(p => [Number(p.idmercadoriavariacao), p]))
   const custo = new Map(custos.map(c => [Number(c._idmercadoriavariacao), c]))
-  const preco = new Map<number, number>()
-  for (const p of precos) if (p.flaginativo !== 'T' && n(p.valpreco) > 0 && !preco.has(Number(p._idmercadoriavariacao))) preco.set(Number(p._idmercadoriavariacao), n(p.valpreco))
+  const preco = new Map<number, number>(), tabelaDe = new Map<number, number>()
+  for (const p of precos) if (p.flaginativo !== 'T' && n(p.valpreco) > 0 && !preco.has(Number(p._idmercadoriavariacao))) { preco.set(Number(p._idmercadoriavariacao), n(p.valpreco)); tabelaDe.set(Number(p._idmercadoriavariacao), Number(p._idtabela)) }
+  const dataNota = diaDe(maisVelha)
   const classe = new Map(abc.map(a => [Number(a.idmercadoriavariacao), a.classe]))
   const cont = new Map(conts.map(c => [c.chave_item, c]))
 
@@ -566,16 +571,37 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       const markup = sm.usado
       item.setor = sm.setor; item.markup_alvo = markup; item.markup_origem = sm.origem
       const regra = sm.origem === 'definido' ? `o markup do setor ${sm.setor} (${q(markup)}×)` : sm.origem === 'praticado' ? `o markup praticado em ${sm.setor} (${q(markup)}×, mediana do setor)` : `o markup padrão (${q(markup)}×)`
+      item.preco_historico = hist.filter(h => Number(h._idmercadoriavariacao) === id && Number(h._idtabela) === (tabelaDe.get(id) ?? 1) && Math.abs(n(h.valpreconovo) - n(h.valprecotual)) >= 0.005)
+        .slice(0, 5).map(h => ({ data: h.datahora, de: n(h.valprecotual), para: n(h.valpreconovo), usuario: h.nomeusuarioalteracao }))
+      const ult = item.preco_historico[0]
+      item.preco_desde = ult?.data ?? null
+      if (pv) {
+        // Por que o preço é este: a última alteração, o custo naquela época e o custo de agora.
+        const partes: string[] = []
+        if (ult) {
+          const dia = diaDe(ult.data), v = (ult.para / ult.de - 1) * 100
+          partes.push(`Preço atual ${fmt(pv)} desde ${br(dia)}: ${v < 0 ? 'baixado' : 'aumentado'} de ${fmt(ult.de)} para ${fmt(ult.para)} (${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1).replace('.', ',')}%)${ult.usuario ? ` por ${ult.usuario}` : ''}${dia >= dataNota ? ', depois da chegada desta nota' : ''}.`)
+          const antes = item.ultimas_compras.find(u => u.data <= dia)
+          const c0 = dia >= dataNota ? rep : antes?.custo ?? null
+          if (c0 && c0 > 0) {
+            partes.push(`Naquele dia o custo de reposição era ${fmt(c0)} (markup ${q(r2(ult.para / c0))}×).`)
+            if (rep && Math.abs(rep / c0 - 1) >= 0.01) partes.push(`Hoje o custo é ${fmt(rep)} (${rep > c0 ? '+' : '−'}${Math.abs((rep / c0 - 1) * 100).toFixed(1).replace('.', ',')}%) e o preço ${rep > c0 ? 'não acompanhou a alta' : 'não foi revisto'}.`)
+          }
+        } else partes.push(`Preço atual ${fmt(pv)}, sem alteração registrada no histórico de preços${item.ultimas_compras.length ? ` (última compra antes desta: ${fmt(item.ultimas_compras[0].custo)} em ${br(item.ultimas_compras[0].data)})` : ''}.`)
+        item.preco_motivo = partes.join(' ')
+      }
       if (rep && rep > 0) {
         item.preco_ref = r2(rep * markup)
         if (pv) {
+          item.preco_dif_ref = r2(pv - item.preco_ref)
+          item.preco_dif_ref_pct = r2((pv / item.preco_ref - 1) * 100)
           item.markup_atual = r4(pv / rep)
           item.margem_real_pct = r2((pv - (item.novo_custo_medio ?? item.custo_correto)) * 100 / pv)
           const estoqueDepois = Math.max(0, (item.sistema_sem_nota ?? 0)) + item.qtd_total
           // Tolerância de 1% (preço arredondado para ,99 fica um pouco abaixo da conta exata).
           if (pv < item.preco_ref * 0.99) {
             item.deixa_de_ganhar = r2((item.preco_ref - pv) * estoqueDepois)
-            add({ nivel: pv <= rep ? 'erro' : 'atencao', codigo: 'markup_abaixo', texto: pv <= rep ? `${nome}: vendido a ${fmt(pv)}, abaixo do custo de reposição de ${fmt(rep)}. Cada venda dá prejuízo.` : `${nome}: preço ${fmt(pv)} dá markup de ${q(r2(pv / rep))}× sobre o custo de reposição ${fmt(rep)}; ${regra} pede ${fmt(item.preco_ref)}. Margem real sobre o custo correto: ${item.margem_real_pct?.toFixed(1).replace('.', ',')}%.`, impacto: item.deixa_de_ganhar, acao: `Reajuste o preço de venda para ${fmt(item.preco_ref)} (ou o preço mínimo que a loja aceitar). Com ${q(estoqueDepois)} un. no estoque, a loja deixa de ganhar ${fmt(item.deixa_de_ganhar)}.` })
+            add({ nivel: pv <= rep ? 'erro' : 'atencao', codigo: 'markup_abaixo', texto: pv <= rep ? `${nome}: vendido a ${fmt(pv)}, abaixo do custo de reposição de ${fmt(rep)}. Cada venda dá prejuízo. ${item.preco_motivo ?? ''}`.trim() : `${nome}: preço ${fmt(pv)} dá markup de ${q(r2(pv / rep))}× sobre o custo de reposição ${fmt(rep)}; ${regra} pede ${fmt(item.preco_ref)}. Margem real sobre o custo correto: ${item.margem_real_pct?.toFixed(1).replace('.', ',')}%. ${item.preco_motivo ?? ''}`.trim(), impacto: item.deixa_de_ganhar, acao: `Reajuste o preço de venda para ${fmt(item.preco_ref)} (ou o preço mínimo que a loja aceitar). Com ${q(estoqueDepois)} un. no estoque, a loja deixa de ganhar ${fmt(item.deixa_de_ganhar)}.` })
           }
         } else add({ nivel: 'atencao', codigo: 'sem_preco', texto: `${nome}: sem preço de venda cadastrado.`, acao: `Cadastre o preço (referência com ${regra}: ${fmt(item.preco_ref)}).` })
       }

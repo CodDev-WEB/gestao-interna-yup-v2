@@ -18,6 +18,7 @@ type Item = {
   valor_faturado: number; valor_bonificado: number; custo_nota: number | null; custo_correto: number; desconto_bonif_pct: number | null; so_bonificado: boolean; mesmo_produto: boolean
   lotes: Lote[]; estoque_sistema: number | null; custo_medio: number | null; novo_custo_medio: number | null; venda_dia: number; classe: string | null
   lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null
+  preco_historico: { data: string; de: number; para: number; usuario: string | null }[]; preco_desde: string | null; preco_motivo: string | null; preco_dif_ref: number | null; preco_dif_ref_pct: number | null
   setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
   contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; esperado_depois: number | null; sistema_depois: number | null
@@ -359,19 +360,20 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <h2>Preço, markup e margem</h2>
-        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × markup do setor (definido em Configurar; sem definição, o praticado no setor). Margem real sobre o custo médio correto. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
+        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × markup do setor (definido em Configurar; sem definição, o praticado no setor). Margem real sobre o custo médio correto. Embaixo de cada produto, o porquê do preço atual: última alteração (quem, quando, de quanto), o custo naquele dia e o custo de hoje. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Preço e markup</caption>
-          <thead><tr><th>Produto</th><th className="r">Custo de reposição</th><th>Últimas compras</th><th className="r">Pago a mais</th><th className="r">Preço de venda</th><th className="r">Markup</th><th className="r">Preço de referência</th><th className="r">Margem real</th><th className="r">Deixa de ganhar</th></tr></thead>
+          <thead><tr><th>Produto</th><th className="r">Custo de reposição</th><th>Últimas compras</th><th className="r">Pago a mais</th><th className="r">Preço atual no sistema</th><th className="r">Markup</th><th className="r">Preço de referência</th><th className="r">Atual × referência</th><th className="r">Margem real</th><th className="r">Deixa de ganhar</th></tr></thead>
           <tbody>{d.itens.filter(i => i.idmercadoriavariacao).map(i => (
             <tr key={i.chave}>
-              <td data-label="Produto" className="wrap">{nomeDe(i)}</td>
+              <td data-label="Produto" className="wrap"><div className="log-cel">{nomeDe(i)}{i.preco_motivo && <small className="rec-motivo">{i.preco_motivo}</small>}</div></td>
               <td data-label="Custo de reposição" className="r money">{i.custo_nota === null ? '—' : brl(i.custo_nota)}</td>
               <td data-label="Últimas compras" className="wrap"><div className="log-cel">{i.ultimas_compras.length ? i.ultimas_compras.map(u => <small key={`${u.data}${u.numero}`}>{br(u.data)} NF {u.numero ?? '—'}: {brl(u.custo)}</small>) : <span className="muted">sem compra anterior</span>}</div></td>
               <td data-label="Pago a mais" className="r money">{i.pago_a_mais > 0 ? <span className="bon-ruim">{brl(i.pago_a_mais)}</span> : '—'}</td>
-              <td data-label="Preço de venda" className="r money">{i.preco_venda === null ? '—' : brl(i.preco_venda)}</td>
+              <td data-label="Preço atual no sistema" className="r money"><div className="log-cel">{i.preco_venda === null ? <span className="bon-ruim">sem preço</span> : <b>{brl(i.preco_venda)}</b>}{i.preco_desde && <small>desde {br(i.preco_desde.slice(0, 10))}</small>}{i.preco_historico.map((h, k) => <small key={k}>{br(h.data.slice(0, 10))}: {brl(h.de)} → {brl(h.para)}{h.usuario ? ` · ${h.usuario}` : ''}</small>)}</div></td>
               <td data-label="Markup" className="r"><div className="log-cel">{i.markup_atual === null ? '—' : <span className={i.markup_alvo && i.markup_atual < i.markup_alvo * 0.99 ? 'bon-ruim' : ''}>{dec(i.markup_atual)}×</span>}{i.markup_alvo && <small>alvo {dec(i.markup_alvo)}× · {i.setor}</small>}</div></td>
               <td data-label="Preço de referência" className="r money">{i.preco_ref === null ? '—' : brl(i.preco_ref)}</td>
+              <td data-label="Atual × referência" className="r money"><div className="log-cel">{i.preco_dif_ref === null ? '—' : <span className={i.preco_dif_ref_pct !== null && i.preco_dif_ref_pct < -1 ? 'bon-ruim' : ''}>{i.preco_dif_ref > 0 ? '+' : i.preco_dif_ref < 0 ? '−' : ''}{brl(Math.abs(i.preco_dif_ref))}</span>}{i.preco_dif_ref_pct !== null && <small>{i.preco_dif_ref_pct > 0 ? '+' : ''}{pct(i.preco_dif_ref_pct, 1)}</small>}</div></td>
               <td data-label="Margem real" className="r">{pct(i.margem_real_pct, 1)}</td>
               <td data-label="Deixa de ganhar" className="r money">{i.deixa_de_ganhar > 0 ? <span className="bon-ruim">{brl(i.deixa_de_ganhar)}</span> : '—'}</td>
             </tr>))}</tbody>
