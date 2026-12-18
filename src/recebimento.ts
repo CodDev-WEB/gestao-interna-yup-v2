@@ -162,9 +162,17 @@ export async function listarRecebimentos(db: Supabase) {
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     auditorias: auds.map(a => {
       const ns = notas.filter(x => x.auditoria_id === a.id)
-      return { ...a, notas: ns.map(x => ({ id: x.id, numero: x.numero, emit_nome: x.emit_nome, valor_total: n(x.valor_total), bonificacao: x.bonificacao })), valor_total: r2(ns.reduce((s, x) => s + n(x.valor_total), 0)), contados: conts.filter(c => c.auditoria_id === a.id).length }
+      return { ...a, titulo: tituloDe(a.titulo, ns), notas: ns.map(x => ({ id: x.id, numero: x.numero, emit_nome: x.emit_nome, valor_total: n(x.valor_total), bonificacao: x.bonificacao })), valor_total: r2(ns.reduce((s, x) => s + n(x.valor_total), 0)), contados: conts.filter(c => c.auditoria_id === a.id).length }
     }),
   }
+}
+
+/** Título automático ("NF x + y · fornecedor") acompanha as notas incluídas depois; título digitado fica como está. */
+const AUTO = /^NF [\d +]+ · /
+function tituloDe(titulo: string, notas: { numero: string | null; emit_nome: string | null; bonificacao: boolean }[]) {
+  if (!AUTO.test(titulo) || !notas.length) return titulo
+  const ord = [...notas].sort((a, b) => Number(a.bonificacao) - Number(b.bonificacao) || String(a.numero).localeCompare(String(b.numero)))
+  return `NF ${ord.map(x => x.numero).join(' + ')} · ${ord[0].emit_nome ?? ''}`.slice(0, 200)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -694,7 +702,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     { id: 'fechada', nome: 'Conferência fechada', ok: aud.status === 'fechada', detalhe: aud.status === 'fechada' ? `por ${aud.fechado_por ?? '—'} em ${br(diaDe(aud.fechado_em!))}` : 'aberta' },
   ]
   return {
-    auditoria: aud,
+    auditoria: { ...aud, titulo: tituloDe(aud.titulo, notasRow) },
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     notas: notasRow.map((row, k) => {
       const nt = notas[k], d = docsPorNota.get(nt.chave)
