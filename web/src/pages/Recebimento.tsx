@@ -18,7 +18,7 @@ type Item = {
   valor_faturado: number; valor_bonificado: number; custo_nota: number | null; custo_correto: number; desconto_bonif_pct: number | null; so_bonificado: boolean; mesmo_produto: boolean
   lotes: Lote[]; estoque_sistema: number | null; custo_medio: number | null; novo_custo_medio: number | null; venda_dia: number; classe: string | null
   lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null
-  preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
+  setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
   contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; esperado_depois: number | null; sistema_depois: number | null
   nivel: 'erro' | 'atencao' | 'ok'
@@ -37,7 +37,8 @@ type Total = {
   falta_fornecedor: number; dif_estoque_valor: number; dif_estoque_falta: number; dif_estoque_sobra: number
 }
 type Detalhe = { auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
-type Config = { cnpj_loja: string[]; markup_padrao: number }
+type SetorMk = { setor: string; itens: number; praticado: number | null; p25: number | null; p75: number | null; alvo: number | null; usado: number; origem: 'definido' | 'praticado' | 'padrao' }
+type Config = { cnpj_loja: string[]; markup_padrao: number; setores: SetorMk[] }
 type Lista = { config: Config; auditorias: (Auditoria & { notas: { id: number; numero: string; emit_nome: string | null; valor_total: number; bonificacao: boolean }[]; valor_total: number; contados: number })[] }
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; estoque_atual: number | string | null }
 
@@ -140,8 +141,10 @@ function ConfigPainel({ config, pronto }: { config: Config; pronto: () => void }
   const [cnpj, setCnpj] = useState(config.cnpj_loja.join(', '))
   const [mk, setMk] = useState(String(config.markup_padrao).replace('.', ','))
   const [msg, setMsg] = useState('')
+  const [alvos, setAlvos] = useState<Record<string, string>>(() => Object.fromEntries((config.setores ?? []).map(x => [x.setor, x.alvo ? String(x.alvo).replace('.', ',') : ''])))
   const salvar = async () => {
-    try { await api('dash/recebimento/config', { method: 'POST', body: JSON.stringify({ cnpj_loja: cnpj.split(/[,;\s]+/).filter(Boolean), markup_padrao: mk }) }); pronto() }
+    const markups = (config.setores ?? []).filter(x => (alvos[x.setor] ?? '') !== (x.alvo ? String(x.alvo).replace('.', ',') : '')).map(x => ({ setor: x.setor, markup: alvos[x.setor] ? alvos[x.setor].replace(',', '.') : null }))
+    try { await api('dash/recebimento/config', { method: 'POST', body: JSON.stringify({ cnpj_loja: cnpj.split(/[,;\s]+/).filter(Boolean), markup_padrao: mk.replace(',', '.'), markups }) }); pronto() }
     catch (e) { setMsg(e instanceof Error ? e.message : String(e)) }
   }
   return (
@@ -149,10 +152,27 @@ function ConfigPainel({ config, pronto }: { config: Config; pronto: () => void }
       <h2>Configuração da conferência</h2>
       <div className="rec-form">
         <label>CNPJ da loja (destinatário das notas)<input value={cnpj} onChange={e => setCnpj(e.target.value)} placeholder="só números; mais de um separado por vírgula" inputMode="numeric" /></label>
-        <label>Markup padrão (fator sobre o custo)<input value={mk} onChange={e => setMk(e.target.value)} inputMode="decimal" /></label>
+        <label>Markup geral (setor sem dados)<input value={mk} onChange={e => setMk(e.target.value)} inputMode="decimal" /></label>
         <button type="button" className="btn" onClick={salvar}><Save size={15} aria-hidden />Salvar</button>
       </div>
-      <p className="muted">Markup 1,59 = margem de 37% sobre o preço. Markup ideal = 1 ÷ [1 − (impostos + despesas + taxas + lucro)].</p>
+      <h3 className="rec-h">Markup por setor</h3>
+      <p className="muted">Preço de referência = custo de reposição × markup do setor. Ex.: 1,40 = 40% sobre o custo (margem de 28,6% sobre o preço). Setor sem markup definido usa o praticado hoje (mediana de preço ÷ custo dos itens que venderam em 90 dias).</p>
+      <div className="table-wrap cards-sm"><table>
+        <caption className="sr-only">Markup por setor</caption>
+        <thead><tr><th>Setor</th><th className="r">Itens</th><th className="r">Praticado hoje</th><th className="r">Faixa (metade dos itens)</th><th className="r">Markup alvo</th><th className="r">Em uso</th></tr></thead>
+        <tbody>{(config.setores ?? []).map(x => {
+          const v = alvos[x.setor] ?? '', usado = v ? Number(v.replace(',', '.')) : x.praticado ?? config.markup_padrao
+          return <tr key={x.setor}>
+            <td data-label="Setor" className="wrap">{x.setor}</td>
+            <td data-label="Itens" className="r">{int(x.itens)}</td>
+            <td data-label="Praticado hoje" className="r">{x.praticado ? <>{dec(x.praticado)}×<small>{pct((x.praticado - 1) * 100, 0)} s/ custo</small></> : '—'}</td>
+            <td data-label="Faixa (metade dos itens)" className="r">{x.p25 && x.p75 ? `${dec(x.p25)}× a ${dec(x.p75)}×` : '—'}</td>
+            <td data-label="Markup alvo" className="r"><input className="rec-in" inputMode="decimal" placeholder={x.praticado ? dec(x.praticado) : ''} aria-label={`Markup alvo de ${x.setor}`} value={v} onChange={e => setAlvos(a => ({ ...a, [x.setor]: e.target.value }))} /></td>
+            <td data-label="Em uso" className="r">{Number.isFinite(usado) && usado > 1 ? <>{dec(usado)}×<small>{v ? 'definido' : x.praticado ? 'praticado' : 'geral'} · margem {pct((1 - 1 / usado) * 100, 1)}</small></> : '—'}</td>
+          </tr>
+        })}</tbody>
+      </table></div>
+      <p className="muted">Markup ideal = 1 ÷ [1 − (impostos + despesas + taxas + lucro)]. Deixe o alvo vazio para usar o praticado.</p>
       {msg && <p className="rec-erro" role="alert">{msg}</p>}
     </section>
   )
@@ -339,7 +359,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <h2>Preço, markup e margem</h2>
-        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × {dec(d.config.markup_padrao)}. Margem real sobre o custo médio correto. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
+        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × markup do setor (definido em Configurar; sem definição, o praticado no setor). Margem real sobre o custo médio correto. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Preço e markup</caption>
           <thead><tr><th>Produto</th><th className="r">Custo de reposição</th><th>Últimas compras</th><th className="r">Pago a mais</th><th className="r">Preço de venda</th><th className="r">Markup</th><th className="r">Preço de referência</th><th className="r">Margem real</th><th className="r">Deixa de ganhar</th></tr></thead>
@@ -350,7 +370,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
               <td data-label="Últimas compras" className="wrap"><div className="log-cel">{i.ultimas_compras.length ? i.ultimas_compras.map(u => <small key={`${u.data}${u.numero}`}>{br(u.data)} NF {u.numero ?? '—'}: {brl(u.custo)}</small>) : <span className="muted">sem compra anterior</span>}</div></td>
               <td data-label="Pago a mais" className="r money">{i.pago_a_mais > 0 ? <span className="bon-ruim">{brl(i.pago_a_mais)}</span> : '—'}</td>
               <td data-label="Preço de venda" className="r money">{i.preco_venda === null ? '—' : brl(i.preco_venda)}</td>
-              <td data-label="Markup" className="r">{i.markup_atual === null ? '—' : <span className={i.markup_atual < d.config.markup_padrao - 0.0001 ? 'bon-ruim' : ''}>{dec(i.markup_atual)}×</span>}</td>
+              <td data-label="Markup" className="r"><div className="log-cel">{i.markup_atual === null ? '—' : <span className={i.markup_alvo && i.markup_atual < i.markup_alvo * 0.99 ? 'bon-ruim' : ''}>{dec(i.markup_atual)}×</span>}{i.markup_alvo && <small>alvo {dec(i.markup_alvo)}× · {i.setor}</small>}</div></td>
               <td data-label="Preço de referência" className="r money">{i.preco_ref === null ? '—' : brl(i.preco_ref)}</td>
               <td data-label="Margem real" className="r">{pct(i.margem_real_pct, 1)}</td>
               <td data-label="Deixa de ganhar" className="r money">{i.deixa_de_ganhar > 0 ? <span className="bon-ruim">{brl(i.deixa_de_ganhar)}</span> : '—'}</td>

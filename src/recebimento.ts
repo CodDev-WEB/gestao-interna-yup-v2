@@ -122,14 +122,32 @@ export type Achado = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto
 
 const faltaTabela = (e: unknown) => {
   const m = e instanceof Error ? e.message : String(e)
-  return /rec_(auditoria|nota|contagem|vinculo|config)|rec_ultimas_compras|does not exist|schema cache/.test(m)
+  return /rec_(auditoria|nota|contagem|vinculo|config|markup_setor)|rec_ultimas_compras|rec_markup_praticado|does not exist|schema cache/.test(m)
     ? new DashError('As tabelas da conferência de recebimento ainda não existem. Rode no Supabase o SQL 20261221000000_recebimento.sql.') : e
 }
 const limpaCnpj = (s: unknown) => String(s ?? '').replace(/\D/g, '')
 
-async function config(db: Supabase): Promise<{ cnpj_loja: string[]; markup: number }> {
-  const [c] = await db.select<Config>('rec_config', 'select=cnpj_loja,markup_padrao&limit=1').catch(e => { throw faltaTabela(e) })
-  return { cnpj_loja: (c?.cnpj_loja ?? []).map(limpaCnpj).filter(Boolean), markup: n(c?.markup_padrao) > 1 ? n(c!.markup_padrao) : 1.59 }
+export type SetorMarkup = { setor: string; itens: number; praticado: number | null; p25: number | null; p75: number | null; alvo: number | null; usado: number; origem: 'definido' | 'praticado' | 'padrao' }
+type Cfg = { cnpj_loja: string[]; markup: number; setores: SetorMarkup[]; markupDe: (setor: string | null) => SetorMarkup }
+
+/** Markup alvo por setor: o definido pela loja; sem ele, o praticado hoje no setor (mediana); sem dados, o padrão geral. */
+async function config(db: Supabase): Promise<Cfg> {
+  const [[c], defs, prat] = await Promise.all([
+    db.select<Config>('rec_config', 'select=cnpj_loja,markup_padrao&limit=1').catch(e => { throw faltaTabela(e) }),
+    db.select<{ setor: string; markup: Num }>('rec_markup_setor', 'select=setor,markup').catch(e => { throw faltaTabela(e) }),
+    db.rpc<{ setor: string; itens: Num; mediano: Num; p25: Num; p75: Num }[]>('rec_markup_praticado', {}).catch(e => { throw faltaTabela(e) }),
+  ])
+  const padrao = n(c?.markup_padrao) > 1 ? n(c!.markup_padrao) : 1.59
+  const def = new Map(defs.map(d => [d.setor, n(d.markup)]))
+  const nomes = [...new Set([...prat.map(p => p.setor), ...defs.map(d => d.setor)])].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  const setores: SetorMarkup[] = nomes.map(setor => {
+    const p = prat.find(x => x.setor === setor), alvo = def.get(setor) ?? null
+    const praticado = p && n(p.mediano) > 1 ? r2(n(p.mediano)) : null
+    return { setor, itens: p ? n(p.itens) : 0, praticado, p25: p ? n(p.p25) : null, p75: p ? n(p.p75) : null, alvo, usado: alvo ?? praticado ?? padrao, origem: alvo ? 'definido' : praticado ? 'praticado' : 'padrao' }
+  })
+  const porSetor = new Map(setores.map(x => [x.setor, x]))
+  const markupDe = (setor: string | null) => porSetor.get(setor ?? 'Sem setor') ?? { setor: setor ?? 'Sem setor', itens: 0, praticado: null, p25: null, p75: null, alvo: null, usado: padrao, origem: 'padrao' as const }
+  return { cnpj_loja: (c?.cnpj_loja ?? []).map(limpaCnpj).filter(Boolean), markup: padrao, setores, markupDe }
 }
 
 export async function listarRecebimentos(db: Supabase) {
@@ -141,7 +159,7 @@ export async function listarRecebimentos(db: Supabase) {
   const notas = ids.length ? await db.select<Omit<NotaRow, 'dados'>>('rec_nota', `auditoria_id=in.(${ids.join(',')})&select=id,auditoria_id,chave,numero,emit_cnpj,emit_nome,dest_cnpj,valor_total,bonificacao,enviado_em&order=id.asc`) : []
   const conts = ids.length ? await db.select<{ auditoria_id: number; chave_item: string }>('rec_contagem', `auditoria_id=in.(${ids.join(',')})&select=auditoria_id,chave_item`) : []
   return {
-    config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup },
+    config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     auditorias: auds.map(a => {
       const ns = notas.filter(x => x.auditoria_id === a.id)
       return { ...a, notas: ns.map(x => ({ id: x.id, numero: x.numero, emit_nome: x.emit_nome, valor_total: n(x.valor_total), bonificacao: x.bonificacao })), valor_total: r2(ns.reduce((s, x) => s + n(x.valor_total), 0)), contados: conts.filter(c => c.auditoria_id === a.id).length }
@@ -252,7 +270,21 @@ export async function salvarConfigRecebimento(db: Supabase, b: Record<string, un
   if (!cnpjs || cnpjs.length > 10) throw new DashError('"cnpj_loja" precisa ser uma lista de CNPJs (14 dígitos).')
   const markup = b.markup_padrao === undefined ? atual.markup : Number(String(b.markup_padrao).replace(',', '.'))
   if (!Number.isFinite(markup) || markup <= 1 || markup > 10) throw new DashError('"markup_padrao" precisa ser um fator maior que 1 (ex.: 1,59).')
+  // markups: [{ setor, markup }] — markup vazio/nulo volta a usar o praticado no setor.
+  const lista = b.markups === undefined ? [] : Array.isArray(b.markups) ? b.markups as Record<string, unknown>[] : null
+  if (!lista || lista.length > 100) throw new DashError('"markups" precisa ser uma lista de { setor, markup }.')
+  const gravar: Record<string, unknown>[] = [], apagar: string[] = []
+  for (const x of lista) {
+    const setor = String(x?.setor ?? '').trim()
+    if (!setor || setor.length > 120) throw new DashError('Setor inválido na lista de markups.')
+    if (x.markup === null || x.markup === undefined || x.markup === '') { apagar.push(setor); continue }
+    const m = Number(String(x.markup).replace(',', '.'))
+    if (!Number.isFinite(m) || m <= 1 || m > 10) throw new DashError(`Markup de "${setor}" precisa ser um fator maior que 1 (ex.: 1,40 para 40% sobre o custo).`)
+    gravar.push({ setor, markup: m, atualizado_por: quem?.slice(0, 120) ?? null, atualizado_em: new Date().toISOString() })
+  }
   await db.upsert('rec_config', [{ id: true, cnpj_loja: cnpjs, markup_padrao: markup, atualizado_por: quem?.slice(0, 120) ?? null, atualizado_em: new Date().toISOString() }], 'id')
+  if (gravar.length) await db.upsert('rec_markup_setor', gravar, 'setor').catch(e => { throw faltaTabela(e) })
+  for (const setor of apagar) await db.deleteWhere('rec_markup_setor', `setor=eq.${encodeURIComponent(setor)}`)
   return { ok: true, cnpj_loja: cnpjs, markup_padrao: markup }
 }
 
@@ -309,6 +341,7 @@ function montarItem(chave: string, ls: Linha[]) {
     lancado: false, qtd_lancada: 0, custo_lancado: null as number | null, lotes_lancados: [] as string[], validades_lancadas: [] as string[],
     sistema_sem_nota: null as number | null,
     // Preço
+    setor: null as string | null, markup_alvo: null as number | null, markup_origem: null as string | null,
     preco_venda: null as number | null, preco_ref: null as number | null, markup_atual: null as number | null, margem_real_pct: null as number | null,
     deixa_de_ganhar: 0, ultimas_compras: [] as { data: string; numero: string | null; custo: number; qtd: number }[], menor_custo: null as number | null, pago_a_mais: 0,
     // Contagem
@@ -402,7 +435,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   const docIds = [...new Set([...docsPorNota.values()].filter(Boolean).map(d => d!._iddocumento))]
   const maisVelha = notas.reduce((m, x) => (x.emissao && x.emissao < m ? x.emissao : m), new Date().toISOString())
   const [prods, custos, precos, abc, ultimas] = prodIds.length ? await Promise.all([
-    Promise.all(blocos(prodIds).map(b => db.select<{ idmercadoriavariacao: number; descricao: string | null; estoque_atual: Num; venda_media_diaria: Num }>('vw_produto_lista', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,descricao,estoque_atual,venda_media_diaria`))).then(x => x.flat()),
+    Promise.all(blocos(prodIds).map(b => db.select<{ idmercadoriavariacao: number; descricao: string | null; estoque_atual: Num; venda_media_diaria: Num; setor: string | null; setor_comercial: string | null }>('vw_produto_lista', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,descricao,estoque_atual,venda_media_diaria,setor,setor_comercial`))).then(x => x.flat()),
     Promise.all(blocos(prodIds).map(b => db.select<{ _idmercadoriavariacao: number; valcusto: Num; valcustomedio: Num }>('erp_mercadoria_custo', `_idempresa=eq.1&_idmercadoriavariacao=in.(${b.join(',')})&select=_idmercadoriavariacao,valcusto,valcustomedio`))).then(x => x.flat()),
     Promise.all(blocos(prodIds).map(b => db.select<{ _idmercadoriavariacao: number; _idtabela: number; valpreco: Num; flaginativo: string | null }>('erp_mercadoria_tabela_preco', `_idempresa=eq.1&_idmercadoriavariacao=in.(${b.join(',')})&sync_deleted_at=is.null&select=_idmercadoriavariacao,_idtabela,valpreco,flaginativo&order=_idtabela.asc`))).then(x => x.flat()).catch(() => []),
     Promise.all(blocos(prodIds).map(b => db.select<{ idmercadoriavariacao: number; classe: string }>('mv_produto_abc', `idmercadoriavariacao=in.(${b.join(',')})&select=idmercadoriavariacao,classe`))).then(x => x.flat()).catch(() => []),
@@ -414,7 +447,6 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   for (const p of precos) if (p.flaginativo !== 'T' && n(p.valpreco) > 0 && !preco.has(Number(p._idmercadoriavariacao))) preco.set(Number(p._idmercadoriavariacao), n(p.valpreco))
   const classe = new Map(abc.map(a => [Number(a.idmercadoriavariacao), a.classe]))
   const cont = new Map(conts.map(c => [c.chave_item, c]))
-  const markup = cfg.markup
 
   // ----- Achados da nota (cabeçalho)
   const lojaCnpjs = cfg.cnpj_loja
@@ -530,6 +562,10 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       const pv = preco.get(id) ?? null
       item.preco_venda = pv
       const rep = item.custo_nota ?? item.ultimas_compras[0]?.custo ?? item.custo_medio
+      const sm = cfg.markupDe(p?.setor_comercial ?? p?.setor ?? null)
+      const markup = sm.usado
+      item.setor = sm.setor; item.markup_alvo = markup; item.markup_origem = sm.origem
+      const regra = sm.origem === 'definido' ? `o markup do setor ${sm.setor} (${q(markup)}×)` : sm.origem === 'praticado' ? `o markup praticado em ${sm.setor} (${q(markup)}×, mediana do setor)` : `o markup padrão (${q(markup)}×)`
       if (rep && rep > 0) {
         item.preco_ref = r2(rep * markup)
         if (pv) {
@@ -539,9 +575,9 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
           // Tolerância de 1% (preço arredondado para ,99 fica um pouco abaixo da conta exata).
           if (pv < item.preco_ref * 0.99) {
             item.deixa_de_ganhar = r2((item.preco_ref - pv) * estoqueDepois)
-            add({ nivel: pv <= rep ? 'erro' : 'atencao', codigo: 'markup_abaixo', texto: pv <= rep ? `${nome}: vendido a ${fmt(pv)}, abaixo do custo de reposição de ${fmt(rep)}. Cada venda dá prejuízo.` : `${nome}: preço ${fmt(pv)} dá markup de ${q(r2(pv / rep))}× sobre o custo de reposição ${fmt(rep)}; o padrão (${q(markup)}×) pede ${fmt(item.preco_ref)}. Margem real sobre o custo correto: ${item.margem_real_pct?.toFixed(1).replace('.', ',')}%.`, impacto: item.deixa_de_ganhar, acao: `Reajuste o preço de venda para ${fmt(item.preco_ref)} (ou o preço mínimo que a loja aceitar). Com ${q(estoqueDepois)} un. no estoque, a loja deixa de ganhar ${fmt(item.deixa_de_ganhar)}.` })
+            add({ nivel: pv <= rep ? 'erro' : 'atencao', codigo: 'markup_abaixo', texto: pv <= rep ? `${nome}: vendido a ${fmt(pv)}, abaixo do custo de reposição de ${fmt(rep)}. Cada venda dá prejuízo.` : `${nome}: preço ${fmt(pv)} dá markup de ${q(r2(pv / rep))}× sobre o custo de reposição ${fmt(rep)}; ${regra} pede ${fmt(item.preco_ref)}. Margem real sobre o custo correto: ${item.margem_real_pct?.toFixed(1).replace('.', ',')}%.`, impacto: item.deixa_de_ganhar, acao: `Reajuste o preço de venda para ${fmt(item.preco_ref)} (ou o preço mínimo que a loja aceitar). Com ${q(estoqueDepois)} un. no estoque, a loja deixa de ganhar ${fmt(item.deixa_de_ganhar)}.` })
           }
-        } else add({ nivel: 'atencao', codigo: 'sem_preco', texto: `${nome}: sem preço de venda cadastrado.`, acao: `Cadastre o preço (referência com markup ${q(markup)}×: ${fmt(item.preco_ref)}).` })
+        } else add({ nivel: 'atencao', codigo: 'sem_preco', texto: `${nome}: sem preço de venda cadastrado.`, acao: `Cadastre o preço (referência com ${regra}: ${fmt(item.preco_ref)}).` })
       }
     }
 
@@ -602,7 +638,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   ]
   return {
     auditoria: aud,
-    config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: markup },
+    config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     notas: notasRow.map((row, k) => {
       const nt = notas[k], d = docsPorNota.get(nt.chave)
       return {
