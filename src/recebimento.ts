@@ -337,7 +337,7 @@ function montarItem(chave: string, ls: Linha[]) {
     custo_nota: null as number | null, custo_correto: 0, desconto_bonif_pct: null as number | null, so_bonificado: false, mesmo_produto: false,
     lotes: ls.flatMap(l => l.it.lotes.map(x => ({ ...x, nota: l.nota.numero, bonificacao: l.it.bonificacao }))),
     // Sistema e ERP
-    estoque_sistema: null as number | null, custo_medio: null as number | null, novo_custo_medio: null as number | null, venda_dia: 0, classe: null as string | null,
+    estoque_sistema: null as number | null, custo_medio: null as number | null, custo_medio_antes: null as number | null, novo_custo_medio: null as number | null, venda_dia: 0, classe: null as string | null,
     lancado: false, qtd_lancada: 0, custo_lancado: null as number | null, lotes_lancados: [] as string[], validades_lancadas: [] as string[],
     sistema_sem_nota: null as number | null,
     // Preço
@@ -520,7 +520,15 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     item.validades_lancadas = [...new Set(lin.map(l => l.dtvalidade).filter(Boolean) as string[])].sort()
     item.sistema_sem_nota = item.estoque_sistema === null ? null : r4(item.estoque_sistema - item.qtd_lancada)
     const base = Math.max(0, item.sistema_sem_nota ?? 0)
-    if (item.custo_medio !== null) item.novo_custo_medio = base + item.qtd_total > 0 ? r4((base * item.custo_medio + item.valor_faturado) / (base + item.qtd_total)) : null
+    // Com a nota já lançada, o custo médio de hoje já inclui esta entrada (com o custo que foi lançado):
+    // tira essa entrada para achar o custo médio de antes e refaz a média com o custo correto.
+    let cmAntes = item.custo_medio
+    if (cmAntes !== null && item.lancado && item.custo_lancado !== null && base > 0) {
+      const x = (cmAntes * (base + item.qtd_lancada) - item.custo_lancado * item.qtd_lancada) / base
+      if (x > 0) cmAntes = r4(x)
+    }
+    item.custo_medio_antes = cmAntes
+    if (cmAntes !== null) item.novo_custo_medio = base + item.qtd_total > 0 ? r4((base * cmAntes + item.valor_faturado) / (base + item.qtd_total)) : null
 
     // Lançamento no ERP × nota
     if (item.lancado) {

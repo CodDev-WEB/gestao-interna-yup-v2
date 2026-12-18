@@ -16,7 +16,7 @@ type Item = {
   idmercadoriavariacao: number | null; produto: string | null; vinculo: 'ean' | 'manual' | 'erp' | null; fator: number; fator_origem: string
   qtd_faturada_nota: number; qtd_bonificada_nota: number; qtd_faturada: number; qtd_bonificada: number; qtd_total: number
   valor_faturado: number; valor_bonificado: number; custo_nota: number | null; custo_correto: number; desconto_bonif_pct: number | null; so_bonificado: boolean; mesmo_produto: boolean
-  lotes: Lote[]; estoque_sistema: number | null; custo_medio: number | null; novo_custo_medio: number | null; venda_dia: number; classe: string | null
+  lotes: Lote[]; estoque_sistema: number | null; custo_medio: number | null; custo_medio_antes: number | null; novo_custo_medio: number | null; venda_dia: number; classe: string | null
   lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null
   preco_historico: { data: string; de: number; para: number; usuario: string | null }[]; preco_desde: string | null; preco_motivo: string | null; preco_dif_ref: number | null; preco_dif_ref_pct: number | null
   setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
@@ -337,10 +337,10 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <h2>Custo e rateio da bonificação</h2>
-        <p>Custo correto = valor pago ÷ (qtd faturada + qtd bonificada). Item que veio só na bonificação: custo zero. Novo custo médio = (estoque × custo médio + valor pago) ÷ (estoque + quantidade recebida).</p>
+        <p>Custo correto = valor pago ÷ (qtd faturada + qtd bonificada). Item que veio só na bonificação: custo zero. Custo médio correto = (estoque de antes × custo médio de antes + valor pago) ÷ (estoque + quantidade recebida). Em vermelho na coluna "Lançado no ERP": quanto o custo lançado ficou acima do custo correto, por unidade (ex.: +R$ 2,49/un = cada unidade entrou R$ 2,49 mais cara do que a loja realmente pagou).</p>
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Custo e rateio</caption>
-          <thead><tr><th>Produto</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">Valor pago</th><th className="r">Custo na nota</th><th className="r">Custo correto</th><th className="r">Desconto da bonif.</th><th className="r">Lançado no ERP</th><th className="r">Custo médio atual → novo</th></tr></thead>
+          <thead><tr><th>Produto</th><th className="r">Faturado</th><th className="r">Bonificado</th><th className="r">Valor pago</th><th className="r">Custo na nota</th><th className="r">Custo correto</th><th className="r">Desconto da bonif.</th><th className="r">Lançado no ERP</th><th className="r" title="Custo médio de hoje no ERP e o custo médio que o item deveria ter com o custo correto desta nota">Custo médio no ERP → correto</th></tr></thead>
           <tbody>{d.itens.map(i => {
             const dif = i.custo_lancado !== null ? i.custo_lancado - i.custo_correto : null
             return <tr key={i.chave}>
@@ -352,7 +352,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
               <td data-label="Custo correto" className="r money"><div className="log-cel"><b>{brl(i.custo_correto)}</b>{i.mesmo_produto && <small>{brl(i.valor_faturado)} ÷ {dec(i.qtd_total)}</small>}</div></td>
               <td data-label="Desconto da bonif." className="r">{pct(i.desconto_bonif_pct, 1)}</td>
               <td data-label="Lançado no ERP" className="r money"><div className="log-cel">{i.custo_lancado === null ? (i.lancado ? '—' : 'não lançado') : brl(i.custo_lancado)}{dif !== null && Math.abs(dif) >= 0.02 && <small className={dif > 0 ? 'bon-ruim' : ''}>{dif > 0 ? '+' : '−'}{brl(Math.abs(dif))}/un</small>}</div></td>
-              <td data-label="Custo médio atual → novo" className="r money"><div className="log-cel">{i.custo_medio === null ? '—' : brl(i.custo_medio)}{i.novo_custo_medio !== null && <small>→ {brl(i.novo_custo_medio)}</small>}</div></td>
+              <td data-label="Custo médio no ERP → correto" className="r money"><div className="log-cel">{i.custo_medio === null ? '—' : brl(i.custo_medio)}{i.novo_custo_medio !== null && <small>→ {brl(i.novo_custo_medio)}</small>}{i.custo_medio_antes !== null && i.lancado && i.custo_medio_antes !== i.custo_medio && <small>antes da nota: {brl(i.custo_medio_antes)}</small>}</div></td>
             </tr>
           })}</tbody>
         </table></div>
