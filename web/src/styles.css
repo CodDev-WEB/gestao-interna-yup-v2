@@ -1723,3 +1723,114 @@ input.rec-obs { width: 100%; min-width: 120px; min-height: 34px; }
   .rec-vinc-linha td::before { display: none; }
 }
 small.rec-motivo { display: block; max-width: 420px; white-space: normal; color: var(--ink-2); margin-top: 3px; }
+
+/* ---------- Portal do veterinário ---------- */
+.pv-carregando { min-height: 60vh; display: grid; place-items: center; padding: 16px; }
+.pv-entrar { padding-top: 32px; }
+.pv-codigo { text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.vp.pv { max-width: 760px; }
+.pv-abas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; position: sticky; top: 0; z-index: 5; background: var(--paper); padding: 6px 0; }
+.pv-abas button { min-height: 48px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; color: var(--ink-2); }
+.pv-abas button[aria-pressed='true'] { border-color: var(--turquoise-ink); background: var(--turquoise-soft); color: #075f67; }
+.pv-badge { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--turquoise-ink); color: #fff; font-size: 12px; display: inline-grid; place-items: center; }
+.pv-catalogo, .pv-emitidas { display: grid; gap: 10px; }
+.pv-busca { position: relative; }
+.pv-busca svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.pv-busca .vp-input { padding-left: 42px; }
+.pv-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.pv-chips button { flex: none; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 18px; background: #fff; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.pv-chips button[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.pv-check { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; min-height: 36px; cursor: pointer; }
+.pv-check input { width: 18px; height: 18px; accent-color: var(--turquoise-ink); }
+.pv-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pv-prod { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.pv-prod.pv-alt { background: var(--paper); }
+.pv-prod-info { min-width: 0; display: grid; gap: 3px; }
+.pv-prod-info b { font-size: 15px; overflow-wrap: anywhere; }
+.pv-prod-info small { color: var(--muted); font-size: 13px; }
+.pv-prod-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+.pv-preco { font-weight: 700; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pv-acao { flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--turquoise-ink); color: #fff; font: inherit; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.pv-acao.secundaria { background: #fff; color: var(--turquoise-ink); border: 1px solid var(--turquoise-ink); }
+.pv-acao.feito { background: var(--good-soft); color: var(--good); }
+.pv-alternativas { padding: 8px 0 8px 14px; border-left: 3px solid var(--turquoise); display: grid; gap: 6px; }
+.pv-receita h2 { margin-top: 6px; }
+.pv-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pv-grade .pv-largo { grid-column: 1 / -1; }
+.pv-texto { min-height: 64px; padding: 10px 14px; resize: vertical; line-height: 1.4; }
+.pv-itens { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: pv; }
+.pv-itens > li { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+.pv-item-topo { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.pv-item-topo b { font-size: 15px; overflow-wrap: anywhere; }
+.pv-item-campos { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: end; }
+.pv-qtd { grid-template-columns: 48px 1fr 48px; }
+.pv-qtd button { display: grid; place-items: center; }
+.pv-total { margin: 0; font-size: 15px; }
+.pv-rec { display: flex; gap: 8px; align-items: center; }
+.pv-rec-abrir { flex: 1; min-width: 0; text-align: left; display: grid; gap: 3px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font: inherit; cursor: pointer; }
+.pv-rec-abrir small { color: var(--muted); }
+.pv-rec-l { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pv-ver { padding-bottom: 32px; }
+.pv-ver-barra { padding-bottom: 0; }
+.pv-ver-acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pv-ver-acoes .vp-btn { padding: 0 22px; display: inline-flex; align-items: center; gap: 8px; }
+.pv-perigo { color: var(--critical) !important; }
+.pv-btn-perigo { background: var(--critical) !important; font-size: 16px !important; min-height: 48px !important; }
+@media (max-width: 560px) { .pv-item-campos, .pv-grade { grid-template-columns: 1fr; } .pv-prod { flex-direction: column; align-items: stretch; } .pv-acao { justify-content: center; } }
+
+/* Receita (tela e impressão A4) */
+.receita-doc { position: relative; max-width: 760px; margin: 16px auto; background: #fff; color: #111; border: 1px solid var(--line); border-radius: 8px; padding: 28px 32px; display: grid; gap: 18px; font-size: 14px; line-height: 1.45; overflow: hidden; }
+.receita-cancelada { position: absolute; inset: 0; display: grid; place-items: center; font-size: 72px; font-weight: 800; color: rgba(215, 0, 21, .12); transform: rotate(-24deg); pointer-events: none; }
+.receita-cab { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #111; padding-bottom: 12px; }
+.receita-cab > div { display: grid; gap: 2px; }
+.receita-cab strong { font-size: 18px; }
+.receita-cod { text-align: right; }
+.receita-cod b { font-size: 22px; letter-spacing: .06em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.receita-cod span:first-child { text-transform: uppercase; font-size: 12px; letter-spacing: .08em; color: #555; }
+.receita-partes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.receita-partes > div, .receita-obs, .receita-loja, .receita-assina { display: grid; gap: 2px; }
+.receita-doc small { color: #555; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.receita-partes b { font-size: 16px; }
+.receita-itens { margin: 0; padding-left: 22px; display: grid; gap: 12px; }
+.receita-itens li::marker { font-weight: 700; }
+.receita-item-l { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dotted #999; }
+.receita-item-l span { flex: none; font-weight: 600; }
+.receita-itens p { margin: 4px 0 0; white-space: pre-wrap; }
+.receita-ctrl { display: block; color: #8a1c1c !important; text-transform: none !important; font-size: 12px !important; font-weight: 600; letter-spacing: 0 !important; }
+.receita-obs p { margin: 0; white-space: pre-wrap; }
+.receita-aviso { margin: 0; padding: 8px 10px; border: 1px solid #c9a227; border-radius: 6px; background: #fffbea; font-size: 12px; }
+.receita-rodape { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: end; margin-top: 24px; }
+.receita-assina { text-align: center; }
+.receita-linha { display: block; border-top: 1px solid #111; margin-bottom: 4px; }
+.receita-loja { text-align: right; font-size: 12px; }
+@media (max-width: 560px) { .receita-doc { padding: 18px; margin: 12px; } .receita-cab, .receita-partes, .receita-rodape { grid-template-columns: 1fr; display: grid; } .receita-cod, .receita-loja { text-align: left; } }
+@media print {
+  body.imprimindo-receita * { visibility: hidden !important; }
+  body.imprimindo-receita .receita-doc, body.imprimindo-receita .receita-doc * { visibility: visible !important; }
+  body.imprimindo-receita .receita-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: none; margin: 0; border: 0; border-radius: 0; padding: 0; }
+  body.imprimindo-receita .receita-cancelada { visibility: visible !important; }
+  @page { size: A4; margin: 14mm; }
+}
+
+/* Lado da loja */
+.pv-balcao-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pv-balcao-form .input { width: 180px; text-transform: uppercase; font-weight: 700; letter-spacing: .06em; }
+.pv-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.pv-filtros label, .pv-form-med label:not(.pv-check) { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.pv-relatorios { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.pv-relatorios > .panel { margin: 0; }
+.pv-balcao-topo { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.pv-balcao-topo h2 { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }
+.pv-balcao-acoes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.pv-form-med { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; margin-bottom: 8px; }
+.pv-form-med .pv-balcao-acoes { grid-column: 1 / -1; }
+.pv-acesso { border: 2px solid var(--turquoise-ink); }
+.pv-acesso h2 { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; }
+.pv-acesso-cod { font-size: 20px; }
+.pv-acesso-cod b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+.pv-config fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.pv-config legend { font-weight: 600; margin-bottom: 6px; }
+.pv-setores { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; }
+.pv-achados { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 4px; }
+.pv-achados li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.pv-acoes-linha { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }

@@ -26,6 +26,7 @@ import { ponteDevida, rodadaPonte } from './ponte'
 import { acaoPrateleira } from './prateleiras'
 import { acaoMovel } from './gondolas'
 import { definirPin, FaltaErro, rotaFaltas } from './faltas'
+import { acaoVetAdmin, rotaVet, VetErro } from './veterinario'
 import { excluirNota, salvarNota } from './controleNotas'
 import { excluirPedido, salvarPedido, situacaoPedido } from './pedidosSalvos'
 import { excluirRecebimento, novoRecebimento, salvarConfigRecebimento, salvarContagemRecebimento, statusRecebimento, vincularItem } from './recebimento'
@@ -194,6 +195,14 @@ export default {
         } catch (e) { if (e instanceof FaltaErro) return json({ ok: false, error: e.message }, e.status); throw e }
       }
 
+      // Portal do veterinário: acesso próprio por código + PIN de cada veterinário.
+      if (url.pathname.startsWith('/api/vet/')) {
+        try {
+          const b = req.method === 'POST' ? await body(req) : {}
+          return json(await rotaVet(env, new Supabase(env), req.method, url.pathname.slice('/api/vet/'.length), url, b, req.headers.get('X-Vet-Token')))
+        } catch (e) { if (e instanceof VetErro) return json({ ok: false, error: e.message }, e.status); throw e }
+      }
+
       const auth = await authorize(req, env)
       if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status)
 
@@ -265,6 +274,10 @@ export default {
             : acao === 'excluir' ? await excluirRecebimento(db, b)
             : (() => { throw new DashError('Ação desconhecida.') })())
         } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+      }
+      if (req.method === 'POST' && url.pathname.startsWith('/api/dash/vet/')) {
+        try { return json(await acaoVetAdmin(new Supabase(env), url.pathname.slice('/api/dash/vet/'.length), await body(req), auth.who ? String(auth.who) : null)) }
+        catch (e) { if (e instanceof VetErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/faltas-pin') {
         try { return json(await definirPin(new Supabase(env), (await body(req)).pin, String(auth.who ?? ''))) }

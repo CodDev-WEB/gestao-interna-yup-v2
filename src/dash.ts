@@ -20,6 +20,7 @@ import { detalheRecebimento, listarRecebimentos } from './recebimento'
 import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
+import { VetErro, vetConfigAdmin, vetMedicos, vetReceita, vetReceitas } from './veterinario'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 
@@ -644,6 +645,10 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       return listarRecebimentos(db)
     case 'recebimento':
       return detalheRecebimento(db, q)
+    case 'vet-receitas': case 'vet-receita': case 'vet-medicos': case 'vet-config':
+      try {
+        return await (path === 'vet-receitas' ? vetReceitas(db, q) : path === 'vet-receita' ? vetReceita(db, q) : path === 'vet-medicos' ? vetMedicos(db) : vetConfigAdmin(db))
+      } catch (e) { if (e instanceof VetErro) throw new DashError(e.message); throw e }
     case 'bonificacao-custo':
       return custoInfladoBonificacao(db, q, hojeBelem())
     case 'pedidos':
