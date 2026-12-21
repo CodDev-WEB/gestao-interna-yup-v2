@@ -8,8 +8,10 @@ import type { Env } from './types'
 
 export class VetErro extends Error { constructor(msg: string, public status = 400) { super(msg) } }
 const FALTA = 'O Portal do veterinário ainda não foi instalado no banco (migração 20261223000000_portal_vet.sql).'
+const FALTA_MODO = 'O modo de acesso (com receita / só estoque) ainda não foi instalado no banco (migração 20261225000000_vet_modo.sql).'
 const FALTA_TUTOR = 'O cadastro de tutores do portal ainda não foi instalado no banco (migração 20261224000000_vet_tutor.sql).'
 const inst = <T>(p: Promise<T>) => p.catch(e => {
+  if (e instanceof SupabaseError && /modo/.test(e.message)) throw new VetErro(FALTA_MODO, 503)
   if (e instanceof SupabaseError && /vet_tutor|vet_paciente|vet_consentimento|tutor_id|paciente_id|tutor_email/.test(e.message)) throw new VetErro(FALTA_TUTOR, 503)
   if (e instanceof SupabaseError && /vet_|PGRST20[25]|42P01/.test(e.message)) throw new VetErro(FALTA, 503)
   throw e
@@ -113,7 +115,7 @@ function filtroBusca(q: string) {
 }
 
 // ---------- Médico ----------
-type Medico = { id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; sessao_v: number; tentativas: number; bloqueado_ate: string | null; ultimo_acesso: string | null; pin_hash?: string; pin_salt?: string }
+type Medico = { modo?: string; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; sessao_v: number; tentativas: number; bloqueado_ate: string | null; ultimo_acesso: string | null; pin_hash?: string; pin_salt?: string }
 const MED_COLS = 'id,nome,crmv,uf,telefone,codigo,ativo,sessao_v,tentativas,bloqueado_ate,ultimo_acesso'
 
 async function entrar(env: Env, db: Supabase, b: Record<string, unknown>) {
@@ -138,11 +140,12 @@ async function entrar(env: Env, db: Supabase, b: Record<string, unknown>) {
 }
 async function medicoDaSessao(env: Env, db: Supabase, token: string | null) {
   const s = await lerToken(env, token)
-  const [m] = await inst(db.select<Medico>('vet_medico', `id=eq.${Number(s.m)}&select=${MED_COLS}`))
+  const [m] = await inst(db.select<Medico>('vet_medico', `id=eq.${Number(s.m)}&select=*`))
   if (!m || !m.ativo || Number(m.sessao_v) !== Number(s.sv)) throw new VetErro('Acesso encerrado pela loja. Entre de novo com o seu código e PIN.', 401)
   return m
 }
-const medicoPublico = (m: Medico) => ({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, codigo: m.codigo })
+const modoDe = (m: Medico) => (m.modo === 'estoque' ? 'estoque' : 'receita')
+const medicoPublico = (m: Medico) => ({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, codigo: m.codigo, modo: modoDe(m) })
 
 // ---------- Receita ----------
 type Indicacao = { dose: string; unidade: string; via: string; intervalo: string; duracao: string; complemento: string }
@@ -265,6 +268,8 @@ export async function rotaVet(env: Env, db: Supabase, metodo: string, rota: stri
   const m = await medicoDaSessao(env, db, token)
   const c = await config(db)
   if (metodo === 'GET' && rota === 'eu') return { medico: medicoPublico(m), config: publica(c) }
+  // Acesso "apenas visualização de estoque": só o catálogo e as alternativas.
+  if (modoDe(m) === 'estoque' && !['catalogo', 'alternativas'].includes(rota)) throw new VetErro('Este acesso é apenas de visualização de estoque.', 403)
 
   if (metodo === 'GET' && rota === 'catalogo') {
     if (!c.setores.length) return { rows: [], total: 0 }
@@ -402,7 +407,7 @@ export async function vetReceita(db: Supabase, q: URLSearchParams) {
 
 export async function vetMedicos(db: Supabase) {
   const [ms, rs] = await Promise.all([
-    inst(db.select<Medico>('vet_medico', `select=${MED_COLS},criado_em,criado_por&order=nome.asc`)),
+    inst(db.select<Medico>('vet_medico', 'select=*&order=nome.asc')).then(r => r.map(({ pin_hash: _h, pin_salt: _s, ...x }) => ({ ...x, modo: modoDe(x) }))),
     inst(db.selectAll<{ medico_id: number; status: string; criado_em: string }>('vet_receita', 'select=medico_id,status,criado_em&order=id.asc')),
   ])
   const cont = new Map<number, { receitas: number; ultima: string | null }>()
@@ -467,15 +472,16 @@ async function codigoMedico(db: Supabase) {
 export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null) {
   if (acao === 'medico') {
     const nome = txt(b.nome, 120), crmv = txt(b.crmv, 20).replace(/[^\dA-Za-z-]/g, ''), uf = txt(b.uf, 2).toUpperCase() || 'PA'
-    if (!nome) throw new VetErro('Informe o nome do veterinário.')
-    if (!crmv) throw new VetErro('Informe o CRMV.')
+    const modo = b.modo === 'estoque' ? 'estoque' : 'receita'
+    if (!nome) throw new VetErro('Informe o nome.')
+    if (!crmv && modo === 'receita') throw new VetErro('Informe o CRMV: o sistema com receita imprime o CRMV na receita.')
     if (!/^[A-Z]{2}$/.test(uf)) throw new VetErro('UF inválida.')
     let tel = String(b.telefone ?? '').replace(/\D/g, ''); if (tel.length >= 12 && tel.startsWith('55')) tel = tel.slice(2)
     if (tel && !/^[1-9]\d9?\d{8}$/.test(tel)) throw new VetErro('Telefone inválido: digite o DDD e o número.')
     const id = Number(b.id) || null
-    if (id) { await inst(db.patch('vet_medico', `id=eq.${id}`, { nome, crmv, uf, telefone: tel || null })); return { ok: true } }
+    if (id) { await inst(db.patch('vet_medico', `id=eq.${id}`, { nome, crmv, uf, telefone: tel || null, modo })); return { ok: true } }
     const pin = novoPin(), salt = b64url(crypto.getRandomValues(new Uint8Array(16))), codigo = await codigoMedico(db)
-    await inst(db.insertMinimal('vet_medico', { nome, crmv, uf, telefone: tel || null, codigo, pin_hash: await hashPin(pin, salt), pin_salt: salt, criado_por: quem }))
+    await inst(db.insertMinimal('vet_medico', { nome, crmv, uf, telefone: tel || null, modo, codigo, pin_hash: await hashPin(pin, salt), pin_salt: salt, criado_por: quem }))
     return { ok: true, codigo, pin }
   }
   if (acao === 'medico-pin') {

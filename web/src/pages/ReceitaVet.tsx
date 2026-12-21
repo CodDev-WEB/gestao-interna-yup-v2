@@ -10,7 +10,7 @@ export type Receita = {
   separada_em: string | null; separada_por: string | null; retirada_em: string | null; retirada_por: string | null
   cancelada_em: string | null; cancelada_por: string | null; motivo_cancelamento: string | null; impressoes: number
 }
-export type MedicoPub = { id: number; nome: string; crmv: string; uf: string; codigo: string }
+export type MedicoPub = { id: number; nome: string; crmv: string; uf: string; codigo: string; modo?: 'receita' | 'estoque' }
 export type ConfigPub = {
   setores: string[]; mostrar_preco: boolean; mostrar_qtd: boolean; validade_dias: number
   clinica_nome: string | null; clinica_endereco: string | null; clinica_telefone: string | null

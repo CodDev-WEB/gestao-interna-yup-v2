@@ -17,7 +17,7 @@ type Relatorio = {
   por_medico: { medico_id: number; nome: string; receitas: number; retiradas: number; valor: number }[]
   medicos: { id: number; nome: string }[]
 }
-type Medico = { id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; bloqueado: boolean; ultimo_acesso: string | null; receitas: number; ultima_receita: string | null; criado_em: string }
+type Medico = { modo: 'receita' | 'estoque'; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; bloqueado: boolean; ultimo_acesso: string | null; receitas: number; ultima_receita: string | null; criado_em: string }
 type Config = ConfigPub & { limite_ultimas: number; atualizado_em?: string; atualizado_por?: string | null }
 type CfgResp = { config: Config; setores_disponiveis: string[]; controlados: { idmercadoriavariacao: number; tipo: string; descricao: string; definido_por: string | null }[] }
 
@@ -29,7 +29,7 @@ export default function VetAdmin() {
   return (
     <>
       <PageHead section="Vendas" title="Portal do veterinário"
-        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'tutores', label: 'Tutores' }, { id: 'medicos', label: 'Veterinários' }, { id: 'config', label: 'Configuração' }]} />}>
+        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'tutores', label: 'Tutores' }, { id: 'medicos', label: 'Acessos' }, { id: 'config', label: 'Configuração' }]} />}>
         A clínica consulta o estoque e emite a receita só com o que a loja tem. Endereço do portal: <b>{location.origin}/vet</b>
       </PageHead>
       {aba === 'tutores' ? <Tutores /> : aba === 'medicos' ? <Medicos /> : aba === 'config' ? <Configuracao /> : <Receitas />}
@@ -270,7 +270,7 @@ function Tutores() {
 // ---------- Veterinários ----------
 function Medicos() {
   const { data, error, loading, reload } = useApi<{ rows: Medico[] }>('dash/vet-medicos')
-  const vazio = { id: 0, nome: '', crmv: '', uf: 'PA', telefone: '' }
+  const vazio = { id: 0, nome: '', crmv: '', uf: 'PA', telefone: '', modo: 'receita' as 'receita' | 'estoque' }
   const [f, setF] = useState(vazio), [msg, setMsg] = useState<{ tipo: 'ok' | 'error'; txt: string } | null>(null), [acesso, setAcesso] = useState<{ nome: string; codigo: string; pin: string } | null>(null)
   async function enviar(rota: string, corpo: object) {
     setMsg(null)
@@ -296,10 +296,13 @@ function Medicos() {
         </section>
       )}
       <section className="panel" data-exportar="nao">
-        <div className="panel-head"><h2>{f.id ? 'Editar veterinário' : 'Cadastrar veterinário'}</h2></div>
+        <div className="panel-head"><h2>{f.id ? 'Editar acesso' : 'Cadastrar acesso'}</h2></div>
+        <p className="muted"><b>Sistema com receita:</b> consulta o estoque e emite receitas. <b>Apenas visualização de estoque:</b> só consulta o que a loja tem (sem receita), por exemplo para a recepção da clínica.</p>
         <form className="pv-form-med" onSubmit={salvar}>
+          <label>Tipo de acesso<select className="input" value={f.modo} onChange={e => setF({ ...f, modo: e.target.value as 'receita' | 'estoque' })}>
+            <option value="receita">Sistema com receita</option><option value="estoque">Apenas visualização de estoque</option></select></label>
           <label>Nome<input className="input" value={f.nome} onChange={e => setF({ ...f, nome: e.target.value })} required maxLength={120} /></label>
-          <label>CRMV<input className="input" value={f.crmv} onChange={e => setF({ ...f, crmv: e.target.value })} required maxLength={20} /></label>
+          <label>CRMV{f.modo === 'estoque' ? ' (opcional)' : ''}<input className="input" value={f.crmv} onChange={e => setF({ ...f, crmv: e.target.value })} required={f.modo === 'receita'} maxLength={20} /></label>
           <label>UF<input className="input" value={f.uf} onChange={e => setF({ ...f, uf: e.target.value.toUpperCase().slice(0, 2) })} required maxLength={2} /></label>
           <label>Telefone<input className="input" value={f.telefone} onChange={e => setF({ ...f, telefone: e.target.value })} maxLength={20} /></label>
           <div className="pv-balcao-acoes">
@@ -310,20 +313,21 @@ function Medicos() {
         {msg && <p className={`notice ${msg.tipo}`}>{msg.txt}</p>}
       </section>
       <section className="panel">
-        <div className="panel-head"><h2>Veterinários</h2></div>
-        {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <Loading /> : !data?.rows.length ? <Empty>Nenhum veterinário cadastrado.</Empty> : (
+        <div className="panel-head"><h2>Acessos</h2></div>
+        {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <Loading /> : !data?.rows.length ? <Empty>Nenhum acesso cadastrado.</Empty> : (
           <div className="table-wrap cards-sm"><table>
-            <thead><tr><th>Nome</th><th>CRMV</th><th>Código</th><th>Situação</th><th>Último acesso</th><th className="right">Receitas</th><th /></tr></thead>
+            <thead><tr><th>Nome</th><th>Acesso</th><th>CRMV</th><th>Código</th><th>Situação</th><th>Último acesso</th><th className="right">Receitas</th><th /></tr></thead>
             <tbody>{data.rows.map(m => (
               <tr key={m.id}>
                 <td data-label="Nome">{m.nome}{m.telefone ? <small className="muted"> · {telefone(m.telefone)}</small> : null}</td>
-                <td data-label="CRMV">{m.uf} {m.crmv}</td>
+                <td data-label="Acesso">{m.modo === 'estoque' ? <span className="pill neutral">Só estoque</span> : <span className="pill info">Com receita</span>}</td>
+                <td data-label="CRMV">{m.crmv ? `${m.uf} ${m.crmv}` : '—'}</td>
                 <td data-label="Código"><b>{m.codigo}</b></td>
                 <td data-label="Situação">{!m.ativo ? <span className="pill neutral">Desativado</span> : m.bloqueado ? <span className="pill bad">Bloqueado (PIN errado)</span> : <span className="pill good">Ativo</span>}</td>
                 <td data-label="Último acesso">{m.ultimo_acesso ? dataHora(m.ultimo_acesso) : 'Nunca'}</td>
                 <td data-label="Receitas" className="right">{int(m.receitas)}</td>
                 <td data-label="" className="pv-acoes-linha">
-                  <button className="btn secondary small" onClick={() => setF({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, telefone: m.telefone ?? '' })}>Editar</button>
+                  <button className="btn secondary small" onClick={() => setF({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, telefone: m.telefone ?? '', modo: m.modo })}>Editar</button>
                   <button className="btn secondary small" onClick={async () => { if (!confirm(`Gerar novo PIN para ${m.nome}? O PIN atual deixa de funcionar.`)) return; const r = await enviar('medico-pin', { id: m.id }); if (r?.pin && r.codigo) setAcesso({ nome: m.nome, codigo: r.codigo, pin: r.pin }) }}>Novo PIN</button>
                   <button className="btn secondary small" onClick={() => void enviar('medico-ativo', { id: m.id, ativo: !m.ativo })}>{m.ativo ? 'Desativar' : 'Reativar'}</button>
                 </td>

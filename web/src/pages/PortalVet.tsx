@@ -92,9 +92,19 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
     : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, estoque: p.estoque }] })
   const naReceita = new Set(rasc.itens.map(i => i.idmercadoriavariacao))
 
+  const soEstoque = eu.medico.modo === 'estoque'
   if (ver) return <VerReceita r={ver} eu={eu} pedir={pedir} voltar={() => setVer(null)} />
   return (
     <div className="vp pv">
+      {soEstoque ? (
+        <>
+          <header className="vp-topo">
+            <div><small>Consulta de estoque</small><b>{eu.medico.nome}</b>{eu.medico.crmv && <small>CRMV-{eu.medico.uf} {eu.medico.crmv}</small>}</div>
+            <button className="vp-link" onClick={() => sair()}><LogOut size={16} aria-hidden /> Sair</button>
+          </header>
+          <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => undefined} soVer />
+        </>
+      ) : <>
       <header className="vp-topo">
         <div><small>Portal do veterinário</small><b>Dr(a). {eu.medico.nome}</b><small>CRMV-{eu.medico.uf} {eu.medico.crmv}</small></div>
         <button className="vp-link" onClick={() => sair()}><LogOut size={16} aria-hidden /> Sair</button>
@@ -111,6 +121,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
           itens: r.itens.map(i => ({ ...i, estoque: null, ind: i.indicacao ?? undefined, livre: !i.indicacao })) })
         setAba('receita')
       }} />}
+      </>}
     </div>
   )
 }
@@ -122,7 +133,7 @@ function Disponibilidade({ p, config }: { p: { disponibilidade: Disp; estoque: n
   return <span className={`pill ${d.tom}`}>{d.label}{config.mostrar_qtd && p.estoque !== null && p.disponibilidade !== 'falta' ? ` · ${p.estoque} un.` : ''}</span>
 }
 
-function Catalogo({ config, pedir, naReceita, adicionar, irReceita }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void }) {
+function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean }) {
   const [busca, setBusca] = useState(''), [setor, setSetor] = useState(''), [soDisp, setSoDisp] = useState(false)
   const [rows, setRows] = useState<Prod[]>([]), [total, setTotal] = useState(0), [carregando, setCarregando] = useState(false), [erro, setErro] = useState<string | null>(null)
   const [alt, setAlt] = useState<{ id: number; grupo?: string | null; rows: Prod[] } | null>(null)
@@ -156,6 +167,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita }: { config: 
       </div>
       {p.disponibilidade === 'falta'
         ? <button className="pv-acao secundaria" onClick={() => void alternativas(p)} aria-expanded={alt?.id === p.idmercadoriavariacao}>{alt?.id === p.idmercadoriavariacao ? 'Fechar' : 'Ver alternativas'}</button>
+        : soVer ? null
         : naReceita.has(p.idmercadoriavariacao)
           ? <button className="pv-acao feito" onClick={irReceita}>Na receita</button>
           : <button className="pv-acao" onClick={() => adicionar(p)}><Plus size={16} aria-hidden />Receitar</button>}
