@@ -9,8 +9,9 @@ import { DISP, dataHora, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type Confi
 const CHAVE = 'yup.vet'
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
 type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque: number | null }
-type Rascunho = { paciente_nome: string; especie: string; raca: string; idade: string; peso: string; tutor_nome: string; tutor_telefone: string; observacao: string; itens: Linha[] }
-const VAZIO: Rascunho = { paciente_nome: '', especie: '', raca: '', idade: '', peso: '', tutor_nome: '', tutor_telefone: '', observacao: '', itens: [] }
+type Pet = { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
+type Rascunho = { paciente_nome: string; especie: string; raca: string; idade: string; peso: string; tutor_nome: string; tutor_telefone: string; tutor_email: string; aceita_ofertas: boolean; observacao: string; itens: Linha[] }
+const VAZIO: Rascunho = { paciente_nome: '', especie: '', raca: '', idade: '', peso: '', tutor_nome: '', tutor_telefone: '', tutor_email: '', aceita_ofertas: false, observacao: '', itens: [] }
 const ESPECIES = ['Cão', 'Gato', 'Ave', 'Roedor', 'Réptil', 'Peixe', 'Outro']
 
 const brl = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
@@ -105,7 +106,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
       {aba === 'catalogo' && <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => setAba('receita')} />}
       {aba === 'receita' && <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} irCatalogo={() => setAba('catalogo')} emitida={r => { setRasc(VAZIO); setVer(r) }} />}
       {aba === 'receitas' && <Emitidas pedir={pedir} abrir={setVer} repetir={r => {
-        setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', observacao: r.observacao ?? '',
+        setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
           itens: r.itens.map(i => ({ ...i, estoque: null })) })
         setAba('receita')
       }} />}
@@ -193,7 +194,21 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita }: { config: 
 
 function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { rasc: Rascunho; setRasc: React.Dispatch<React.SetStateAction<Rascunho>>; config: ConfigPub; pedir: Pedir; irCatalogo: () => void; emitida: (r: Receita) => void }) {
   const [erro, setErro] = useState<string | null>(null), [ocupado, setOcupado] = useState(false)
-  const campo = (k: keyof Omit<Rascunho, 'itens'>) => ({ value: rasc[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setRasc(r => ({ ...r, [k]: e.target.value })) })
+  // Tutor que já é cliente: ao completar o telefone, traz nome, e-mail, autorização e os pets cadastrados.
+  const [conhecido, setConhecido] = useState<{ telefone: string; tutor: { nome: string; email: string | null; aceita_ofertas: boolean } | null; pacientes: Pet[] } | null>(null)
+  const digitos = rasc.tutor_telefone.replace(/\D/g, '')
+  useEffect(() => {
+    if (digitos.length < 10 || conhecido?.telefone === digitos) return
+    let vivo = true
+    pedir<{ tutor: { nome: string; email: string | null; aceita_ofertas: boolean } | null; pacientes: Pet[] }>(`tutor?telefone=${digitos}`).then(r => {
+      if (!vivo) return
+      setConhecido({ telefone: digitos, ...r })
+      if (r.tutor) setRasc(x => ({ ...x, tutor_nome: x.tutor_nome || r.tutor!.nome, tutor_email: x.tutor_email || r.tutor!.email || '', aceita_ofertas: r.tutor!.aceita_ofertas }))
+    }).catch(() => undefined)
+    return () => { vivo = false }
+  }, [digitos, conhecido?.telefone, pedir, setRasc])
+  const pets = conhecido?.telefone === digitos ? conhecido.pacientes : []
+  const campo = (k: keyof Omit<Rascunho, 'itens' | 'aceita_ofertas'>) => ({ value: rasc[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setRasc(r => ({ ...r, [k]: e.target.value })) })
   const mudarItem = (id: number, v: Partial<Linha>) => setRasc(r => ({ ...r, itens: r.itens.map(i => i.idmercadoriavariacao === id ? { ...i, ...v } : i) }))
   const total = rasc.itens.reduce((s, i) => s + (i.preco ?? 0) * i.qtd, 0)
   async function emitir(e: React.FormEvent) {
@@ -205,18 +220,28 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
   }
   return (
     <form className="vp-card vp-form pv-receita" onSubmit={emitir}>
+      <h2>Tutor</h2>
+      <div className="pv-grade">
+        <label className="vp-campo pv-largo">Telefone / WhatsApp<input className="vp-input" inputMode="tel" value={rasc.tutor_telefone} onChange={e => setRasc(r => ({ ...r, tutor_telefone: mascaraTel(e.target.value) }))} placeholder="(91) 98888-7777" required /></label>
+        {conhecido?.telefone === digitos && <p className="vp-hint pv-largo">{conhecido.tutor ? 'Cliente já cadastrado: dados preenchidos.' : 'Cliente novo: o cadastro é criado ao emitir a receita.'}</p>}
+        <label className="vp-campo pv-largo">Nome do tutor<input className="vp-input" {...campo('tutor_nome')} required maxLength={120} /></label>
+        <label className="vp-campo pv-largo">E-mail (opcional)<input className="vp-input" type="email" inputMode="email" {...campo('tutor_email')} maxLength={120} /></label>
+        <label className="pv-check pv-largo pv-consente"><input type="checkbox" checked={rasc.aceita_ofertas} onChange={e => setRasc(r => ({ ...r, aceita_ofertas: e.target.checked }))} />
+          <span>O tutor autoriza receber ofertas e novidades da loja por WhatsApp e e-mail <small>(pergunte ao tutor; ele pode cancelar quando quiser)</small></span></label>
+      </div>
       <h2>Paciente</h2>
+      {pets.length > 0 && (
+        <div className="pv-chips" role="group" aria-label="Pets já cadastrados">
+          {pets.map(p => <button type="button" key={p.nome} aria-pressed={rasc.paciente_nome.trim().toLowerCase() === p.nome.trim().toLowerCase()}
+            onClick={() => setRasc(r => ({ ...r, paciente_nome: p.nome, especie: p.especie ?? '', raca: p.raca ?? '', idade: p.idade ?? '', peso: p.peso ?? '' }))}>{p.nome}{p.especie ? ` (${p.especie})` : ''}</button>)}
+        </div>
+      )}
       <div className="pv-grade">
         <label className="vp-campo pv-largo">Nome do paciente<input className="vp-input" {...campo('paciente_nome')} required maxLength={80} /></label>
         <label className="vp-campo">Espécie<select className="vp-input" {...campo('especie')}><option value="">—</option>{ESPECIES.map(s => <option key={s}>{s}</option>)}</select></label>
         <label className="vp-campo">Raça<input className="vp-input" {...campo('raca')} maxLength={60} /></label>
         <label className="vp-campo">Idade<input className="vp-input" {...campo('idade')} maxLength={30} placeholder="ex.: 3 anos" /></label>
         <label className="vp-campo">Peso<input className="vp-input" {...campo('peso')} maxLength={20} placeholder="ex.: 12,5 kg" /></label>
-      </div>
-      <h2>Tutor</h2>
-      <div className="pv-grade">
-        <label className="vp-campo pv-largo">Nome do tutor<input className="vp-input" {...campo('tutor_nome')} required maxLength={120} /></label>
-        <label className="vp-campo pv-largo">Telefone (opcional)<input className="vp-input" inputMode="tel" value={rasc.tutor_telefone} onChange={e => setRasc(r => ({ ...r, tutor_telefone: mascaraTel(e.target.value) }))} placeholder="(91) 98888-7777" /></label>
       </div>
 
       <h2>Produtos</h2>

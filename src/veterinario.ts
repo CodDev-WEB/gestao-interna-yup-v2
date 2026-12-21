@@ -8,7 +8,12 @@ import type { Env } from './types'
 
 export class VetErro extends Error { constructor(msg: string, public status = 400) { super(msg) } }
 const FALTA = 'O Portal do veterinário ainda não foi instalado no banco (migração 20261223000000_portal_vet.sql).'
-const inst = <T>(p: Promise<T>) => p.catch(e => { if (e instanceof SupabaseError && /vet_|PGRST20[25]|42P01/.test(e.message)) throw new VetErro(FALTA, 503); throw e })
+const FALTA_TUTOR = 'O cadastro de tutores do portal ainda não foi instalado no banco (migração 20261224000000_vet_tutor.sql).'
+const inst = <T>(p: Promise<T>) => p.catch(e => {
+  if (e instanceof SupabaseError && /vet_tutor|vet_paciente|vet_consentimento|tutor_id|paciente_id|tutor_email/.test(e.message)) throw new VetErro(FALTA_TUTOR, 503)
+  if (e instanceof SupabaseError && /vet_|PGRST20[25]|42P01/.test(e.message)) throw new VetErro(FALTA, 503)
+  throw e
+})
 
 const enc = new TextEncoder()
 const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b instanceof Uint8Array ? b : new Uint8Array(b)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -149,13 +154,60 @@ export type Receita = {
 }
 const ESPECIES = ['Cão', 'Gato', 'Ave', 'Roedor', 'Réptil', 'Peixe', 'Outro']
 
+// ---------- Tutor e pacientes ----------
+const emailDe = (v: unknown) => {
+  const e = txt(v, 120).toLowerCase()
+  if (!e) return null
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new VetErro('E-mail do tutor inválido.')
+  return e
+}
+const chaveNome = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase()
+type Tutor = { id: number; nome: string; telefone: string; email: string | null; aceita_ofertas: boolean; consentimento_em: string | null; consentimento_origem: string | null; consentimento_por: string | null; observacao: string | null; criado_em: string; atualizado_em: string; ultima_receita_em: string | null }
+type Paciente = { id: number; tutor_id: number; nome: string; chave: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
+
+async function mudarConsentimento(db: Supabase, t: { id: number; aceita_ofertas: boolean } | null, tutorId: number, aceita: boolean, origem: string, por: string | null) {
+  if (t && t.aceita_ofertas === aceita) return {}
+  const agora = new Date().toISOString()
+  await inst(db.insertMinimal('vet_consentimento', { tutor_id: tutorId, aceita, origem, por, em: agora }))
+  return { aceita_ofertas: aceita, consentimento_em: agora, consentimento_origem: origem, consentimento_por: por }
+}
+
+/** Cria ou atualiza o tutor (pelo telefone) e o paciente (pelo nome, dentro do tutor). */
+async function registrarTutor(db: Supabase, t: { nome: string; telefone: string; email: string | null; aceita: boolean; origem: string; por: string }, p: { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }) {
+  const agora = new Date().toISOString()
+  let [tutor] = await inst(db.select<Tutor>('vet_tutor', `telefone=eq.${t.telefone}&select=*`))
+  if (tutor) {
+    const cons = await mudarConsentimento(db, tutor, tutor.id, t.aceita, t.origem, t.por)
+    await inst(db.patch('vet_tutor', `id=eq.${tutor.id}`, { nome: t.nome, ...(t.email ? { email: t.email } : {}), atualizado_em: agora, ultima_receita_em: agora, ...cons }))
+  } else {
+    try { [tutor] = await inst(db.insert<Tutor>('vet_tutor', { nome: t.nome, telefone: t.telefone, email: t.email, ultima_receita_em: agora })) }
+    catch (e) { if (!(e instanceof SupabaseError && /23505|duplicate/.test(e.message))) throw e; [tutor] = await inst(db.select<Tutor>('vet_tutor', `telefone=eq.${t.telefone}&select=*`)) }
+    const cons = await mudarConsentimento(db, { id: tutor.id, aceita_ofertas: false }, tutor.id, t.aceita, t.origem, t.por)
+    if (Object.keys(cons).length) await inst(db.patch('vet_tutor', `id=eq.${tutor.id}`, cons))
+  }
+  const chave = chaveNome(p.nome)
+  const [pac] = await inst(db.select<Paciente>('vet_paciente', `tutor_id=eq.${tutor.id}&chave=eq.${encodeURIComponent(chave)}&select=*`))
+  const dados = Object.fromEntries(Object.entries({ especie: p.especie, raca: p.raca, idade: p.idade, peso: p.peso }).filter(([, v]) => v))
+  if (pac) { await inst(db.patch('vet_paciente', `id=eq.${pac.id}`, { nome: p.nome, ...dados, atualizado_em: agora })); return { tutor_id: tutor.id, paciente_id: pac.id } }
+  try {
+    const [novo] = await inst(db.insert<Paciente>('vet_paciente', { tutor_id: tutor.id, nome: p.nome, chave, ...dados }))
+    return { tutor_id: tutor.id, paciente_id: novo.id }
+  } catch (e) {
+    if (!(e instanceof SupabaseError && /23505|duplicate/.test(e.message))) throw e
+    const [x] = await inst(db.select<Paciente>('vet_paciente', `tutor_id=eq.${tutor.id}&chave=eq.${encodeURIComponent(chave)}&select=id`))
+    return { tutor_id: tutor.id, paciente_id: x.id }
+  }
+}
+
 async function emitir(db: Supabase, c: VetConfig, m: Medico, b: Record<string, unknown>) {
   const tutor = txt(b.tutor_nome, 120), paciente = txt(b.paciente_nome, 80)
   if (!tutor) throw new VetErro('Informe o nome do tutor.')
   if (!paciente) throw new VetErro('Informe o nome do paciente.')
   let tel = String(b.tutor_telefone ?? '').replace(/\D/g, '')
   if (tel.length >= 12 && tel.startsWith('55')) tel = tel.slice(2)
-  if (tel && !/^[1-9]\d9?\d{8}$/.test(tel)) throw new VetErro('Telefone do tutor inválido: digite o DDD e o número.')
+  if (!tel) throw new VetErro('Informe o telefone (WhatsApp) do tutor: é por ele que a loja identifica o cliente.')
+  if (!/^[1-9]\d9?\d{8}$/.test(tel)) throw new VetErro('Telefone do tutor inválido: digite o DDD e o número.')
+  const email = emailDe(b.tutor_email)
   const especie = txt(b.especie, 20) || null
   if (especie && !ESPECIES.includes(especie)) throw new VetErro('Espécie inválida.')
   const brutos = Array.isArray(b.itens) ? b.itens as Record<string, unknown>[] : []
@@ -179,9 +231,11 @@ async function emitir(db: Supabase, c: VetConfig, m: Medico, b: Record<string, u
     if (p.qtd > est) throw new VetErro(`${pr.descricao}: a loja tem só ${est} un. agora. Reduza a quantidade ou escolha uma alternativa.`)
     itens.push({ idmercadoriavariacao: p.id, descricao: pr.descricao ?? '', qtd: p.qtd, posologia: p.posologia, preco: v.preco, controlado: v.controlado, disponibilidade: v.disponibilidade })
   }
+  const pet = { especie, raca: txt(b.raca, 60) || null, idade: txt(b.idade, 30) || null, peso: txt(b.peso, 20) || null }
+  const { tutor_id, paciente_id } = await registrarTutor(db, { nome: tutor, telefone: tel, email, aceita: b.aceita_ofertas === true, origem: 'clinica', por: `Dr(a). ${m.nome}` }, { nome: paciente, ...pet })
   const linha = {
-    medico_id: m.id, tutor_nome: tutor, tutor_telefone: tel || null, paciente_nome: paciente, especie,
-    raca: txt(b.raca, 60) || null, idade: txt(b.idade, 30) || null, peso: txt(b.peso, 20) || null, observacao: txt(b.observacao, 1500) || null, itens,
+    medico_id: m.id, tutor_nome: tutor, tutor_telefone: tel, tutor_email: email, tutor_id, paciente_id, paciente_nome: paciente, ...pet,
+    observacao: txt(b.observacao, 1500) || null, itens,
   }
   for (let t = 0; t < 5; t++) {
     const codigo = `R-${aleatorio(6, SEM_AMBIGUOS)}`
@@ -222,6 +276,16 @@ export async function rotaVet(env: Env, db: Supabase, metodo: string, rota: stri
     return { produto: (await paraVet(db, c, [p]))[0], grupo: p.grupo, rows: await paraVet(db, c, alt) }
   }
   if (metodo === 'POST' && rota === 'receita') return emitir(db, c, m, b)
+  if (metodo === 'GET' && rota === 'tutor') {
+    // Preenche a receita quando o tutor já é cliente: nome, e-mail, autorização de ofertas e os pets.
+    let tel = String(url.searchParams.get('telefone') ?? '').replace(/\D/g, '')
+    if (tel.length >= 12 && tel.startsWith('55')) tel = tel.slice(2)
+    if (!/^[1-9]\d9?\d{8}$/.test(tel)) return { tutor: null, pacientes: [] }
+    const [t] = await inst(db.select<Tutor>('vet_tutor', `telefone=eq.${tel}&select=id,nome,email,aceita_ofertas`))
+    if (!t) return { tutor: null, pacientes: [] }
+    const ps = await inst(db.select<Paciente>('vet_paciente', `tutor_id=eq.${t.id}&select=nome,especie,raca,idade,peso&order=atualizado_em.desc`))
+    return { tutor: { nome: t.nome, email: t.email, aceita_ofertas: t.aceita_ofertas }, pacientes: ps }
+  }
   if (metodo === 'GET' && rota === 'receitas') {
     const busca = txt(url.searchParams.get('busca'), 60).replace(/[^\p{L}\p{N} -]/gu, '')
     const cod = codigoReceita(busca)
@@ -337,6 +401,41 @@ export async function vetMedicos(db: Supabase) {
   return { rows: ms.map(m => ({ ...m, bloqueado: !!m.bloqueado_ate && new Date(m.bloqueado_ate).getTime() > agora, receitas: cont.get(Number(m.id))?.receitas ?? 0, ultima_receita: cont.get(Number(m.id))?.ultima ?? null })) }
 }
 
+export async function vetTutores(db: Supabase, q: URLSearchParams) {
+  const busca = txt(q.get('busca'), 60).replace(/[^\p{L}\p{N} @.-]/gu, '')
+  const digitos = busca.replace(/\D/g, '')
+  const filtro = (q.get('ofertas') === '1' ? '&aceita_ofertas=is.true' : '')
+    + (!busca ? '' : digitos.length >= 4 && digitos.length === busca.replace(/[\s().-]/g, '').length ? `&telefone=like.*${digitos}*` : `&or=(nome.ilike.${encodeURIComponent(`*${busca}*`)},email.ilike.${encodeURIComponent(`*${busca}*`)})`)
+  const [tutores, pacientes, receitas, total, aceitam] = await Promise.all([
+    inst(db.selectAll<Tutor>('vet_tutor', `select=*${filtro}&order=ultima_receita_em.desc.nullslast,id.desc`)),
+    inst(db.selectAll<Paciente>('vet_paciente', 'select=id,tutor_id,nome,especie,raca,idade,peso&order=id.asc')),
+    inst(db.selectAll<{ tutor_id: number | null; status: string; itens: { descricao: string; qtd: number; preco: number | null }[]; criado_em: string }>('vet_receita', 'tutor_id=not.is.null&select=tutor_id,status,itens,criado_em&order=id.asc')),
+    inst(db.selectAll<{ id: number; aceita_ofertas: boolean }>('vet_tutor', 'select=id,aceita_ofertas&order=id.asc')),
+  ]).then(([t, p, r, todos]) => [t, p, r, todos.length, todos.filter(x => x.aceita_ofertas).length] as const)
+  const especie = q.get('especie')
+  const pets = new Map<number, Paciente[]>()
+  for (const p of pacientes) { const l = pets.get(Number(p.tutor_id)) ?? []; l.push(p); pets.set(Number(p.tutor_id), l) }
+  const hist = new Map<number, { receitas: number; retiradas: number; valor: number; produtos: Map<string, number> }>()
+  for (const r of receitas) {
+    if (r.status === 'cancelada') continue
+    const h = hist.get(Number(r.tutor_id)) ?? { receitas: 0, retiradas: 0, valor: 0, produtos: new Map<string, number>() }
+    h.receitas++; if (r.status === 'retirada') h.retiradas++
+    for (const i of r.itens ?? []) { h.valor += i.preco === null ? 0 : Math.round(Number(i.preco) * Number(i.qtd) * 100); h.produtos.set(i.descricao, (h.produtos.get(i.descricao) ?? 0) + Number(i.qtd)) }
+    hist.set(Number(r.tutor_id), h)
+  }
+  const rows = tutores
+    .filter(t => !especie || (pets.get(Number(t.id)) ?? []).some(p => p.especie === especie))
+    .map(t => {
+      const h = hist.get(Number(t.id))
+      return {
+        ...t, pacientes: (pets.get(Number(t.id)) ?? []).map(p => ({ nome: p.nome, especie: p.especie, raca: p.raca, idade: p.idade, peso: p.peso })),
+        receitas: h?.receitas ?? 0, retiradas: h?.retiradas ?? 0, valor: (h?.valor ?? 0) / 100,
+        produtos: h ? [...h.produtos].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([descricao, unidades]) => ({ descricao, unidades })) : [],
+      }
+    })
+  return { total, aceitam, com_email: tutores.filter(t => t.email).length, rows }
+}
+
 export async function vetConfigAdmin(db: Supabase) {
   const c = await config(db)
   const ctrl = await inst(db.select<{ idmercadoriavariacao: number; tipo: string; definido_por: string | null; definido_em: string }>('vet_controlado', 'select=*&order=definido_em.desc'))
@@ -425,5 +524,14 @@ export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string,
     return { ok: true }
   }
   if (acao === 'impressao') return registrarImpressao(db, b.codigo, null)
+  if (acao === 'tutor') {
+    const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Tutor inválido.')
+    const [t] = await inst(db.select<Tutor>('vet_tutor', `id=eq.${id}&select=*`))
+    if (!t) throw new VetErro('Tutor não encontrado.', 404)
+    const nome = txt(b.nome, 120); if (!nome) throw new VetErro('Informe o nome do tutor.')
+    const cons = typeof b.aceita_ofertas === 'boolean' ? await mudarConsentimento(db, t, t.id, b.aceita_ofertas, 'loja', quem) : {}
+    await inst(db.patch('vet_tutor', `id=eq.${id}`, { nome, email: emailDe(b.email), observacao: txt(b.observacao, 500) || null, atualizado_em: new Date().toISOString(), ...cons }))
+    return { ok: true }
+  }
   throw new VetErro('Ação desconhecida.')
 }

@@ -5,7 +5,7 @@ import { useEffect } from 'react'
 export type Disp = 'disponivel' | 'ultimas' | 'falta'
 export type ItemReceita = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque_agora?: number | null }
 export type Receita = {
-  id: number; codigo: string; medico_id: number; tutor_nome: string; tutor_telefone: string | null; paciente_nome: string; especie: string | null; raca: string | null
+  id: number; codigo: string; medico_id: number; tutor_nome: string; tutor_telefone: string | null; tutor_email?: string | null; paciente_nome: string; especie: string | null; raca: string | null
   idade: string | null; peso: string | null; observacao: string | null; itens: ItemReceita[]; status: 'emitida' | 'separada' | 'retirada' | 'cancelada'; criado_em: string
   separada_em: string | null; separada_por: string | null; retirada_em: string | null; retirada_por: string | null
   cancelada_em: string | null; cancelada_por: string | null; motivo_cancelamento: string | null; impressoes: number
@@ -49,7 +49,7 @@ export function ReceitaDoc({ r, medico, config }: { r: Receita; medico: MedicoPu
   useEffect(() => () => document.body.classList.remove('imprimindo-receita'), [])
   const validade = new Date(new Date(r.criado_em).getTime() + config.validade_dias * 86400_000)
   const controlados = r.itens.filter(i => i.controlado)
-  const paciente = [r.especie, r.raca, r.idade && `${r.idade}`, r.peso && `${r.peso}`].filter(Boolean).join(' · ')
+  const paciente = [r.especie, r.raca, r.idade && `${r.idade}`, r.peso && (/^\d+([.,]\d+)?$/.test(r.peso.trim()) ? `${r.peso.trim()} kg` : r.peso)].filter(Boolean).join(' · ')
   return (
     <article className="receita-doc" aria-label={`Receita ${r.codigo}`}>
       {r.status === 'cancelada' && <div className="receita-cancelada" aria-hidden>CANCELADA</div>}

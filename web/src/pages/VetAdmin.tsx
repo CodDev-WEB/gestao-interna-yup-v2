@@ -2,13 +2,13 @@
 // relatórios (o que mais se receita, o que os veterinários procuraram em falta), cadastro dos veterinários
 // (código + PIN) e configuração do que o portal mostra.
 import { useState } from 'react'
-import { CheckCheck, ClipboardList, KeyRound, PackageCheck, Printer, Search, Stethoscope, UserPlus, X } from 'lucide-react'
+import { CheckCheck, ClipboardList, KeyRound, Mail, MessageCircle, PackageCheck, PawPrint, Printer, Search, Stethoscope, UserPlus, Users, X } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, int } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 import { dataHora, imprimirReceita, ReceitaDoc, STATUS_RECEITA, telefone, type ConfigPub, type MedicoPub, type Receita } from './ReceitaVet'
 
-type Aba = 'receitas' | 'medicos' | 'config'
+type Aba = 'receitas' | 'tutores' | 'medicos' | 'config'
 type ReceitaLinha = Receita & { medico_nome: string; valor: number }
 type Relatorio = {
   total: number; por_status: Record<Receita['status'], number>; valor_receitado: number; valor_retirado: number; rows: ReceitaLinha[]
@@ -29,10 +29,10 @@ export default function VetAdmin() {
   return (
     <>
       <PageHead section="Vendas" title="Portal do veterinário"
-        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'medicos', label: 'Veterinários' }, { id: 'config', label: 'Configuração' }]} />}>
+        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'tutores', label: 'Tutores' }, { id: 'medicos', label: 'Veterinários' }, { id: 'config', label: 'Configuração' }]} />}>
         A clínica consulta o estoque e emite a receita só com o que a loja tem. Endereço do portal: <b>{location.origin}/vet</b>
       </PageHead>
-      {aba === 'medicos' ? <Medicos /> : aba === 'config' ? <Configuracao /> : <Receitas />}
+      {aba === 'tutores' ? <Tutores /> : aba === 'medicos' ? <Medicos /> : aba === 'config' ? <Configuracao /> : <Receitas />}
     </>
   )
 }
@@ -181,6 +181,88 @@ function Balcao({ codigo, fechar }: { codigo: string; fechar: () => void }) {
         </div>
       </section>
       <ReceitaDoc r={r} medico={data.medico} config={data.config} />
+    </>
+  )
+}
+
+// ---------- Tutores ----------
+type TutorLinha = {
+  id: number; nome: string; telefone: string; email: string | null; aceita_ofertas: boolean; consentimento_em: string | null; consentimento_origem: string | null; consentimento_por: string | null
+  observacao: string | null; criado_em: string; ultima_receita_em: string | null; receitas: number; retiradas: number; valor: number
+  pacientes: { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }[]; produtos: { descricao: string; unidades: number }[]
+}
+const ORIGEM: Record<string, string> = { clinica: 'na clínica', loja: 'na loja' }
+
+function Tutores() {
+  const [busca, setBusca] = useParam('busca', ''), [ofertas, setOfertas] = useParam('ofertas', ''), [especie, setEspecie] = useParam('especie', '')
+  const qs = new URLSearchParams({ ...(busca ? { busca } : {}), ...(ofertas ? { ofertas } : {}), ...(especie ? { especie } : {}) })
+  const { data, error, loading, reload } = useApi<{ total: number; aceitam: number; com_email: number; rows: TutorLinha[] }>(`dash/vet-tutores?${qs}`)
+  const [edit, setEdit] = useState<TutorLinha | null>(null), [msg, setMsg] = useState<{ tipo: 'ok' | 'error'; txt: string } | null>(null)
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault(); if (!edit) return; setMsg(null)
+    try { await api('dash/vet/tutor', { method: 'POST', body: JSON.stringify({ id: edit.id, nome: edit.nome, email: edit.email, observacao: edit.observacao, aceita_ofertas: edit.aceita_ofertas }) }); setMsg({ tipo: 'ok', txt: 'Tutor atualizado.' }); setEdit(null); reload() }
+    catch (x) { setMsg({ tipo: 'error', txt: (x as Error).message }) }
+  }
+  const zap = (t: string) => `https://wa.me/55${t.replace(/\D/g, '')}`
+  return (
+    <>
+      <section className="panel">
+        <div className="pv-filtros" data-exportar="nao">
+          <label>Busca <input className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, telefone ou e-mail" /></label>
+          <label>Ofertas <select className="input" value={ofertas} onChange={e => setOfertas(e.target.value)}><option value="">Todos</option><option value="1">Só quem autorizou</option></select></label>
+          <label>Espécie <select className="input" value={especie} onChange={e => setEspecie(e.target.value)}><option value="">Todas</option>{['Cão', 'Gato', 'Ave', 'Roedor', 'Réptil', 'Peixe', 'Outro'].map(x => <option key={x}>{x}</option>)}</select></label>
+        </div>
+        <p className="muted">Cadastro feito pelas receitas do portal. Envie ofertas só para quem autorizou (LGPD): a autorização fica registrada com data, origem e quem anotou. Para a lista de campanha, filtre "Só quem autorizou" e use o botão Excel do topo.</p>
+      </section>
+      {msg && <p className={`notice ${msg.tipo}`}>{msg.txt}</p>}
+      {edit && (
+        <form className="panel" data-exportar="nao" onSubmit={salvar}>
+          <div className="panel-head"><h2>Editar tutor · {telefone(edit.telefone)}</h2></div>
+          <div className="pv-form-med">
+            <label>Nome<input className="input" value={edit.nome} onChange={e => setEdit({ ...edit, nome: e.target.value })} required maxLength={120} /></label>
+            <label>E-mail<input className="input" type="email" value={edit.email ?? ''} onChange={e => setEdit({ ...edit, email: e.target.value })} maxLength={120} /></label>
+            <label>Observação<input className="input" value={edit.observacao ?? ''} onChange={e => setEdit({ ...edit, observacao: e.target.value })} maxLength={500} /></label>
+            <label className="pv-check"><input type="checkbox" checked={edit.aceita_ofertas} onChange={e => setEdit({ ...edit, aceita_ofertas: e.target.checked })} /> Autoriza receber ofertas</label>
+            <div className="pv-balcao-acoes"><button className="btn">Salvar</button><button type="button" className="btn secondary" onClick={() => setEdit(null)}>Cancelar</button></div>
+          </div>
+        </form>
+      )}
+      {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <Loading rows={6} /> : data && (
+        <>
+          <div className="metrics">
+            <Metric icon={<Users size={18} />} label="Tutores cadastrados" value={int(data.total)} />
+            <Metric icon={<MessageCircle size={18} />} tone="green" label="Autorizam ofertas" value={int(data.aceitam)} detail={data.total ? `${Math.round(data.aceitam * 100 / data.total)}% do cadastro` : undefined} />
+            <Metric icon={<Mail size={18} />} tone="blue" label="Com e-mail (no filtro)" value={int(data.com_email)} />
+            <Metric icon={<PawPrint size={18} />} tone="gold" label="Pets (no filtro)" value={int(data.rows.reduce((s, t) => s + t.pacientes.length, 0))} />
+          </div>
+          <section className="panel">
+            <div className="panel-head"><h2>Tutores ({int(data.rows.length)})</h2></div>
+            {!data.rows.length ? <Empty>Nenhum tutor encontrado.</Empty> : (
+              <div className="table-wrap cards-sm"><table>
+                <thead><tr><th>Tutor</th><th>Telefone</th><th>E-mail</th><th>Pets</th><th>Produtos receitados</th><th className="right">Receitas</th><th>Última receita</th><th>Ofertas</th><th /></tr></thead>
+                <tbody>{data.rows.map(t => (
+                  <tr key={t.id}>
+                    <td data-label="Tutor">{t.nome}{t.observacao && <small className="muted"> · {t.observacao}</small>}</td>
+                    <td data-label="Telefone">{telefone(t.telefone)}</td>
+                    <td data-label="E-mail">{t.email ?? '—'}</td>
+                    <td data-label="Pets">{t.pacientes.map(p => [p.nome, p.especie, p.raca].filter(Boolean).join(' · ')).join('; ') || '—'}</td>
+                    <td data-label="Produtos">{t.produtos.map(p => `${p.descricao} (${int(p.unidades)})`).join('; ') || '—'}</td>
+                    <td data-label="Receitas" className="right">{int(t.receitas)}{t.receitas > 0 && <small className="muted"> · {int(t.retiradas)} retirada{t.retiradas === 1 ? '' : 's'}</small>}</td>
+                    <td data-label="Última receita">{t.ultima_receita_em ? dataHora(t.ultima_receita_em) : '—'}</td>
+                    <td data-label="Ofertas">{t.aceita_ofertas
+                      ? <span className="pill good" title={t.consentimento_em ? `Autorizado ${ORIGEM[t.consentimento_origem ?? ''] ?? ''} em ${dataHora(t.consentimento_em)} por ${t.consentimento_por ?? '—'}` : undefined}>Autoriza</span>
+                      : <span className="pill neutral">Não autorizou</span>}</td>
+                    <td className="pv-acoes-linha" data-exportar="nao">
+                      {t.aceita_ofertas && <a className="btn secondary small" href={zap(t.telefone)} target="_blank" rel="noreferrer">WhatsApp</a>}
+                      <button className="btn secondary small" onClick={() => setEdit(t)}>Editar</button>
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </section>
+        </>
+      )}
     </>
   )
 }

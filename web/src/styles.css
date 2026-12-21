@@ -1779,7 +1779,7 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
 @media (max-width: 560px) { .pv-item-campos, .pv-grade { grid-template-columns: 1fr; } .pv-prod { flex-direction: column; align-items: stretch; } .pv-acao { justify-content: center; } }
 
 /* Receita (tela e impressão A4) */
-.receita-doc { position: relative; max-width: 760px; margin: 16px auto; background: #fff; color: #111; border: 1px solid var(--line); border-radius: 8px; padding: 28px 32px; display: grid; gap: 18px; font-size: 14px; line-height: 1.45; overflow: hidden; }
+.receita-doc { position: relative; max-width: 760px; aspect-ratio: 210 / 297; margin: 16px auto; background: #fff; color: #111; border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 2px 12px rgba(0,0,0,.08); padding: 40px 44px; display: flex; flex-direction: column; gap: 18px; font-size: 14px; line-height: 1.45; overflow: hidden; }
 .receita-cancelada { position: absolute; inset: 0; display: grid; place-items: center; font-size: 72px; font-weight: 800; color: rgba(215, 0, 21, .12); transform: rotate(-24deg); pointer-events: none; }
 .receita-cab { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #111; padding-bottom: 12px; }
 .receita-cab > div { display: grid; gap: 2px; }
@@ -1799,15 +1799,15 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
 .receita-ctrl { display: block; color: #8a1c1c !important; text-transform: none !important; font-size: 12px !important; font-weight: 600; letter-spacing: 0 !important; }
 .receita-obs p { margin: 0; white-space: pre-wrap; }
 .receita-aviso { margin: 0; padding: 8px 10px; border: 1px solid #c9a227; border-radius: 6px; background: #fffbea; font-size: 12px; }
-.receita-rodape { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: end; margin-top: 24px; }
+.receita-rodape { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: end; margin-top: auto; padding-top: 48px; }
 .receita-assina { text-align: center; }
 .receita-linha { display: block; border-top: 1px solid #111; margin-bottom: 4px; }
 .receita-loja { text-align: right; font-size: 12px; }
-@media (max-width: 560px) { .receita-doc { padding: 18px; margin: 12px; } .receita-cab, .receita-partes, .receita-rodape { grid-template-columns: 1fr; display: grid; } .receita-cod, .receita-loja { text-align: left; } }
+@media (max-width: 560px) { .receita-doc { padding: 18px; margin: 12px; aspect-ratio: auto; min-height: 70vh; } .receita-cab, .receita-partes, .receita-rodape { grid-template-columns: 1fr; display: grid; } .receita-cod, .receita-loja { text-align: left; } }
 @media print {
   body.imprimindo-receita * { visibility: hidden !important; }
   body.imprimindo-receita .receita-doc, body.imprimindo-receita .receita-doc * { visibility: visible !important; }
-  body.imprimindo-receita .receita-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: none; margin: 0; border: 0; border-radius: 0; padding: 0; }
+  body.imprimindo-receita .receita-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: none; aspect-ratio: auto; min-height: 269mm; margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 0; }
   body.imprimindo-receita .receita-cancelada { visibility: visible !important; }
   @page { size: A4; margin: 14mm; }
 }
@@ -1834,3 +1834,10 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
 .pv-achados { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 4px; }
 .pv-achados li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .pv-acoes-linha { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pv-consente { align-items: flex-start; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 10px; }
+.pv-consente input { margin-top: 2px; flex: none; }
+.pv-consente small { display: block; color: var(--muted); font-size: 13px; }
+.pv-grade > .vp-hint { margin: -6px 0 0; }
+.pv-pets { display: grid; gap: 2px; }
+.pv-pets small { color: var(--muted); }
+.vp input[type='email'] { text-transform: none; }
