@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 
 export type Disp = 'disponivel' | 'ultimas' | 'falta'
-export type ItemReceita = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque_agora?: number | null }
+export type ItemReceita = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; indicacao?: { dose: string; unidade: string; via: string; intervalo: string; duracao: string; complemento: string } | null; dias?: number | null; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque_agora?: number | null }
 export type Receita = {
   id: number; codigo: string; medico_id: number; tutor_nome: string; tutor_telefone: string | null; tutor_email?: string | null; paciente_nome: string; especie: string | null; raca: string | null
   idade: string | null; peso: string | null; observacao: string | null; itens: ItemReceita[]; status: 'emitida' | 'separada' | 'retirada' | 'cancelada'; criado_em: string

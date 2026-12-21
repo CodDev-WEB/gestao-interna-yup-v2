@@ -4,11 +4,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { ClipboardList, FilePlus2, LoaderCircle, LogOut, Minus, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
 import logo from '../assets/logo-yup.png'
+import { DURACOES, INDICACAO_VAZIA, INTERVALOS, montarPosologia, totalTratamento, UNIDADES, VIAS, type Indicacao } from './posologia'
 import { DISP, dataHora, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
 
 const CHAVE = 'yup.vet'
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
-type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque: number | null }
+type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; ind?: Indicacao; livre?: boolean; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque: number | null }
 type Pet = { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
 type Rascunho = { paciente_nome: string; especie: string; raca: string; idade: string; peso: string; tutor_nome: string; tutor_telefone: string; tutor_email: string; aceita_ofertas: boolean; observacao: string; itens: Linha[] }
 const VAZIO: Rascunho = { paciente_nome: '', especie: '', raca: '', idade: '', peso: '', tutor_nome: '', tutor_telefone: '', tutor_email: '', aceita_ofertas: false, observacao: '', itens: [] }
@@ -88,7 +89,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   }, [token, sair])
 
   const adicionar = (p: Prod) => setRasc(r => r.itens.some(i => i.idmercadoriavariacao === p.idmercadoriavariacao) ? r
-    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, estoque: p.estoque }] })
+    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, estoque: p.estoque }] })
   const naReceita = new Set(rasc.itens.map(i => i.idmercadoriavariacao))
 
   if (ver) return <VerReceita r={ver} eu={eu} pedir={pedir} voltar={() => setVer(null)} />
@@ -107,7 +108,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
       {aba === 'receita' && <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} irCatalogo={() => setAba('catalogo')} emitida={r => { setRasc(VAZIO); setVer(r) }} />}
       {aba === 'receitas' && <Emitidas pedir={pedir} abrir={setVer} repetir={r => {
         setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
-          itens: r.itens.map(i => ({ ...i, estoque: null })) })
+          itens: r.itens.map(i => ({ ...i, estoque: null, ind: i.indicacao ?? undefined, livre: !i.indicacao })) })
         setAba('receita')
       }} />}
     </div>
@@ -214,7 +215,7 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
   async function emitir(e: React.FormEvent) {
     e.preventDefault(); setErro(null); setOcupado(true)
     try {
-      const r = await pedir<{ receita: Receita }>('receita', { ...rasc, itens: rasc.itens.map(i => ({ idmercadoriavariacao: i.idmercadoriavariacao, qtd: i.qtd, posologia: i.posologia })) })
+      const r = await pedir<{ receita: Receita }>('receita', { ...rasc, itens: rasc.itens.map(i => ({ idmercadoriavariacao: i.idmercadoriavariacao, qtd: i.qtd, posologia: i.posologia, indicacao: i.livre ? null : i.ind ?? null })) })
       emitida(r.receita)
     } catch (x) { setErro((x as Error).message) } finally { setOcupado(false) }
   }
@@ -259,15 +260,14 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
                 {config.mostrar_preco && i.preco !== null && <span className="pv-preco">{brl(i.preco)} un.</span>}
               </div>
               <div className="pv-item-campos">
+                <span className="pv-qtd-rot">Quantidade a retirar na loja</span>
                 <div className="vp-qtd pv-qtd" role="group" aria-label="Quantidade">
                   <button type="button" onClick={() => mudarItem(i.idmercadoriavariacao, { qtd: Math.max(1, i.qtd - 1) })} aria-label="Menos"><Minus size={18} /></button>
                   <input className="vp-input" inputMode="numeric" value={i.qtd} onChange={e => mudarItem(i.idmercadoriavariacao, { qtd: Math.min(999, Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1)) })} aria-label="Quantidade" />
                   <button type="button" onClick={() => mudarItem(i.idmercadoriavariacao, { qtd: Math.min(999, i.qtd + 1) })} aria-label="Mais"><Plus size={18} /></button>
                 </div>
-                <label className="vp-campo pv-largo">Posologia
-                  <textarea className="vp-input pv-texto" value={i.posologia} onChange={e => mudarItem(i.idmercadoriavariacao, { posologia: e.target.value })} maxLength={500} rows={2} placeholder="ex.: 1 comprimido a cada 12 horas, por 7 dias" />
-                </label>
               </div>
+              <PosologiaCampos linha={i} mudar={v => mudarItem(i.idmercadoriavariacao, v)} />
             </li>
           ))}
         </ol>
@@ -345,5 +345,35 @@ function VerReceita({ r: inicial, eu, pedir, voltar }: { r: Receita; eu: { medic
       </div>
       <ReceitaDoc r={r} medico={eu.medico} config={eu.config} />
     </div>
+  )
+}
+
+/** Indicação de uso do item: campos que montam a frase, ou texto livre. */
+function PosologiaCampos({ linha, mudar }: { linha: Linha; mudar: (v: Partial<Linha>) => void }) {
+  const ind = linha.ind ?? INDICACAO_VAZIA
+  const set = (v: Partial<Indicacao>) => { const n = { ...ind, ...v }; mudar({ ind: n, posologia: montarPosologia(n) }) }
+  const total = totalTratamento(ind), u = UNIDADES.find(x => x.id === ind.unidade)
+  if (linha.livre) return (
+    <div className="pv-poso">
+      <label className="vp-campo">Indicação de uso
+        <textarea className="vp-input pv-texto" value={linha.posologia} onChange={e => mudar({ posologia: e.target.value })} maxLength={500} rows={2} required placeholder="ex.: 1 comprimido a cada 8 horas, durante 8 dias" />
+      </label>
+      <button type="button" className="vp-link" onClick={() => mudar({ livre: false, posologia: montarPosologia(ind) })}>Usar os campos</button>
+    </div>
+  )
+  return (
+    <fieldset className="pv-poso">
+      <legend>Indicação de uso</legend>
+      <div className="pv-poso-grade">
+        <label className="vp-campo">Dose<input className="vp-input" value={ind.dose} onChange={e => set({ dose: e.target.value.replace(/[^\d.,/]/g, '').slice(0, 6) })} inputMode="decimal" placeholder="1" required /></label>
+        <label className="vp-campo">Unidade<select className="vp-input" value={ind.unidade} onChange={e => set({ unidade: e.target.value })}>{UNIDADES.map(x => <option key={x.id} value={x.id}>{x.um}</option>)}</select></label>
+        <label className="vp-campo">Via<select className="vp-input" value={ind.via} onChange={e => set({ via: e.target.value })}>{VIAS.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
+        <label className="vp-campo">Frequência<select className="vp-input" value={ind.intervalo} onChange={e => set({ intervalo: e.target.value })} required><option value="">Escolha</option>{INTERVALOS.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
+        {ind.intervalo !== 'unica' && <label className="vp-campo">Duração<select className="vp-input" value={ind.duracao} onChange={e => set({ duracao: e.target.value })}><option value="">Escolha</option>{DURACOES.filter(x => x.id).map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>}
+        <label className="vp-campo pv-poso-compl">Observação (opcional)<input className="vp-input" value={ind.complemento} onChange={e => set({ complemento: e.target.value.slice(0, 200) })} placeholder="ex.: dar após a refeição" /></label>
+      </div>
+      {linha.posologia && <p className="pv-poso-frase"><b>Na receita:</b> {linha.posologia}{total !== null && u ? <small> · tratamento usa {String(total).replace('.', ',')} {total > 1 ? u.varios : u.um} no total</small> : null}</p>}
+      <button type="button" className="vp-link" onClick={() => mudar({ livre: true })}>Escrever de outro jeito</button>
+    </fieldset>
   )
 }

@@ -158,14 +158,14 @@ function Balcao({ codigo, fechar }: { codigo: string; fechar: () => void }) {
         {r.status === 'cancelada' && <p className="notice error">Cancelada por {r.cancelada_por ?? '—'} em {r.cancelada_em ? dataHora(r.cancelada_em) : '—'}{r.motivo_cancelamento ? `: ${r.motivo_cancelamento}` : ''}.</p>}
         {falta.length > 0 && r.status !== 'retirada' && r.status !== 'cancelada' && <p className="notice error">Estoque de agora não cobre: {falta.map(i => `${i.descricao} (receitado ${i.qtd}, tem ${i.estoque_agora})`).join('; ')}.</p>}
         <div className="table-wrap cards-sm"><table>
-          <thead><tr><th>Produto</th><th className="right">Receitado</th><th className="right">Estoque agora</th><th className="right">Preço na emissão</th><th>Posologia</th></tr></thead>
+          <thead><tr><th>Produto</th><th className="right">Receitado</th><th className="right">Estoque agora</th><th className="right">Preço na emissão</th><th>Indicação de uso</th></tr></thead>
           <tbody>{r.itens.map(i => (
             <tr key={i.idmercadoriavariacao}>
               <td data-label="Produto">{i.descricao}{i.controlado && <> <span className="pill neutral">{i.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span></>}</td>
               <td data-label="Receitado" className="right">{int(i.qtd)}</td>
               <td data-label="Estoque agora" className="right">{i.estoque_agora === null || i.estoque_agora === undefined ? '—' : int(i.estoque_agora)}</td>
               <td data-label="Preço" className="right">{i.preco === null ? '—' : brl(i.preco)}</td>
-              <td data-label="Posologia">{i.posologia || '—'}</td>
+              <td data-label="Indicação de uso">{i.posologia || '—'}</td>
             </tr>
           ))}</tbody>
         </table></div>

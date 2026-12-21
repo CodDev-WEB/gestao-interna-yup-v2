@@ -145,7 +145,8 @@ async function medicoDaSessao(env: Env, db: Supabase, token: string | null) {
 const medicoPublico = (m: Medico) => ({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, codigo: m.codigo })
 
 // ---------- Receita ----------
-type ItemReceita = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; preco: number | null; controlado: string | null; disponibilidade: Disponibilidade }
+type Indicacao = { dose: string; unidade: string; via: string; intervalo: string; duracao: string; complemento: string }
+type ItemReceita = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; indicacao: Indicacao | null; dias: number | null; preco: number | null; controlado: string | null; disponibilidade: Disponibilidade }
 export type Receita = {
   id: number; codigo: string; medico_id: number; tutor_nome: string; tutor_telefone: string | null; paciente_nome: string; especie: string | null; raca: string | null
   idade: string | null; peso: string | null; observacao: string | null; itens: ItemReceita[]; status: string; criado_em: string
@@ -199,6 +200,14 @@ async function registrarTutor(db: Supabase, t: { nome: string; telefone: string;
   }
 }
 
+/** Campos da indicação de uso (guardados para relatórios e lembrete de fim de tratamento); a frase vai em posologia. */
+function indicacaoDe(v: unknown): Indicacao | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>, c = (k: string, n: number) => txt(o[k], n)
+  const ind = { dose: c('dose', 8), unidade: c('unidade', 20), via: c('via', 20), intervalo: c('intervalo', 12), duracao: c('duracao', 12), complemento: c('complemento', 200) }
+  return ind.dose || ind.intervalo ? ind : null
+}
+
 async function emitir(db: Supabase, c: VetConfig, m: Medico, b: Record<string, unknown>) {
   const tutor = txt(b.tutor_nome, 120), paciente = txt(b.paciente_nome, 80)
   if (!tutor) throw new VetErro('Informe o nome do tutor.')
@@ -213,10 +222,11 @@ async function emitir(db: Supabase, c: VetConfig, m: Medico, b: Record<string, u
   const brutos = Array.isArray(b.itens) ? b.itens as Record<string, unknown>[] : []
   if (!brutos.length) throw new VetErro('Adicione ao menos um produto à receita.')
   if (brutos.length > 30) throw new VetErro('A receita aceita até 30 produtos.')
-  const pedidos = brutos.map(i => ({ id: Number(i.idmercadoriavariacao), qtd: Number(i.qtd), posologia: txt(i.posologia, 500) }))
+  const pedidos = brutos.map(i => ({ id: Number(i.idmercadoriavariacao), qtd: Number(i.qtd), posologia: txt(i.posologia, 500), indicacao: indicacaoDe(i.indicacao) }))
   for (const p of pedidos) {
     if (!Number.isSafeInteger(p.id) || p.id <= 0) throw new VetErro('Produto inválido na receita.')
     if (!(Number.isInteger(p.qtd) && p.qtd >= 1 && p.qtd <= 999)) throw new VetErro('Quantidade inválida: use um número inteiro de 1 a 999.')
+    if (!p.posologia) throw new VetErro('Informe a indicação de uso de cada produto (ex.: 1 comprimido a cada 8 horas, durante 8 dias).')
   }
   const ids = [...new Set(pedidos.map(p => p.id))]
   if (ids.length !== pedidos.length) throw new VetErro('O mesmo produto está duas vezes na receita: junte as quantidades em uma linha só.')
@@ -229,7 +239,7 @@ async function emitir(db: Supabase, c: VetConfig, m: Medico, b: Record<string, u
     const est = num(pr.estoque_atual)
     if (est <= 0) throw new VetErro(`${pr.descricao} acabou de ficar em falta. Troque por uma alternativa.`)
     if (p.qtd > est) throw new VetErro(`${pr.descricao}: a loja tem só ${est} un. agora. Reduza a quantidade ou escolha uma alternativa.`)
-    itens.push({ idmercadoriavariacao: p.id, descricao: pr.descricao ?? '', qtd: p.qtd, posologia: p.posologia, preco: v.preco, controlado: v.controlado, disponibilidade: v.disponibilidade })
+    itens.push({ idmercadoriavariacao: p.id, descricao: pr.descricao ?? '', qtd: p.qtd, posologia: p.posologia, indicacao: p.indicacao, dias: p.indicacao && /^\d+$/.test(p.indicacao.duracao) ? Number(p.indicacao.duracao) : null, preco: v.preco, controlado: v.controlado, disponibilidade: v.disponibilidade })
   }
   const pet = { especie, raca: txt(b.raca, 60) || null, idade: txt(b.idade, 30) || null, peso: txt(b.peso, 20) || null }
   const { tutor_id, paciente_id } = await registrarTutor(db, { nome: tutor, telefone: tel, email, aceita: b.aceita_ofertas === true, origem: 'clinica', por: `Dr(a). ${m.nome}` }, { nome: paciente, ...pet })
