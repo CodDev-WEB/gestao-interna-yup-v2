@@ -73,6 +73,28 @@ export async function cfLista(db: Supabase, q: URLSearchParams) {
   return { rows }
 }
 
+/** Itens sem nome (a variação do ERP vem com descrição em branco): busca o nome no cadastro da mercadoria e grava no
+ *  próprio item da conferência (tabela cf_item, do módulo). Independe da versão da função cf_criar no banco. */
+async function completarNomes(db: Supabase, itens: Record<string, unknown>[]) {
+  const faltam = [...new Set(itens.filter(i => !String(i.descricao ?? '').trim()).map(i => Number(i.idmercadoriavariacao)))].slice(0, 3000)
+  if (!faltam.length) return itens
+  const vars: { _idmercadoriavariacao: number; idmercadoria: number | null }[] = []
+  for (let k = 0; k < faltam.length; k += 300) vars.push(...await db.select<{ _idmercadoriavariacao: number; idmercadoria: number | null }>('erp_mercadoria_variacao', `select=_idmercadoriavariacao,idmercadoria&_idmercadoriavariacao=in.(${faltam.slice(k, k + 300).join(',')})`))
+  const mercs = [...new Set(vars.map(v => Number(v.idmercadoria)).filter(n => Number.isSafeInteger(n) && n > 0))]
+  const ms: { _idmercadoria: number; descricao: string | null }[] = []
+  for (let k = 0; k < mercs.length; k += 300) ms.push(...await db.select<{ _idmercadoria: number; descricao: string | null }>('erp_mercadoria', `select=_idmercadoria,descricao&_idmercadoria=in.(${mercs.slice(k, k + 300).join(',')})`))
+  const porMerc = new Map(ms.map(m => [Number(m._idmercadoria), m.descricao?.trim() || null]))
+  const nome = new Map(vars.map(v => [Number(v._idmercadoriavariacao), porMerc.get(Number(v.idmercadoria)) ?? null]))
+  const ids = itens.filter(i => !String(i.descricao ?? '').trim() && nome.get(Number(i.idmercadoriavariacao))).map(i => Number(i.id))
+  for (let k = 0; k < ids.length; k += 8) {
+    await Promise.all(ids.slice(k, k + 8).map(id => {
+      const it = itens.find(i => Number(i.id) === id)!
+      return db.patch('cf_item', `id=eq.${id}`, { descricao: nome.get(Number(it.idmercadoriavariacao)) }).catch(() => undefined)
+    }))
+  }
+  return itens.map(i => String(i.descricao ?? '').trim() ? i : { ...i, descricao: nome.get(Number(i.idmercadoriavariacao)) ?? i.descricao })
+}
+
 /** Uma conferência: recalcula as esperadas (se aberta) e devolve itens, histórico e a última leitura do estoque do ERP. */
 export async function cfDetalhe(db: Supabase, id: number) {
   await db_(db.rpc('cf_recalcular', { p_conf: id }))
@@ -83,7 +105,7 @@ export async function cfDetalhe(db: Supabase, id: number) {
     db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
   ])
   if (!conf) throw new CfErro('Conferência não encontrada.')
-  return { conferencia: conf, itens: itens.map(normaliza), alteracoes, estoque_lido_em: sync[0]?.last_synced_at ?? null }
+  return { conferencia: conf, itens: (await completarNomes(db, itens)).map(normaliza), alteracoes, estoque_lido_em: sync[0]?.last_synced_at ?? null }
 }
 
 export async function cfMovimentos(db: Supabase, item: number) {
@@ -122,8 +144,8 @@ export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&contado_em=gte.${encodeURIComponent(ini)}&contado_em=lt.${encodeURIComponent(fim)}${extra}&order=contado_em.desc`)),
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&qtd_fisica=is.null&conferencia_criada_em=gte.${encodeURIComponent(ini)}&conferencia_criada_em=lt.${encodeURIComponent(fim)}${extra}`)),
   ])
-  let itens = contados.map(normaliza)
-  const pend = pendentes.map(normaliza)
+  let itens = (await completarNomes(db, contados)).map(normaliza)
+  const pend = (await completarNomes(db, pendentes)).map(normaliza)
   const sit = q.get('situacao')
   const total = novoGrupo('total'); itens.forEach(i => soma(total, i))
   const porDia = new Map<string, Grupo>(), porForn = new Map<string, Grupo>(), porGrupo = new Map<string, Grupo>(), porResp = new Map<string, Grupo>()
