@@ -291,6 +291,66 @@ export async function rotaVet(env: Env, db: Supabase, metodo: string, rota: stri
     return { produto: (await paraVet(db, c, [p]))[0], grupo: p.grupo, rows: await paraVet(db, c, alt) }
   }
   if (metodo === 'POST' && rota === 'receita') return emitir(db, c, m, b)
+  if (metodo === 'GET' && rota === 'painel') {
+    // Início do portal: números do veterinário e as últimas receitas.
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
+    const iniHoje = new Date(`${hoje}T03:00:00Z`).toISOString(), iniMes = new Date(`${hoje.slice(0, 8)}01T03:00:00Z`).toISOString()
+    const [mes, abertas, ultimas] = await Promise.all([
+      inst(db.selectAll<{ status: string; criado_em: string }>('vet_receita', `medico_id=eq.${m.id}&criado_em=gte.${encodeURIComponent(iniMes)}&select=status,criado_em&order=id.asc`)),
+      inst(db.selectAll<{ id: number }>('vet_receita', `medico_id=eq.${m.id}&status=in.(emitida,separada)&select=id&order=id.asc`)),
+      inst(db.select<Receita>('vet_receita', `medico_id=eq.${m.id}&select=*&order=criado_em.desc&limit=8`)),
+    ])
+    const validas = mes.filter(r => r.status !== 'cancelada')
+    return {
+      hoje: validas.filter(r => r.criado_em >= iniHoje).length, mes: validas.length, aguardando: abertas.length,
+      retiradas_mes: validas.filter(r => r.status === 'retirada').length, ultimas,
+    }
+  }
+  if (metodo === 'GET' && rota === 'pacientes') {
+    // Pacientes da clínica (cadastrados pelas receitas), com o tutor e o histórico resumido.
+    const busca = txt(url.searchParams.get('busca'), 60).replace(/[^\p{L}\p{N} -]/gu, '')
+    const dig = busca.replace(/\D/g, '')
+    let tutores: Tutor[]
+    if (dig.length >= 4 && dig.length === busca.replace(/[\s-]/g, '').length) tutores = await inst(db.select<Tutor>('vet_tutor', `telefone=like.*${dig}*&select=id,nome,telefone&limit=200`))
+    else if (busca) tutores = await inst(db.select<Tutor>('vet_tutor', `nome=ilike.${encodeURIComponent(`*${busca}*`)}&select=id,nome,telefone&limit=200`))
+    else tutores = []
+    const porNome = busca && !dig ? await inst(db.select<Paciente>('vet_paciente', `nome=ilike.${encodeURIComponent(`*${busca}*`)}&select=*&limit=200`)) : []
+    const ids = [...new Set([...tutores.map(t => Number(t.id)), ...porNome.map(p => Number(p.tutor_id))])]
+    const pacientes = busca
+      ? (ids.length ? await inst(db.select<Paciente>('vet_paciente', `tutor_id=in.(${ids.join(',')})&select=*&order=atualizado_em.desc&limit=300`)) : [])
+          .filter(p => !porNome.length || porNome.some(x => x.id === p.id) || tutores.some(t => Number(t.id) === Number(p.tutor_id)))
+      : await inst(db.select<Paciente>('vet_paciente', 'select=*&order=atualizado_em.desc&limit=100'))
+    const tids = [...new Set(pacientes.map(p => Number(p.tutor_id)))]
+    const tmap = new Map((tids.length ? await inst(db.select<Tutor>('vet_tutor', `id=in.(${tids.join(',')})&select=id,nome,telefone`)) : []).map(t => [Number(t.id), t]))
+    const pids = pacientes.map(p => p.id)
+    const recs = pids.length ? await inst(db.selectAll<{ paciente_id: number; criado_em: string; status: string }>('vet_receita', `paciente_id=in.(${pids.join(',')})&select=paciente_id,criado_em,status&order=id.asc`)) : []
+    const hist = new Map<number, { n: number; ultima: string | null }>()
+    for (const r of recs) { if (r.status === 'cancelada') continue; const h = hist.get(Number(r.paciente_id)) ?? { n: 0, ultima: null }; h.n++; if (!h.ultima || r.criado_em > h.ultima) h.ultima = r.criado_em; hist.set(Number(r.paciente_id), h) }
+    return {
+      rows: pacientes.map(p => {
+        const t = tmap.get(Number(p.tutor_id))
+        return { id: p.id, nome: p.nome, especie: p.especie, raca: p.raca, idade: p.idade, peso: p.peso, tutor_nome: t?.nome ?? '', tutor_telefone: t?.telefone ?? '', receitas: hist.get(p.id)?.n ?? 0, ultima_receita: hist.get(p.id)?.ultima ?? null }
+      }).sort((a, b) => (b.ultima_receita ?? '').localeCompare(a.ultima_receita ?? '')),
+    }
+  }
+  if (metodo === 'GET' && rota === 'paciente') {
+    const id = Number(url.searchParams.get('id'))
+    if (!Number.isSafeInteger(id)) throw new VetErro('Paciente inválido.')
+    const [p] = await inst(db.select<Paciente>('vet_paciente', `id=eq.${id}&select=*`))
+    if (!p) throw new VetErro('Paciente não encontrado.', 404)
+    const [[t], receitas] = await Promise.all([
+      inst(db.select<Tutor>('vet_tutor', `id=eq.${p.tutor_id}&select=id,nome,telefone,email,aceita_ofertas`)),
+      inst(db.selectAll<Receita>('vet_receita', `paciente_id=eq.${id}&select=*&order=criado_em.desc`)),
+    ])
+    const mids = [...new Set(receitas.map(r => Number(r.medico_id)))]
+    const nomes = new Map((mids.length ? await db.select<Medico>('vet_medico', `id=in.(${mids.join(',')})&select=id,nome`) : []).map(x => [Number(x.id), x.nome]))
+    const outros = await inst(db.select<Paciente>('vet_paciente', `tutor_id=eq.${p.tutor_id}&id=neq.${id}&select=id,nome,especie`))
+    return {
+      paciente: { id: p.id, nome: p.nome, especie: p.especie, raca: p.raca, idade: p.idade, peso: p.peso },
+      tutor: t ? { nome: t.nome, telefone: t.telefone, email: t.email, aceita_ofertas: t.aceita_ofertas } : null,
+      outros_pets: outros, receitas: receitas.map(r => ({ ...r, medico_nome: nomes.get(Number(r.medico_id)) ?? '—' })),
+    }
+  }
   if (metodo === 'GET' && rota === 'tutor') {
     // Preenche a receita quando o tutor já é cliente: nome, e-mail, autorização de ofertas e os pets.
     let tel = String(url.searchParams.get('telefone') ?? '').replace(/\D/g, '')

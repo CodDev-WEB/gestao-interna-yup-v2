@@ -2,10 +2,10 @@
 // Catálogo com a disponibilidade da loja (sem custo), receita montada só com o que há em estoque e
 // histórico das receitas emitidas (reimprimir, repetir ou cancelar enquanto a loja não separou).
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ClipboardList, FilePlus2, LoaderCircle, LogOut, Minus, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Boxes, ClipboardList, FilePlus2, Home, LoaderCircle, LogOut, Minus, PawPrint, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
 import logo from '../assets/logo-yup.png'
 import { DURACOES, INDICACAO_VAZIA, INTERVALOS, montarPosologia, totalTratamento, UNIDADES, VIAS, type Indicacao } from './posologia'
-import { DISP, dataHora, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
+import { DISP, dataHora, telefone, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
 
 const CHAVE = 'yup.vet'
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
@@ -58,10 +58,15 @@ function Entrar({ aviso, onEntrou }: { aviso: string | null; onEntrou: (t: strin
     try { onEntrou((await chamar<{ token: string }>('entrar', null, { codigo, pin })).token) } catch (x) { setErro((x as Error).message) } finally { setOcupado(false) }
   }
   return (
-    <main className="vp pv-entrar">
-      <img src={logo} alt="YUP" className="vp-logo-grande" />
-      <form className="vp-card vp-form" onSubmit={entrar}>
-        <div><h1>Portal do veterinário</h1><p className="vp-hint">Consulte o que a loja tem e emita a receita só com produtos disponíveis.</p></div>
+    <main className="pvs-entrar">
+      <section className="pvs-entrar-marca">
+        <img src={logo} alt="YUP" />
+        <h1>Portal clínico</h1>
+        <p>Estoque da loja em tempo real, receitas com indicação de uso e ficha de cada paciente, num só lugar.</p>
+        <ul><li>Receite só o que a loja tem</li><li>Histórico do paciente</li><li>Receita pronta para imprimir</li></ul>
+      </section>
+      <form className="pvs-entrar-form vp-form" onSubmit={entrar}>
+        <div><h2>Entrar</h2><p className="vp-hint">Use o código e o PIN que a loja enviou.</p></div>
         <label className="vp-campo">Código de acesso
           <input className="vp-input pv-codigo" value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} placeholder="VET0000" autoComplete="username" autoCapitalize="characters" required />
         </label>
@@ -69,59 +74,237 @@ function Entrar({ aviso, onEntrou }: { aviso: string | null; onEntrou: (t: strin
           <input className="vp-input vp-pin" type="password" inputMode="numeric" pattern="\d{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} autoComplete="current-password" required />
         </label>
         {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-        <button className="vp-btn" disabled={ocupado || !codigo || pin.length !== 6}>{ocupado ? <Girando /> : 'Entrar'}</button>
+        <button className="pvs-btn grande" disabled={ocupado || !codigo || pin.length !== 6}>{ocupado ? <Girando /> : 'Entrar'}</button>
         <p className="vp-hint">Sem código? Peça à loja o seu acesso.</p>
       </form>
     </main>
   )
 }
 
-type Aba = 'catalogo' | 'receita' | 'receitas'
+type Pagina = 'inicio' | 'nova' | 'receitas' | 'pacientes' | 'estoque'
+type PacienteLinha = { id: number; nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null; tutor_nome: string; tutor_telefone: string; receitas: number; ultima_receita: string | null }
+type Ficha = {
+  paciente: { id: number; nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
+  tutor: { nome: string; telefone: string; email: string | null; aceita_ofertas: boolean } | null
+  outros_pets: { id: number; nome: string; especie: string | null }[]
+  receitas: (Receita & { medico_nome: string })[]
+}
+const TITULOS: Record<Pagina, string> = { inicio: 'Início', nova: 'Nova receita', receitas: 'Receitas', pacientes: 'Pacientes', estoque: 'Estoque da loja' }
+const saudacao = () => { const h = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'America/Belem' })); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite' }
+const hojeLongo = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Belem' })
+const iniciais = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase()
 
 function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; config: ConfigPub }; sair: (msg?: string) => void }) {
+  const soEstoque = eu.medico.modo === 'estoque'
   const chaveRasc = `${CHAVE}.rascunho.${eu.medico.id}`
-  const [aba, setAba] = useState<Aba>('catalogo')
+  const [pagina, setPagina] = useState<Pagina>(soEstoque ? 'estoque' : 'inicio')
   const [rasc, setRasc] = useState<Rascunho>(() => { try { return { ...VAZIO, ...JSON.parse(lerLocal(chaveRasc) ?? '{}') } } catch { return VAZIO } })
   useEffect(() => { gravarLocal(chaveRasc, JSON.stringify(rasc)) }, [rasc, chaveRasc])
-  const [ver, setVer] = useState<Receita | null>(null)
+  const [ver, setVer] = useState<Receita | null>(null), [fichaId, setFichaId] = useState<number | null>(null), [buscaPac, setBuscaPac] = useState('')
   const pedir = useCallback(async <T,>(rota: string, corpo?: object) => {
     try { return await chamar<T>(rota, token, corpo) } catch (e) { if (e instanceof Expirou) sair(e.message); throw e }
   }, [token, sair])
+  const ir = (p: Pagina) => { setVer(null); setFichaId(null); setPagina(p); window.scrollTo(0, 0) }
 
   const adicionar = (p: Prod) => setRasc(r => r.itens.some(i => i.idmercadoriavariacao === p.idmercadoriavariacao) ? r
     : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, estoque: p.estoque }] })
   const naReceita = new Set(rasc.itens.map(i => i.idmercadoriavariacao))
+  const repetir = (r: Receita) => {
+    setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
+      itens: r.itens.map(i => ({ ...i, estoque: null, ind: i.indicacao ?? undefined, livre: !i.indicacao })) })
+    ir('nova')
+  }
+  const novaPara = (f: Ficha) => {
+    setRasc(r => ({ ...r, paciente_nome: f.paciente.nome, especie: f.paciente.especie ?? '', raca: f.paciente.raca ?? '', idade: f.paciente.idade ?? '', peso: f.paciente.peso ?? '',
+      tutor_nome: f.tutor?.nome ?? '', tutor_telefone: f.tutor ? mascaraTel(f.tutor.telefone) : '', tutor_email: f.tutor?.email ?? '', aceita_ofertas: f.tutor?.aceita_ofertas ?? false }))
+    ir('nova')
+  }
 
-  const soEstoque = eu.medico.modo === 'estoque'
-  if (ver) return <VerReceita r={ver} eu={eu} pedir={pedir} voltar={() => setVer(null)} />
+  const menu: { id: Pagina; label: string; icon: typeof Home }[] = soEstoque ? [{ id: 'estoque', label: 'Estoque', icon: Boxes }] : [
+    { id: 'inicio', label: 'Início', icon: Home }, { id: 'nova', label: 'Nova receita', icon: FilePlus2 }, { id: 'receitas', label: 'Receitas', icon: ClipboardList },
+    { id: 'pacientes', label: 'Pacientes', icon: PawPrint }, { id: 'estoque', label: 'Estoque', icon: Boxes },
+  ]
+  const titulo = ver ? `Receita ${ver.codigo}` : fichaId ? 'Ficha do paciente' : TITULOS[pagina]
+  let conteudo: React.ReactNode
+  if (ver) conteudo = <VerReceita r={ver} eu={eu} pedir={pedir} voltar={() => setVer(null)} repetir={repetir} />
+  else if (fichaId) conteudo = <FichaPaciente id={fichaId} pedir={pedir} voltar={() => setFichaId(null)} abrir={setVer} novaPara={novaPara} repetir={repetir} medicoId={eu.medico.id} />
+  else if (pagina === 'inicio') conteudo = <Inicio eu={eu} pedir={pedir} ir={ir} abrir={setVer} rascunho={rasc.itens.length} />
+  else if (pagina === 'nova') conteudo = <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} adicionar={adicionar} naReceita={naReceita} irCatalogo={() => ir('estoque')} emitida={r => { setRasc(VAZIO); setVer(r) }} />
+  else if (pagina === 'receitas') conteudo = <Emitidas pedir={pedir} abrir={setVer} repetir={repetir} />
+  else if (pagina === 'pacientes') conteudo = <Pacientes pedir={pedir} abrir={setFichaId} busca={buscaPac} setBusca={setBuscaPac} />
+  else conteudo = <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => ir('nova')} soVer={soEstoque} />
+
   return (
-    <div className="vp pv">
-      {soEstoque ? (
-        <>
-          <header className="vp-topo">
-            <div><small>Consulta de estoque</small><b>{eu.medico.nome}</b>{eu.medico.crmv && <small>CRMV-{eu.medico.uf} {eu.medico.crmv}</small>}</div>
-            <button className="vp-link" onClick={() => sair()}><LogOut size={16} aria-hidden /> Sair</button>
-          </header>
-          <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => undefined} soVer />
-        </>
-      ) : <>
-      <header className="vp-topo">
-        <div><small>Portal do veterinário</small><b>Dr(a). {eu.medico.nome}</b><small>CRMV-{eu.medico.uf} {eu.medico.crmv}</small></div>
-        <button className="vp-link" onClick={() => sair()}><LogOut size={16} aria-hidden /> Sair</button>
-      </header>
-      <nav className="pv-abas" aria-label="Seções">
-        <button aria-pressed={aba === 'catalogo'} onClick={() => setAba('catalogo')}><Search size={16} aria-hidden />Produtos</button>
-        <button aria-pressed={aba === 'receita'} onClick={() => setAba('receita')}><FilePlus2 size={16} aria-hidden />Receita{rasc.itens.length > 0 && <span className="pv-badge">{rasc.itens.length}</span>}</button>
-        <button aria-pressed={aba === 'receitas'} onClick={() => setAba('receitas')}><ClipboardList size={16} aria-hidden />Emitidas</button>
-      </nav>
-      {aba === 'catalogo' && <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => setAba('receita')} />}
-      {aba === 'receita' && <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} irCatalogo={() => setAba('catalogo')} emitida={r => { setRasc(VAZIO); setVer(r) }} />}
-      {aba === 'receitas' && <Emitidas pedir={pedir} abrir={setVer} repetir={r => {
-        setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
-          itens: r.itens.map(i => ({ ...i, estoque: null, ind: i.indicacao ?? undefined, livre: !i.indicacao })) })
-        setAba('receita')
-      }} />}
-      </>}
+    <div className="pvs">
+      <aside className="pvs-lado" aria-label="Menu">
+        <div className="pvs-marca"><img src={logo} alt="" /><span><b>Portal clínico</b><small>{eu.config.clinica_nome || 'Clínica veterinária'}</small></span></div>
+        <nav className="pvs-menu">
+          {menu.map(x => (
+            <button key={x.id} aria-current={!ver && !fichaId && pagina === x.id ? 'page' : undefined} onClick={() => ir(x.id)}>
+              <x.icon size={19} aria-hidden /><span>{x.label}</span>
+              {x.id === 'nova' && rasc.itens.length > 0 && <span className="pv-badge">{rasc.itens.length}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="pvs-usuario">
+          <span className="pvs-avatar" aria-hidden>{iniciais(eu.medico.nome)}</span>
+          <span><b>{soEstoque ? eu.medico.nome : `Dr(a). ${eu.medico.nome}`}</b><small>{eu.medico.crmv ? `CRMV-${eu.medico.uf} ${eu.medico.crmv}` : 'Consulta de estoque'}</small></span>
+          <button className="pvs-sair" onClick={() => sair()} aria-label="Sair" title="Sair"><LogOut size={18} /></button>
+        </div>
+      </aside>
+      <div className="pvs-corpo">
+        <header className="pvs-topo">
+          <div><small>{soEstoque ? 'Consulta de estoque' : 'Portal do veterinário'}</small><h1>{titulo}</h1></div>
+          {!soEstoque && (
+            <div className="pvs-topo-acoes">
+              <form className="pvs-busca" onSubmit={e => { e.preventDefault(); ir('pacientes') }} role="search">
+                <Search size={16} aria-hidden /><input value={buscaPac} onChange={e => setBuscaPac(e.target.value)} placeholder="Buscar paciente ou tutor" aria-label="Buscar paciente ou tutor" />
+              </form>
+              <button className="pvs-btn" onClick={() => ir('nova')}><Plus size={17} aria-hidden />Nova receita</button>
+            </div>
+          )}
+          <button className="pvs-sair pvs-sair-topo" onClick={() => sair()} aria-label="Sair"><LogOut size={18} /></button>
+        </header>
+        <main className="pvs-conteudo">{conteudo}</main>
+      </div>
+      {menu.length > 1 && (
+        <nav className="pvs-baixo" aria-label="Menu">
+          {menu.map(x => <button key={x.id} aria-current={!ver && !fichaId && pagina === x.id ? 'page' : undefined} onClick={() => ir(x.id)}><x.icon size={20} aria-hidden /><span>{x.label}</span></button>)}
+        </nav>
+      )}
+    </div>
+  )
+}
+
+function Inicio({ eu, pedir, ir, abrir, rascunho }: { eu: { medico: MedicoPub; config: ConfigPub }; pedir: Pedir; ir: (p: Pagina) => void; abrir: (r: Receita) => void; rascunho: number }) {
+  const [d, setD] = useState<{ hoje: number; mes: number; aguardando: number; retiradas_mes: number; ultimas: Receita[] } | null>(null), [erro, setErro] = useState<string | null>(null)
+  useEffect(() => { pedir<NonNullable<typeof d>>('painel').then(setD).catch(e => setErro((e as Error).message)) }, [pedir])
+  return (
+    <div className="pvs-pilha">
+      <section className="pvs-boasvindas">
+        <div><h2>{saudacao()}, Dr(a). {eu.medico.nome.split(' ')[0]}</h2><p>{hojeLongo()}</p></div>
+        <div className="pvs-atalhos">
+          <button className="pvs-btn" onClick={() => ir('nova')}><FilePlus2 size={17} aria-hidden />{rascunho ? `Continuar receita (${rascunho})` : 'Nova receita'}</button>
+          <button className="pvs-btn sec" onClick={() => ir('estoque')}><Boxes size={17} aria-hidden />Consultar estoque</button>
+          <button className="pvs-btn sec" onClick={() => ir('pacientes')}><PawPrint size={17} aria-hidden />Pacientes</button>
+        </div>
+      </section>
+      {erro && <p className="vp-msg erro">{erro}</p>}
+      <div className="pvs-numeros">
+        {[['Receitas hoje', d?.hoje], ['Receitas no mês', d?.mes], ['Aguardando retirada', d?.aguardando], ['Retiradas no mês', d?.retiradas_mes]].map(([l, v]) => (
+          <div key={String(l)} className="pvs-num"><small>{l}</small><b>{v === undefined ? '…' : String(v)}</b></div>
+        ))}
+      </div>
+      <section className="pvs-painel">
+        <div className="pvs-painel-cab"><h2>Últimas receitas</h2><button className="vp-link" onClick={() => ir('receitas')}>Ver todas</button></div>
+        {!d ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !d.ultimas.length ? <p className="vp-hint">Nenhuma receita emitida ainda.</p> : <TabelaReceitas rows={d.ultimas} abrir={abrir} />}
+      </section>
+    </div>
+  )
+}
+
+function TabelaReceitas({ rows, abrir, repetir }: { rows: (Receita & { medico_nome?: string })[]; abrir: (r: Receita) => void; repetir?: (r: Receita) => void }) {
+  return (
+    <div className="pvs-tabela"><table>
+      <thead><tr><th>Código</th><th>Data</th><th>Paciente</th><th>Tutor</th><th>Produtos</th><th>Situação</th><th /></tr></thead>
+      <tbody>{rows.map(r => (
+        <tr key={r.id} onClick={() => abrir(r)}>
+          <td data-label="Código"><b className="pvs-cod">{r.codigo}</b></td>
+          <td data-label="Data">{dataHora(r.criado_em)}</td>
+          <td data-label="Paciente"><span><b>{r.paciente_nome}</b>{r.especie ? <small> · {r.especie}</small> : null}</span></td>
+          <td data-label="Tutor">{r.tutor_nome}</td>
+          <td data-label="Produtos"><span className="pvs-trunc" title={r.itens.map(i => i.descricao).join(', ')}>{r.itens.map(i => i.descricao).join(', ')}</span></td>
+          <td data-label="Situação"><span className={`pill ${STATUS_RECEITA[r.status].tom}`}>{STATUS_RECEITA[r.status].label}</span></td>
+          <td className="pvs-tabela-acoes" onClick={e => e.stopPropagation()}>
+            {!repetir && <button className="pvs-btn sec peq" onClick={() => abrir(r)}>Abrir</button>}
+            {repetir && <button className="pvs-btn sec peq" onClick={() => repetir(r)} title="Nova receita com os mesmos produtos"><Repeat size={14} aria-hidden />Repetir</button>}
+          </td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  )
+}
+
+function Pacientes({ pedir, abrir, busca, setBusca }: { pedir: Pedir; abrir: (id: number) => void; busca: string; setBusca: (v: string) => void }) {
+  const [rows, setRows] = useState<PacienteLinha[] | null>(null), [erro, setErro] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    const t = setTimeout(() => { pedir<{ rows: PacienteLinha[] }>(`pacientes?${new URLSearchParams({ busca })}`).then(r => { if (vivo) setRows(r.rows) }).catch(e => { if (vivo) setErro((e as Error).message) }) }, busca ? 350 : 0)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [busca, pedir])
+  return (
+    <section className="pvs-painel">
+      <div className="pvs-painel-cab">
+        <div className="pvs-busca larga"><Search size={16} aria-hidden /><input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome do paciente, do tutor ou telefone" aria-label="Buscar paciente" /></div>
+      </div>
+      {erro && <p className="vp-msg erro">{erro}</p>}
+      {rows === null ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !rows.length ? <p className="vp-hint">{busca ? 'Nenhum paciente encontrado.' : 'Os pacientes aparecem aqui a partir da primeira receita.'}</p> : (
+        <div className="pvs-tabela"><table>
+          <thead><tr><th>Paciente</th><th>Espécie / raça</th><th>Tutor</th><th>Telefone</th><th>Receitas</th><th>Última receita</th></tr></thead>
+          <tbody>{rows.map(p => (
+            <tr key={p.id} onClick={() => abrir(p.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') abrir(p.id) }}>
+              <td data-label="Paciente"><span className="pvs-pac"><span className="pvs-pata" aria-hidden><PawPrint size={15} /></span><b>{p.nome}</b></span></td>
+              <td data-label="Espécie / raça">{[p.especie, p.raca].filter(Boolean).join(' · ') || '—'}</td>
+              <td data-label="Tutor">{p.tutor_nome}</td>
+              <td data-label="Telefone">{telefone(p.tutor_telefone)}</td>
+              <td data-label="Receitas">{p.receitas}</td>
+              <td data-label="Última receita">{p.ultima_receita ? dataHora(p.ultima_receita) : '—'}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </section>
+  )
+}
+
+function FichaPaciente({ id, pedir, voltar, abrir, novaPara, repetir, medicoId }: { id: number; pedir: Pedir; voltar: () => void; abrir: (r: Receita) => void; novaPara: (f: Ficha) => void; repetir: (r: Receita) => void; medicoId: number }) {
+  const [f, setF] = useState<Ficha | null>(null), [erro, setErro] = useState<string | null>(null), [aberta, setAberta] = useState<number | null>(null)
+  useEffect(() => { setF(null); pedir<Ficha>(`paciente?id=${id}`).then(setF).catch(e => setErro((e as Error).message)) }, [id, pedir])
+  if (erro) return <p className="vp-msg erro">{erro}</p>
+  if (!f) return <p className="vp-hint"><Girando size={14} /> Carregando…</p>
+  const p = f.paciente
+  return (
+    <div className="pvs-pilha">
+      <button className="vp-link pvs-voltar" onClick={voltar}><ArrowLeft size={16} aria-hidden /> Pacientes</button>
+      <section className="pvs-painel pvs-ficha">
+        <div className="pvs-ficha-pet">
+          <span className="pvs-avatar grande" aria-hidden><PawPrint size={28} /></span>
+          <div>
+            <h2>{p.nome}</h2>
+            <p>{[p.especie, p.raca, p.idade, p.peso && (/^\d+([.,]\d+)?$/.test(p.peso.trim()) ? `${p.peso.trim()} kg` : p.peso)].filter(Boolean).join(' · ') || 'Sem dados do animal'}</p>
+          </div>
+        </div>
+        {f.tutor && (
+          <div className="pvs-ficha-tutor">
+            <small>Tutor</small><b>{f.tutor.nome}</b>
+            <span>{telefone(f.tutor.telefone)}{f.tutor.email ? ` · ${f.tutor.email}` : ''}</span>
+            {f.outros_pets.length > 0 && <span className="pvs-outros">Outros pets: {f.outros_pets.map(o => o.nome).join(', ')}</span>}
+          </div>
+        )}
+        <button className="pvs-btn" onClick={() => novaPara(f)}><FilePlus2 size={17} aria-hidden />Nova receita para {p.nome}</button>
+      </section>
+      <section className="pvs-painel">
+        <div className="pvs-painel-cab"><h2>Histórico de receitas ({f.receitas.length})</h2></div>
+        {!f.receitas.length ? <p className="vp-hint">Nenhuma receita.</p> : (
+          <ol className="pvs-linha-tempo">
+            {f.receitas.map(r => (
+              <li key={r.id}>
+                <div className="pvs-lt-cab">
+                  <span><b>{dataHora(r.criado_em)}</b> · <span className="pvs-cod">{r.codigo}</span> · Dr(a). {r.medico_nome}</span>
+                  <span className={`pill ${STATUS_RECEITA[r.status].tom}`}>{STATUS_RECEITA[r.status].label}</span>
+                </div>
+                <ul className="pvs-lt-itens">{r.itens.map(i => <li key={i.idmercadoriavariacao}><b>{i.descricao}</b> · {i.qtd} un.{i.posologia ? <span> — {i.posologia}</span> : null}</li>)}</ul>
+                {aberta === r.id && r.observacao && <p className="vp-hint">{r.observacao}</p>}
+                <div className="pvs-lt-acoes">
+                  {Number(r.medico_id) === medicoId && <button className="pvs-btn sec peq" onClick={() => abrir(r)}><Printer size={14} aria-hidden />Abrir / imprimir</button>}
+                  <button className="pvs-btn sec peq" onClick={() => repetir(r)}><Repeat size={14} aria-hidden />Repetir</button>
+                  {r.observacao && <button className="vp-link" onClick={() => setAberta(aberta === r.id ? null : r.id)}>{aberta === r.id ? 'Ocultar orientações' : 'Ver orientações'}</button>}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
     </div>
   )
 }
@@ -174,7 +357,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { c
     </li>
   )
   return (
-    <section className="vp-card pv-catalogo">
+    <section className="pvs-painel pv-catalogo">
       <div className="vp-input-icone pv-busca">
         <Search size={18} aria-hidden />
         <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, princípio, marca ou código de barras" aria-label="Buscar produto" />
@@ -205,7 +388,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { c
   )
 }
 
-function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { rasc: Rascunho; setRasc: React.Dispatch<React.SetStateAction<Rascunho>>; config: ConfigPub; pedir: Pedir; irCatalogo: () => void; emitida: (r: Receita) => void }) {
+function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irCatalogo, emitida }: { rasc: Rascunho; setRasc: React.Dispatch<React.SetStateAction<Rascunho>>; config: ConfigPub; pedir: Pedir; adicionar: (p: Prod) => void; naReceita: Set<number>; irCatalogo: () => void; emitida: (r: Receita) => void }) {
   const [erro, setErro] = useState<string | null>(null), [ocupado, setOcupado] = useState(false)
   // Tutor que já é cliente: ao completar o telefone, traz nome, e-mail, autorização e os pets cadastrados.
   const [conhecido, setConhecido] = useState<{ telefone: string; tutor: { nome: string; email: string | null; aceita_ofertas: boolean } | null; pacientes: Pet[] } | null>(null)
@@ -232,7 +415,7 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
     } catch (x) { setErro((x as Error).message) } finally { setOcupado(false) }
   }
   return (
-    <form className="vp-card vp-form pv-receita" onSubmit={emitir}>
+    <form className="pvs-painel vp-form pv-receita" onSubmit={emitir}>
       <h2>Tutor</h2>
       <div className="pv-grade">
         <label className="vp-campo pv-largo">Telefone / WhatsApp<input className="vp-input" inputMode="tel" value={rasc.tutor_telefone} onChange={e => setRasc(r => ({ ...r, tutor_telefone: mascaraTel(e.target.value) }))} placeholder="(91) 98888-7777" required /></label>
@@ -258,7 +441,8 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
       </div>
 
       <h2>Produtos</h2>
-      {!rasc.itens.length ? <p className="vp-hint">Nenhum produto ainda. <button type="button" className="vp-link" onClick={irCatalogo}>Buscar produtos</button></p> : (
+      <BuscaRapida pedir={pedir} config={config} adicionar={adicionar} naReceita={naReceita} />
+      {!rasc.itens.length ? <p className="vp-hint">Nenhum produto ainda. Busque acima ou <button type="button" className="vp-link" onClick={irCatalogo}>veja o estoque completo</button>.</p> : (
         <ol className="pv-itens">
           {rasc.itens.map(i => (
             <li key={i.idmercadoriavariacao}>
@@ -284,7 +468,6 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
           ))}
         </ol>
       )}
-      {rasc.itens.length > 0 && <button type="button" className="vp-link" onClick={irCatalogo}><Plus size={16} aria-hidden /> Adicionar outro produto</button>}
       {config.mostrar_preco && total > 0 && <p className="pv-total">Valor estimado na loja: <b>{brl(total)}</b></p>}
 
       <label className="vp-campo">Orientações gerais (opcional)
@@ -298,36 +481,30 @@ function MontarReceita({ rasc, setRasc, config, pedir, irCatalogo, emitida }: { 
 }
 
 function Emitidas({ pedir, abrir, repetir }: { pedir: Pedir; abrir: (r: Receita) => void; repetir: (r: Receita) => void }) {
-  const [busca, setBusca] = useState(''), [rows, setRows] = useState<Receita[] | null>(null), [total, setTotal] = useState(0), [erro, setErro] = useState<string | null>(null)
+  const [busca, setBusca] = useState(''), [status, setStatus] = useState(''), [rows, setRows] = useState<Receita[] | null>(null), [total, setTotal] = useState(0), [erro, setErro] = useState<string | null>(null)
   const carregar = useCallback(async (offset: number) => {
     setErro(null)
     try { const r = await pedir<{ rows: Receita[]; total: number }>(`receitas?${new URLSearchParams({ busca, offset: String(offset) })}`); setRows(v => offset && v ? [...v, ...r.rows] : r.rows); setTotal(r.total) } catch (e) { setErro((e as Error).message) }
   }, [busca, pedir])
   useEffect(() => { const t = setTimeout(() => void carregar(0), busca ? 350 : 0); return () => clearTimeout(t) }, [carregar, busca])
+  const vis = rows ? (status ? rows.filter(r => r.status === status) : rows) : null
   return (
-    <section className="vp-card pv-emitidas">
-      <div className="vp-input-icone pv-busca"><Search size={18} aria-hidden /><input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Código, paciente ou tutor" aria-label="Buscar receita" /></div>
+    <section className="pvs-painel">
+      <div className="pvs-painel-cab pvs-filtros">
+        <div className="pvs-busca larga"><Search size={16} aria-hidden /><input type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Código, paciente ou tutor" aria-label="Buscar receita" /></div>
+        <div className="pv-chips" role="group" aria-label="Situação">
+          <button aria-pressed={!status} onClick={() => setStatus('')}>Todas</button>
+          {Object.entries(STATUS_RECEITA).map(([k, v]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{v.label}</button>)}
+        </div>
+      </div>
       {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-      {rows === null ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !rows.length ? <p className="vp-hint">{busca ? 'Nenhuma receita encontrada.' : 'Nenhuma receita emitida ainda.'}</p> : (
-        <ul className="pv-lista">
-          {rows.map(r => (
-            <li key={r.id} className="pv-rec">
-              <button className="pv-rec-abrir" onClick={() => abrir(r)}>
-                <span className="pv-rec-l"><b>{r.codigo}</b><span className={`pill ${STATUS_RECEITA[r.status].tom}`}>{STATUS_RECEITA[r.status].label}</span></span>
-                <span>{r.paciente_nome} · tutor {r.tutor_nome}</span>
-                <small>{dataHora(r.criado_em)} · {r.itens.length} produto{r.itens.length === 1 ? '' : 's'}</small>
-              </button>
-              <button className="pv-acao secundaria" onClick={() => repetir(r)} title="Nova receita com os mesmos produtos"><Repeat size={16} aria-hidden />Repetir</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {vis === null ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !vis.length ? <p className="vp-hint">{busca || status ? 'Nenhuma receita encontrada.' : 'Nenhuma receita emitida ainda.'}</p> : <TabelaReceitas rows={vis} abrir={abrir} repetir={repetir} />}
       {rows && rows.length < total && <button className="vp-link" onClick={() => void carregar(rows.length)}>Mostrar mais</button>}
     </section>
   )
 }
 
-function VerReceita({ r: inicial, eu, pedir, voltar }: { r: Receita; eu: { medico: MedicoPub; config: ConfigPub }; pedir: Pedir; voltar: () => void }) {
+function VerReceita({ r: inicial, eu, pedir, voltar, repetir }: { r: Receita; eu: { medico: MedicoPub; config: ConfigPub }; pedir: Pedir; voltar: () => void; repetir: (r: Receita) => void }) {
   const [r, setR] = useState(inicial), [erro, setErro] = useState<string | null>(null), [cancelando, setCancelando] = useState(false), [motivo, setMotivo] = useState('')
   async function imprimir() { imprimirReceita(); void pedir('impressao', { codigo: r.codigo }).catch(() => undefined) }
   async function cancelar() {
@@ -337,14 +514,15 @@ function VerReceita({ r: inicial, eu, pedir, voltar }: { r: Receita; eu: { medic
   const st = STATUS_RECEITA[r.status]
   return (
     <div className="pv-ver">
-      <div className="vp pv-ver-barra">
-        <div className="vp-topo">
+      <div className="pvs-painel pv-ver-barra">
+        <div className="pvs-painel-cab">
           <button className="vp-link" onClick={voltar}><X size={16} aria-hidden /> Fechar</button>
           <span className={`pill ${st.tom}`}>{st.label}</span>
         </div>
         {r.status === 'cancelada' && <p className="vp-msg erro">Cancelada{r.motivo_cancelamento ? `: ${r.motivo_cancelamento}` : ''}.</p>}
         <div className="pv-ver-acoes">
-          <button className="vp-btn" onClick={() => void imprimir()}><Printer size={18} aria-hidden /> Imprimir</button>
+          <button className="pvs-btn" onClick={() => void imprimir()}><Printer size={17} aria-hidden /> Imprimir</button>
+          <button className="pvs-btn sec" onClick={() => repetir(r)}><Repeat size={16} aria-hidden /> Repetir receita</button>
           {r.status === 'emitida' && !cancelando && <button className="vp-link pv-perigo" onClick={() => setCancelando(true)}>Cancelar receita</button>}
         </div>
         {cancelando && (
@@ -387,5 +565,36 @@ function PosologiaCampos({ linha, mudar }: { linha: Linha; mudar: (v: Partial<Li
       {linha.posologia && <p className="pv-poso-frase"><b>Na receita:</b> {linha.posologia}{total !== null && u ? <small> · tratamento usa {String(total).replace('.', ',')} {total > 1 ? u.varios : u.um} no total</small> : null}</p>}
       <button type="button" className="vp-link" onClick={() => mudar({ livre: true })}>Escrever de outro jeito</button>
     </fieldset>
+  )
+}
+
+/** Busca de produto dentro da receita: adiciona sem sair da tela. */
+function BuscaRapida({ pedir, config, adicionar, naReceita }: { pedir: Pedir; config: ConfigPub; adicionar: (p: Prod) => void; naReceita: Set<number> }) {
+  const [q, setQ] = useState(''), [rows, setRows] = useState<Prod[]>([]), [buscando, setBuscando] = useState(false)
+  useEffect(() => {
+    if (q.trim().length < 2) { setRows([]); return }
+    let vivo = true; setBuscando(true)
+    const t = setTimeout(() => { pedir<{ rows: Prod[] }>(`catalogo?${new URLSearchParams({ busca: q, limit: '8' })}`).then(r => { if (vivo) setRows(r.rows) }).catch(() => undefined).finally(() => { if (vivo) setBuscando(false) }) }, 300)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [q, pedir])
+  return (
+    <div className="pvs-rapida">
+      <div className="pvs-busca larga"><Search size={16} aria-hidden /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar produto: nome, marca ou código de barras" aria-label="Adicionar produto à receita" />{buscando && <Girando size={14} />}</div>
+      {rows.length > 0 && (
+        <ul className="pvs-rapida-lista">
+          {rows.map(p => {
+            const ja = naReceita.has(p.idmercadoriavariacao), falta = p.disponibilidade === 'falta'
+            return (
+              <li key={p.idmercadoriavariacao}>
+                <button type="button" disabled={ja || falta} onClick={() => { adicionar(p); setQ('') }}>
+                  <span><b>{p.descricao}</b><small>{p.grupo}</small></span>
+                  <span className="pv-prod-tags"><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}<span className="pvs-rapida-acao">{ja ? 'Na receita' : falta ? 'Em falta' : '+ Adicionar'}</span></span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }
