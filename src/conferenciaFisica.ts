@@ -1,0 +1,213 @@
+// Conferência física de estoque (Estoque → Conferência física).
+// Compara a contagem feita na loja com o saldo do ERP no mesmo instante. Só LÊ o espelho do ERP no Supabase (a mesma
+// cópia que o resto do sistema usa) e grava apenas nas tabelas próprias do módulo (cf_conferencia, cf_item, cf_alteracao).
+// Não usa a API do ERP e não grava nada no ERP nem nas tabelas do espelho (erp_*).
+// As regras de cálculo, recontagem, finalização e correção ficam nas funções SQL da migração 20261230000000.
+
+import { SupabaseError, type Supabase } from './supabase/client'
+
+export class CfErro extends Error {}
+
+const FALTA = 'A conferência física ainda não foi instalada no banco. Rode no SQL Editor do Supabase o arquivo 20261230000000_conferencia_fisica.sql.'
+const ISO = /^\d{4}-\d{2}-\d{2}$/
+const SITUACOES = ['conforme', 'falta', 'sobra', 'pendente', 'sem_saldo'] as const
+const STATUS = ['nao_iniciada', 'em_andamento', 'finalizada', 'finalizada_divergencias'] as const
+
+/** Erros do banco: tabela/função ausente vira o aviso de instalação; recusa das regras (RAISE) vira mensagem limpa. */
+function traduz(e: unknown): never {
+  if (e instanceof SupabaseError) {
+    if (/cf_|PGRST20[25]|42P01|42883/.test(e.message) && /does not exist|Could not find|PGRST20[25]|42P01|42883/.test(e.message)) throw new CfErro(FALTA)
+    if (e.status === 400) throw new CfErro(e.message.replace(/^Supabase \d+: /, ''))
+  }
+  throw e
+}
+const db_ = <T>(p: Promise<T>) => p.catch(traduz)
+
+const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v))
+const idOk = (v: unknown) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null }
+const lista = (v: unknown) => (Array.isArray(v) ? v.map(idOk).filter((x): x is number => x !== null).slice(0, 3000) : [])
+
+type Item = {
+  id: number; conferencia_id: number; idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null; grupo: string | null; setor: string | null
+  idfornecedor: number | null; fornecedor: string | null; iddocumento_entrada: number | null; nota: string | null; data_entrada: string | null; qtd_recebida: number | null
+  qtd_fisica: number | null; contado_em: string | null; contado_por: string | null; qtd_esperada: number | null; saldo_fonte: string | null; saldo_provisorio: boolean
+  custo_unitario: number | null; titulo: string; status: string; conferencia_criada_em: string; finalizado_em: string | null
+  situacao: typeof SITUACOES[number]; diferenca: number | null; valor_diferenca: number | null
+}
+const normaliza = (r: Record<string, unknown>) => ({
+  ...r, qtd_recebida: num(r.qtd_recebida), qtd_fisica: num(r.qtd_fisica), qtd_esperada: num(r.qtd_esperada), custo_unitario: num(r.custo_unitario),
+  diferenca: num(r.diferenca), valor_diferenca: num(r.valor_diferenca),
+}) as Item
+
+/** Opções para criar uma conferência: notas de entrada recentes, fornecedores, grupos e setores. */
+export async function cfOpcoes(db: Supabase, hoje: string) {
+  const desde = new Date(Date.parse(hoje + 'T12:00:00Z') - 180 * 86400_000).toISOString().slice(0, 10)
+  const docs = await db.selectAll<{ _iddocumento: number; numero: string | null; datahora: string; idpessoa: number | null }>('erp_documento',
+    `select=_iddocumento,numero,datahora,idpessoa&tipomovimento=eq.E&tipomovimentofinanceiro=eq.P&status=eq.E&modelo=neq.TM&sync_deleted_at=is.null&datahora=gte.${desde}&order=datahora.desc`)
+  const pessoas = [...new Set(docs.map(d => d.idpessoa).filter((x): x is number => !!x))]
+  const [unif, grupos, setores] = await Promise.all([
+    pessoas.length ? db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', `select=idpessoa,idprincipal&idpessoa=in.(${pessoas.join(',')})`).catch(() => []) : [],
+    db.select<{ _idgrupo: number; descricao: string }>('erp_mercadoria_grupo', 'select=_idgrupo,descricao&sync_deleted_at=is.null&order=descricao.asc'),
+    db.select<{ nome: string }>('cad_setor_comercial_lista', 'select=nome&order=nome.asc').catch(() => []),
+  ])
+  const principal = new Map(unif.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
+  const ids = [...new Set([...pessoas, ...principal.values()])]
+  const nomes = ids.length ? await db.select<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `select=_idpessoa,nome,sobrenome&_idpessoa=in.(${ids.join(',')})`) : []
+  const nome = new Map(nomes.map(p => [Number(p._idpessoa), [p.nome, p.sobrenome].filter(Boolean).join(' ').trim() || `Fornecedor ${p._idpessoa}`]))
+  const forn = (id: number | null) => (id ? principal.get(id) ?? id : null)
+  const fornecedores = new Map<number, string>()
+  for (const d of docs) { const f = forn(d.idpessoa); if (f) fornecedores.set(f, nome.get(f) ?? `Fornecedor ${f}`) }
+  return {
+    notas: docs.slice(0, 400).map(d => ({ id: Number(d._iddocumento), numero: d.numero, datahora: d.datahora, fornecedor: nome.get(forn(d.idpessoa) ?? 0) ?? null, idfornecedor: forn(d.idpessoa) })),
+    fornecedores: [...fornecedores].map(([id, n]) => ({ id, nome: n })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+    grupos: grupos.map(g => ({ id: Number(g._idgrupo), nome: g.descricao })),
+    setores: setores.map(s => s.nome),
+  }
+}
+
+/** Lista de conferências com o resumo de cada uma. */
+export async function cfLista(db: Supabase, q: URLSearchParams) {
+  const st = q.get('status')
+  const filtro = st && (STATUS as readonly string[]).includes(st) ? `&status=eq.${st}` : ''
+  const rows = await db_(db.select<Record<string, unknown>>('cf_conferencia_v', `select=*${filtro}&order=id.desc&limit=300`))
+  return { rows }
+}
+
+/** Uma conferência: recalcula as esperadas (se aberta) e devolve itens, histórico e a última leitura do estoque do ERP. */
+export async function cfDetalhe(db: Supabase, id: number) {
+  await db_(db.rpc('cf_recalcular', { p_conf: id }))
+  const [[conf], itens, alteracoes, sync] = await Promise.all([
+    db_(db.select<Record<string, unknown>>('cf_conferencia_v', `select=*&id=eq.${id}`)),
+    db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&conferencia_id=eq.${id}&order=descricao.asc,id.asc`)),
+    db_(db.select<Record<string, unknown>>('cf_alteracao', `select=*&conferencia_id=eq.${id}&order=em.desc&limit=500`)),
+    db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
+  ])
+  if (!conf) throw new CfErro('Conferência não encontrada.')
+  return { conferencia: conf, itens: itens.map(normaliza), alteracoes, estoque_lido_em: sync[0]?.last_synced_at ?? null }
+}
+
+export async function cfMovimentos(db: Supabase, item: number) {
+  return db_(db.rpc('cf_movimentos', { p_item: item }))
+}
+
+type Grupo = { chave: string; conferidos: number; conformes: number; faltas: number; sobras: number; unidades_falta: number; unidades_sobra: number; valor: number }
+const novoGrupo = (chave: string): Grupo => ({ chave, conferidos: 0, conformes: 0, faltas: 0, sobras: 0, unidades_falta: 0, unidades_sobra: 0, valor: 0 })
+function soma(g: Grupo, i: Item) {
+  if (i.situacao === 'pendente' || i.situacao === 'sem_saldo') return
+  g.conferidos++
+  if (i.situacao === 'conforme') g.conformes++
+  if (i.situacao === 'falta') { g.faltas++; g.unidades_falta += -(i.diferenca ?? 0) }
+  if (i.situacao === 'sobra') { g.sobras++; g.unidades_sobra += i.diferenca ?? 0 }
+  g.valor += i.valor_diferenca ?? 0
+}
+const r2 = (n: number) => Math.round(n * 100) / 100
+const fecha = (g: Grupo) => ({ ...g, unidades_falta: r2(g.unidades_falta), unidades_sobra: r2(g.unidades_sobra), valor: r2(g.valor), conformidade: g.conferidos ? r2(g.conformes / g.conferidos * 100) : null })
+
+/** Relatório: itens contados no período (data da contagem), com filtros, indicadores, evolução, rankings e detalhe. */
+export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
+  const de = ISO.test(q.get('de') ?? '') ? q.get('de')! : null, ate = ISO.test(q.get('ate') ?? '') ? q.get('ate')! : null
+  if (!de || !ate) throw new CfErro('Informe o período (de e até).')
+  if (de > ate) throw new CfErro('A data inicial é depois da final.')
+  const ini = `${de}T00:00:00-03:00`, fim = new Date(Date.parse(`${ate}T00:00:00-03:00`) + 86400_000).toISOString()
+  const f: string[] = []
+  const forn = idOk(q.get('fornecedor')); if (forn) f.push(`idfornecedor=eq.${forn}`)
+  const prod = idOk(q.get('produto')); if (prod) f.push(`idmercadoriavariacao=eq.${prod}`)
+  const grupo = (q.get('grupo') ?? '').trim(); if (grupo) f.push(`grupo=eq.${encodeURIComponent(grupo)}`)
+  const setor = (q.get('setor') ?? '').trim(); if (setor) f.push(`setor=eq.${encodeURIComponent(setor)}`)
+  const resp = (q.get('responsavel') ?? '').trim(); if (resp) f.push(`contado_por=eq.${encodeURIComponent(resp)}`)
+  const st = q.get('status'); if (st && (STATUS as readonly string[]).includes(st)) f.push(`status=eq.${st}`)
+  const conf = idOk(q.get('conferencia')); if (conf) f.push(`conferencia_id=eq.${conf}`)
+  const extra = f.length ? '&' + f.join('&') : ''
+  const [contados, pendentes] = await Promise.all([
+    db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&contado_em=gte.${encodeURIComponent(ini)}&contado_em=lt.${encodeURIComponent(fim)}${extra}&order=contado_em.desc`)),
+    db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&qtd_fisica=is.null&conferencia_criada_em=gte.${encodeURIComponent(ini)}&conferencia_criada_em=lt.${encodeURIComponent(fim)}${extra}`)),
+  ])
+  let itens = contados.map(normaliza)
+  const pend = pendentes.map(normaliza)
+  const sit = q.get('situacao')
+  const total = novoGrupo('total'); itens.forEach(i => soma(total, i))
+  const porDia = new Map<string, Grupo>(), porForn = new Map<string, Grupo>(), porGrupo = new Map<string, Grupo>(), porResp = new Map<string, Grupo>()
+  const porProd = new Map<number, { id: number; descricao: string | null; codigobarras: string | null; vezes: number; divergencias: number; unidades_falta: number; unidades_sobra: number; valor: number; ultima_divergencia: string | null }>()
+  const dia = (s: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Belem' }).format(new Date(s))
+  for (const i of itens) {
+    const add = (m: Map<string, Grupo>, k: string) => { const g = m.get(k) ?? novoGrupo(k); soma(g, i); m.set(k, g) }
+    add(porDia, dia(i.contado_em!)); add(porForn, i.fornecedor ?? 'Sem fornecedor'); add(porGrupo, i.grupo ?? 'Sem grupo'); add(porResp, i.contado_por ?? '—')
+    if (i.situacao === 'pendente' || i.situacao === 'sem_saldo') continue
+    const p = porProd.get(i.idmercadoriavariacao) ?? { id: i.idmercadoriavariacao, descricao: i.descricao, codigobarras: i.codigobarras, vezes: 0, divergencias: 0, unidades_falta: 0, unidades_sobra: 0, valor: 0, ultima_divergencia: null }
+    p.vezes++
+    if (i.situacao !== 'conforme') {
+      p.divergencias++
+      if (i.situacao === 'falta') p.unidades_falta += -(i.diferenca ?? 0); else p.unidades_sobra += i.diferenca ?? 0
+      p.valor += i.valor_diferenca ?? 0
+      if (!p.ultima_divergencia || i.contado_em! > p.ultima_divergencia) p.ultima_divergencia = i.contado_em
+    }
+    porProd.set(i.idmercadoriavariacao, p)
+  }
+  if (sit && (SITUACOES as readonly string[]).includes(sit)) itens = sit === 'pendente' ? pend : itens.filter(i => i.situacao === sit)
+  else if (sit === 'divergencia') itens = itens.filter(i => i.situacao === 'falta' || i.situacao === 'sobra')
+  const ordena = (m: Map<string, Grupo>) => [...m.values()].map(fecha).sort((a, b) => (b.faltas + b.sobras) - (a.faltas + a.sobras) || a.chave.localeCompare(b.chave))
+  const responsaveis = [...new Set(contados.map(c => String(c.contado_por ?? '')).filter(Boolean))].sort()
+  return {
+    de, ate,
+    indicadores: { ...fecha(total), pendentes: pend.length },
+    evolucao: [...porDia.values()].map(fecha).sort((a, b) => a.chave.localeCompare(b.chave)),
+    fornecedores: ordena(porForn).slice(0, 30),
+    grupos: ordena(porGrupo).slice(0, 30),
+    responsaveis_resumo: ordena(porResp),
+    ranking: [...porProd.values()].filter(p => p.divergencias > 0)
+      .map(p => ({ ...p, unidades_falta: r2(p.unidades_falta), unidades_sobra: r2(p.unidades_sobra), valor: r2(p.valor), pct_divergencia: r2(p.divergencias / p.vezes * 100) }))
+      .sort((a, b) => b.divergencias - a.divergencias || Math.abs(b.valor) - Math.abs(a.valor)).slice(0, 100),
+    itens: itens.slice(0, 5000), itens_total: itens.length,
+    responsaveis,
+  }
+}
+
+/** Ações (POST /api/dash/cf/{acao}). Todas gravam só nas tabelas cf_*. */
+export async function cfAcao(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null) {
+  const por = (quem ?? 'desconhecido').slice(0, 120)
+  switch (acao) {
+    case 'criar': {
+      const p: Record<string, unknown> = { titulo: String(b.titulo ?? '').trim().slice(0, 120) }
+      const nota = idOk(b.nota), forn = idOk(b.fornecedor), grupo = idOk(b.grupo)
+      if (nota) p.nota = nota
+      if (forn) p.fornecedor = forn
+      if (grupo) p.grupo = grupo
+      if (typeof b.setor === 'string' && b.setor.trim()) p.setor = b.setor.trim().slice(0, 60)
+      if (typeof b.de === 'string' && ISO.test(b.de)) p.de = b.de
+      if (typeof b.ate === 'string' && ISO.test(b.ate)) p.ate = b.ate
+      const ids = lista(b.ids); if (ids.length) p.ids = ids
+      if (b.so_com_saldo === true) p.so_com_saldo = true
+      return db_(db.rpc('cf_criar', { p, p_quem: por }))
+    }
+    case 'contar': {
+      const item = idOk(b.item); if (!item) throw new CfErro('Item inválido.')
+      const qtd = b.qtd === null || b.qtd === '' || b.qtd === undefined ? null : Number(b.qtd)
+      if (qtd !== null && (!Number.isFinite(qtd) || qtd < 0 || qtd > 1_000_000)) throw new CfErro('A quantidade física precisa ser um número de 0 a 1.000.000.')
+      const motivo = typeof b.motivo === 'string' ? b.motivo.trim().slice(0, 300) : null
+      return db_(db.rpc('cf_contar', { p_item: item, p_qtd: qtd, p_quem: por, p_motivo: motivo || null }))
+    }
+    case 'finalizar': {
+      const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
+      return db_(db.rpc('cf_finalizar', { p_conf: id, p_quem: por }))
+    }
+    case 'observacao': {
+      const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
+      const obs = typeof b.observacao === 'string' ? b.observacao.trim().slice(0, 1000) : ''
+      const [c] = await db_(db.select<{ observacao: string | null }>('cf_conferencia', `select=observacao&id=eq.${id}`))
+      if (!c) throw new CfErro('Conferência não encontrada.')
+      await db_(db.patch('cf_conferencia', `id=eq.${id}`, { observacao: obs || null }))
+      await db_(db.insert('cf_alteracao', { conferencia_id: id, campo: 'observacao', anterior: c.observacao, novo: obs || null, por }))
+      return { ok: true }
+    }
+    case 'excluir': {
+      // Só conferência ainda não iniciada (nenhum produto contado): o que já tem contagem fica para o histórico.
+      const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
+      const [c] = await db_(db.select<{ status: string }>('cf_conferencia', `select=status&id=eq.${id}`))
+      if (!c) throw new CfErro('Conferência não encontrada.')
+      if (c.status !== 'nao_iniciada') throw new CfErro('Só dá para excluir conferência não iniciada. As que já têm contagem ficam no histórico.')
+      await db_(db.deleteWhere('cf_conferencia', `id=eq.${id}&status=eq.nao_iniciada`))
+      return { ok: true }
+    }
+    default: throw new CfErro('Ação desconhecida.')
+  }
+}

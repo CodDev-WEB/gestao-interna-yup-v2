@@ -752,4 +752,77 @@ await test('Simples Nacional: faixa e alíquota efetiva do Anexo I', () => {
   assert.equal(aliquotaEfetiva(5_000_000).faixa, null)
 })
 
+await test('conferência física: esperada pela linha do tempo, recontagem, finalização, correção registrada, ERP intocado', async () => {
+  // Produto fictício: entrou 100 (nota fictícia), vendeu 30 depois. Esperada no instante da contagem = 70.
+  await sb.exec(`insert into erp_mercadoria (_idmercadoria, descricao, idgrupo) values (88801, 'RACAO TESTE 1KG', 1) on conflict do nothing`)
+  await sb.exec(`insert into erp_mercadoria_variacao (_idmercadoriavariacao, idmercadoria, descricao, codigobarras) values (88801, 88801, 'RACAO TESTE 1KG', '7890000088801') on conflict do nothing`)
+  await sb.exec(`insert into erp_mercadoria_estoque (_idempresa, _idlocalestoque, _idmercadoriavariacao, qtdsaldo) values (1, 1, 88801, 70) on conflict do nothing`)
+  await sb.exec(`insert into erp_mercadoria_custo (_idempresa, _idmercadoriavariacao, valcusto, valcustomedio) values (1, 88801, 10, 12) on conflict do nothing`)
+  await sb.exec(`insert into erp_documento (_iddocumento, idempresa, idpessoa, datahora, numero, tipomovimento, tipomovimentofinanceiro, status, modelo) values
+    (88801, 1, 88801, now() - interval '3 days', '123', 'E', 'P', 'E', '55'), (88802, 1, null, now() - interval '2 days', '1', 'S', 'R', 'E', '65')`)
+  await sb.exec(`insert into erp_documento_mercadoria (_iddocumento, _idsequencia, idmercadoriavariacao, qtd, qtdestoque, valtotalliquido) values (88801, 1, 88801, 100, 100, 1000), (88802, 1, 88801, 30, 30, 600)`)
+  await sb.exec(`insert into erp_mercadoria_estoque_historico (_idhistorico, _iddocumento, _idlocalestoque, idmercadoriavariacao, datahora, qtdsaldoatual, qtdnovosaldo) values
+    (888011, 88801, 1, 88801, now() - interval '3 days', 0, 100), (888012, 88802, 1, 88801, now() - interval '2 days', 100, 70)`)
+  await sb.exec(`insert into sync_state (dataset, kind, last_synced_at) values ('mercadoria_estoque_historico', 'append', now() + interval '1 hour')
+    on conflict (dataset) do update set last_synced_at = excluded.last_synced_at`)
+  const erpAntes = await one<{ n: string }>(`select md5(string_agg(t::text, '|' order by t::text)) as n from (select * from erp_mercadoria_estoque union all select * from erp_mercadoria_estoque) t`)
+  try {
+    await assert.rejects(sb.query(`select cf_criar('{"titulo":"x"}'::jsonb, 'teste')`), /Escolha uma nota/)
+    const c = (await one<{ r: { id: number; itens: number } }>(`select cf_criar('{"titulo":"Nota 123","nota":"88801"}'::jsonb, 'teste') as r`)).r
+    assert.equal(c.itens, 1)
+    const it = await one<{ id: string; nota: string; qtd_recebida: string; codigobarras: string }>(`select id::text, nota, qtd_recebida::text, codigobarras from cf_item where conferencia_id = ${c.id}`)
+    assert.equal(it.nota, '123'); assert.equal(Number(it.qtd_recebida), 100); assert.equal(it.codigobarras, '7890000088801')
+    await assert.rejects(sb.query(`select cf_contar(${it.id}, -1, 'teste')`), /negativa/)
+    await assert.rejects(sb.query(`select cf_finalizar(${c.id}, 'teste')`), /pendentes/)
+    await sb.query(`select cf_contar(${it.id}, 65, 'teste')`)
+    let v = await one<{ qtd_esperada: string; situacao: string; diferenca: string; valor_diferenca: string; status: string }>(`select qtd_esperada::text, situacao, diferenca::text, valor_diferenca::text, status from cf_item_v where id = ${it.id}`)
+    assert.equal(Number(v.qtd_esperada), 70); assert.equal(v.situacao, 'falta'); assert.equal(Number(v.diferenca), -5); assert.equal(Number(v.valor_diferenca), -60); assert.equal(v.status, 'em_andamento')
+    // Recontagem com a conferência aberta: guarda o valor anterior.
+    await sb.query(`select cf_contar(${it.id}, 70, 'teste')`)
+    v = await one(`select qtd_esperada::text, situacao, diferenca::text, valor_diferenca::text, status from cf_item_v where id = ${it.id}`)
+    assert.equal(v.situacao, 'conforme')
+    assert.equal(Number((await one<{ n: string }>(`select count(*)::text n from cf_alteracao where item_id = ${it.id} and anterior = '65' and novo = '70'`)).n), 1)
+    // Venda depois da contagem não muda a esperada (mesmo instante de referência).
+    await sb.exec(`insert into erp_mercadoria_estoque_historico (_idhistorico, _iddocumento, _idlocalestoque, idmercadoriavariacao, datahora, qtdsaldoatual, qtdnovosaldo) values (888013, 88802, 1, 88801, now() + interval '10 minutes', 70, 68)`)
+    await sb.query(`select cf_recalcular(${c.id})`)
+    assert.equal(Number((await one<{ q: string }>(`select qtd_esperada::text q from cf_item where id = ${it.id}`)).q), 70)
+    const f = (await one<{ r: { divergencias: number } }>(`select cf_finalizar(${c.id}, 'teste') as r`)).r
+    assert.equal(f.divergencias, 0)
+    assert.equal((await one<{ s: string }>(`select status s from cf_conferencia where id = ${c.id}`)).s, 'finalizada')
+    assert.equal(Number((await one<{ n: string }>(`select count(*)::text n from cnt_contagem where observacao like 'Conferência física nº ${c.id}:%' and qtd_sistema = 70`)).n), 1)
+    // Correção depois de finalizada: exige motivo, registra e marca divergência; a esperada fica congelada.
+    await assert.rejects(sb.query(`select cf_contar(${it.id}, 69, 'teste')`), /motivo/)
+    await sb.query(`select cf_contar(${it.id}, 69, 'teste', 'recontagem do gerente')`)
+    v = await one(`select qtd_esperada::text, situacao, diferenca::text, valor_diferenca::text, status from cf_item_v where id = ${it.id}`)
+    assert.equal(Number(v.qtd_esperada), 70); assert.equal(v.status, 'finalizada_divergencias')
+    assert.equal(Number((await one<{ n: string }>(`select count(*)::text n from cf_alteracao where item_id = ${it.id} and motivo = 'recontagem do gerente'`)).n), 1)
+    await assert.rejects(sb.query(`select cf_finalizar(${c.id}, 'teste')`), /já foi finalizada/)
+    // Contagem feita depois da última leitura do estoque do ERP não pode ser finalizada.
+    await sb.exec(`update sync_state set last_synced_at = now() - interval '1 hour' where dataset = 'mercadoria_estoque_historico'`)
+    const c2 = (await one<{ r: { id: number } }>(`select cf_criar('{"titulo":"Avulso","ids":[88801]}'::jsonb, 'teste') as r`)).r
+    const it2 = await one<{ id: string }>(`select id::text from cf_item where conferencia_id = ${c2.id}`)
+    await sb.query(`select cf_contar(${it2.id}, 68, 'teste')`)
+    assert.equal((await one<{ p: boolean }>(`select saldo_provisorio p from cf_item where id = ${it2.id}`)).p, true)
+    await assert.rejects(sb.query(`select cf_finalizar(${c2.id}, 'teste')`), /sincronização/)
+    // Nada do ERP foi alterado.
+    const erpDepois = await one<{ n: string }>(`select md5(string_agg(t::text, '|' order by t::text)) as n from (select * from erp_mercadoria_estoque union all select * from erp_mercadoria_estoque) t`)
+    assert.equal(erpDepois.n, erpAntes.n)
+    // As funções do módulo não gravam em tabelas do ERP.
+    const sql = readFileSync(new URL('supabase/migrations/20261230000000_conferencia_fisica.sql', root), 'utf8')
+    assert.ok(!/(insert\s+into|update|delete\s+from)\s+public\.erp_/i.test(sql), 'a migração da conferência física grava no espelho do ERP')
+    const ts = readFileSync(new URL('src/conferenciaFisica.ts', root), 'utf8')
+    assert.ok(!/ErpClient|erp\/client|\.insert\(\s*'erp_|\.patch\(\s*'erp_|\.upsert\(\s*'erp_|deleteWhere\(\s*'erp_/.test(ts), 'o módulo usa a API do ERP ou grava no espelho')
+  } finally {
+    await sb.exec(`delete from cnt_contagem where contado_por = 'teste'`)
+    await sb.exec(`delete from cf_conferencia where criado_por = 'teste'`)
+    await sb.exec(`delete from erp_mercadoria_estoque_historico where _idhistorico in (888011, 888012, 888013)`)
+    await sb.exec(`delete from erp_documento_mercadoria where _iddocumento in (88801, 88802)`)
+    await sb.exec(`delete from erp_documento where _iddocumento in (88801, 88802)`)
+    await sb.exec(`delete from erp_mercadoria_custo where _idmercadoriavariacao = 88801`)
+    await sb.exec(`delete from erp_mercadoria_estoque where _idmercadoriavariacao = 88801`)
+    await sb.exec(`delete from erp_mercadoria_variacao where _idmercadoriavariacao = 88801`)
+    await sb.exec(`delete from erp_mercadoria where _idmercadoria = 88801`)
+  }
+})
+
 console.log(`\n${passed} testes passaram.`)

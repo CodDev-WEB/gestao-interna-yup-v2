@@ -8,6 +8,11 @@ export const SUBABAS_SETORES = [
   { to: '/setores/secoes', label: 'Seções do ERP' },
 ]
 
+export const SUBABAS_CF = [
+  { to: '/conferencia-fisica', label: 'Conferências', end: true },
+  { to: '/conferencia-fisica/relatorio', label: 'Relatório' },
+]
+
 type Filho = { to: string; label: string; end?: boolean }
 export type ItemNav = { to: string; label: string; icon: typeof Shapes; end?: boolean; filhos?: Filho[] }
 type Grupo = { titulo: string | null; itens: ItemNav[] }
@@ -33,6 +38,7 @@ export const GRUPOS: Grupo[] = [
     { to: '/fornecedores', label: 'Fornecedores', icon: Truck },
     { to: '/recebimento', label: 'Conferência de recebimento', icon: PackageCheck },
     { to: '/bonificacao', label: 'Auditoria de bonificação', icon: Gift },
+    { to: '/conferencia-fisica', label: 'Conferência física', icon: ScanBarcode, filhos: SUBABAS_CF },
     { to: '/conciliacao', label: 'Conciliação', icon: ClipboardCheck },
     { to: '/log', label: 'Log de movimentações', icon: History },
     { to: '/setores', label: 'Setores', icon: Shapes, filhos: SUBABAS_SETORES },

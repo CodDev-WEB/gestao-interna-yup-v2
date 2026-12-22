@@ -24,6 +24,7 @@ import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 import { SimplesErro, simplesNacional } from './simples'
+import { CfErro, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
 
 export class DashError extends Error {}
 
@@ -570,6 +571,18 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const ano = int(q.get('ano'), Number(hojeBelem().slice(0, 4)), 2020, 2100)
       return relatorioExato(db, { fonte: 'vendas', de: `${ano}-01-01`, ate: `${ano}-12-31`, grupos: ['item'], metricas: ['liquido', 'qtd', 'documentos'], filtros: { setor_comercial: 'Sem setor' }, ordem: 'liquido', limite: 500 })
         .catch(e => { throw faltaSetores(e) })
+    }
+
+    // Conferência física: só lê o espelho do ERP; grava apenas nas tabelas cf_* (ações em index.ts).
+    case 'cf-opcoes': case 'cf-lista': case 'cf-conferencia': case 'cf-movimentos': case 'cf-relatorio': {
+      try {
+        if (path === 'cf-opcoes') return await cfOpcoes(db, hojeBelem())
+        if (path === 'cf-lista') return await cfLista(db, q)
+        if (path === 'cf-relatorio') return await cfRelatorio(db, q)
+        const id = Number(q.get('id'))
+        if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"id" inválido.')
+        return path === 'cf-conferencia' ? await cfDetalhe(db, id) : await cfMovimentos(db, id)
+      } catch (e) { if (e instanceof CfErro) throw new DashError(e.message); throw e }
     }
 
     // Simples Nacional: notas emitidas por mês e ano, RBT12 e alíquota efetiva estimada (Anexo I).

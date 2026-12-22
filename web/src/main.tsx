@@ -18,6 +18,7 @@ import Clientes from './pages/Clientes'
 import Setores, { SetoresSecoes, SUBABAS_SETORES } from './pages/Setores'
 import SetoresCategorias from './pages/SetoresCategorias'
 import SetoresRegras from './pages/SetoresRegras'
+import ConferenciaFisica, { RelatorioConferencia } from './pages/ConferenciaFisica'
 import Sincronizacao from './pages/Sincronizacao'
 import Compras from './pages/Compras'
 import Pedido from './pages/Pedido'
@@ -247,6 +248,8 @@ function App() {
           <Route path="/setores" element={<Setores />} />
           <Route path="/setores/categorias" element={<SetoresCategorias />} />
           <Route path="/setores/regras" element={<SetoresRegras />} />
+          <Route path="/conferencia-fisica" element={<ConferenciaFisica />} />
+          <Route path="/conferencia-fisica/relatorio" element={<RelatorioConferencia />} />
           <Route path="/setores/secoes" element={<SetoresSecoes />} />
           <Route path="/perdas" element={<Perdas />} />
           <Route path="/caixa" element={<Navigate to="/perdas" replace />} />
