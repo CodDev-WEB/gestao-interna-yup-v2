@@ -1,19 +1,24 @@
 // Visualização da NF-e no formato da DANFE (retrato, A4), montada a partir do XML importado na conferência.
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import { useApi } from '../api'
 import { ErrorState, Loading } from '../ui'
+import { abrirXml, notaDoXml, rotulo, valorLegivel } from './nfeXml'
 
 type End = { lgr: string | null; nro: string | null; cpl: string | null; bairro: string | null; mun: string | null; uf: string | null; cep: string | null; fone: string | null }
 type Item = {
   n: number; cprod: string; ean: string | null; descricao: string; ncm: string | null; cfop: string; unidade: string; qtd: number; vunit: number; vprod: number; vdesc: number
   vipi: number; vicms: number; lotes: { lote: string; qtd: number | null; validade: string | null }[]; info: string | null
   fiscal?: { orig: string | null; cst: string | null; vbc: number; picms: number; pipi: number }
+  /** Informações do item que a DANFE imprime embaixo da descrição (lidas do XML no navegador). */
+  extras?: string[]
 }
 type Nota = {
   chave: string; numero: string; serie: string | null; emissao: string | null; saida: string | null; natureza: string; protocolo: string | null; autorizada: boolean
   emit: { cnpj: string | null; nome: string | null; uf: string | null }; dest: { cnpj: string | null; nome: string | null }
+  /** Campos extras lidos do XML no navegador. */
+  mais?: { im: string | null; cnae: string | null; finalidade: string | null; entrega: string | null; retirada: string | null; contingencia: string | null; obs: string[]; issqn: { vserv: number; vbc: number; viss: number } | null; dest_im: string | null; dest_suframa: string | null }
   total: { vprod: number; vdesc: number; vfrete: number; vseg: number; voutro: number; vst: number; vipi: number; vnf: number; vicms: number }
   itens: Item[]
   danfe?: {
@@ -91,7 +96,7 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
           <small>Documento Auxiliar da Nota Fiscal Eletrônica</small>
           <div className="danfe-tipo"><span>0 - Entrada<br />1 - Saída</span><b>{d?.tpnf ?? '1'}</b></div>
           <b className="danfe-num">Nº {n.numero.padStart(9, '0').replace(/(\d{3})(\d{3})(\d{3})/, '$1.$2.$3')}</b>
-          <span>Série {n.serie ?? ''} · Folha 1/1</span>
+          <span>Série {n.serie ?? ''}</span>
         </div>
         <div className="danfe-chave">
           <Barras valor={n.chave} />
@@ -106,8 +111,11 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
       <div className="danfe-linha">
         <F l="Inscrição estadual" v={d?.emit.ie} cls="cresce" />
         <F l="Insc. estadual do subst. trib." v={d?.emit.iest} cls="cresce" />
+        {n.mais?.im && <F l="Inscrição municipal" v={n.mais.im} cls="cresce" />}
+        {n.mais?.cnae && <F l="CNAE" v={n.mais.cnae} cls="w12" />}
         <F l="CNPJ / CPF" v={doc(n.emit.cnpj)} cls="cresce" />
       </div>
+      {(n.mais?.finalidade || n.mais?.contingencia) && <div className="danfe-linha">{n.mais.finalidade && <F l="Finalidade" v={n.mais.finalidade} cls="cresce" />}{n.mais.contingencia && <F l="Contingência" v={n.mais.contingencia} cls="cresce" />}</div>}
 
       <h3>Destinatário / remetente</h3>
       <div className="danfe-linha">
@@ -129,6 +137,8 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
         <F l="Hora da saída / entrada" v={hora(n.saida)} cls="w15" />
       </div>
 
+      {n.mais?.retirada && <><h3>Local de retirada</h3><div className="danfe-linha"><F l="Retirada" v={n.mais.retirada} cls="cresce" /></div></>}
+      {n.mais?.entrega && <><h3>Local de entrega</h3><div className="danfe-linha"><F l="Entrega" v={n.mais.entrega} cls="cresce" /></div></>}
       {d && (d.dups.length > 0 || d.fatura || d.pag.length > 0) && <>
         <h3>Fatura / duplicatas</h3>
         <div className="danfe-linha danfe-dups">
@@ -190,7 +200,7 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
         <tbody>{n.itens.map(i => (
           <tr key={i.n}>
             <td>{i.cprod}</td>
-            <td className="danfe-desc">{i.descricao}{i.ean ? <small> · EAN {i.ean}</small> : null}{i.lotes.length > 0 && <small><br />{i.lotes.map(l => `Lote ${l.lote}${l.qtd !== null ? ` qtd ${fq(l.qtd)}` : ''}${l.validade ? ` val. ${dia(l.validade)}` : ''}`).join(' · ')}</small>}{i.info && !i.lotes.length ? <small><br />{i.info}</small> : null}</td>
+            <td className="danfe-desc">{i.descricao}{i.extras ? i.extras.map((x, k) => <small key={k}><br />{x}</small>) : <>{i.ean ? <small> · EAN {i.ean}</small> : null}{i.lotes.length > 0 && <small><br />{i.lotes.map(l => `Lote ${l.lote}${l.qtd !== null ? ` qtd ${fq(l.qtd)}` : ''}${l.validade ? ` val. ${dia(l.validade)}` : ''}`).join(' · ')}</small>}{i.info && !i.lotes.length ? <small><br />{i.info}</small> : null}</>}</td>
             <td>{i.ncm}</td>
             <td>{i.fiscal ? `${i.fiscal.orig ?? ''}${i.fiscal.cst ?? ''}` : ''}</td>
             <td>{i.cfop}</td>
@@ -208,9 +218,10 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
         ))}</tbody>
       </table>
 
+      {n.mais?.issqn && <><h3>Cálculo do ISSQN</h3><div className="danfe-linha"><F l="Valor total dos serviços" v={f2(n.mais.issqn.vserv)} r cls="cresce" /><F l="Base de cálculo do ISSQN" v={f2(n.mais.issqn.vbc)} r cls="cresce" /><F l="Valor do ISSQN" v={f2(n.mais.issqn.viss)} r cls="cresce" /></div></>}
       <h3>Dados adicionais</h3>
       <div className="danfe-linha danfe-adic">
-        <F l="Informações complementares" v={<span className="danfe-pre">{d?.infcpl ?? ''}</span>} cls="cresce" />
+        <F l="Informações complementares" v={<span className="danfe-pre">{[d?.infcpl, ...(n.mais?.obs ?? [])].filter(Boolean).join('\n')}</span>} cls="cresce" />
         <F l="Reservado ao fisco" v={<span className="danfe-pre">{d?.infadfisco ?? ''}</span>} cls="w30" />
       </div>
       <p className="danfe-rodape">Representação da NF-e gerada pelo YUP Intelligence a partir do XML importado na conferência de recebimento.</p>
@@ -219,32 +230,68 @@ export function DanfeDoc({ nota: n }: { nota: Nota }) {
 }
 
 /** Tela cheia com a DANFE e o botão de imprimir. */
+/** Todas as informações do XML, grupo por grupo, com o nome de cada campo em português. */
+function Grupo({ e, nivel }: { e: Element; nivel: number }) {
+  const els = [...e.children], attrs = [...e.attributes].filter(a => !a.name.startsWith('xmlns'))
+  const folhas = els.filter(c => c.children.length === 0), grupos = els.filter(c => c.children.length > 0)
+  const nome = rotulo(e.localName)
+  const titulo = e.localName === 'det' ? `Item ${e.getAttribute('nItem') ?? ''} · ${[...e.getElementsByTagNameNS('*', 'xProd')][0]?.textContent ?? ''}`
+    : e.localName === 'dup' ? `Duplicata ${[...e.children].find(c => c.localName === 'nDup')?.textContent ?? ''}` : nome
+  return (
+    <details className={`nfe-grupo n${Math.min(nivel, 4)}`} open>
+      <summary>{titulo}{titulo.toLowerCase() !== e.localName.toLowerCase() && <small>{e.localName}</small>}</summary>
+      {(attrs.length > 0 || folhas.length > 0) && (
+        <dl className="nfe-campos">
+          {attrs.map(a => <div key={`@${a.name}`}><dt>{rotulo(a.name)}{rotulo(a.name) !== a.name && <small>{a.name}</small>}</dt><dd>{valorLegivel(a.name, a.value)}</dd></div>)}
+          {folhas.map((c, k) => <div key={k}><dt>{rotulo(c.localName)}{rotulo(c.localName).toLowerCase() !== c.localName.toLowerCase() && <small>{c.localName}</small>}</dt><dd>{valorLegivel(c.localName, (c.textContent ?? '').trim())}</dd></div>)}
+        </dl>
+      )}
+      {grupos.map((c, k) => <Grupo key={k} e={c} nivel={nivel + 1} />)}
+    </details>
+  )
+}
+function XmlCompleto({ doc }: { doc: Document }) {
+  return (
+    <section className="nfe-completo">
+      <h2>Todas as informações do XML</h2>
+      <p className="muted">Cada grupo e campo da NF-e como veio no arquivo, com o nome em português e a sigla do leiaute ao lado.</p>
+      <Grupo e={doc.documentElement} nivel={0} />
+    </section>
+  )
+}
+
+/** Tela cheia com a DANFE e o botão de imprimir. */
 export default function DanfeModal({ notaId, fechar }: { notaId: number; fechar: () => void }) {
-  const { data, error, loading, reload } = useApi<{ id: number; nota: Nota; completa: boolean }>(`dash/recebimento-nota?id=${notaId}`)
+  const { data, error, loading, reload } = useApi<{ id: number; nota: Nota; completa: boolean; xml?: string | null; coluna_xml?: boolean }>(`dash/recebimento-nota?id=${notaId}`)
+  const doc = useMemo(() => data?.xml ? abrirXml(data.xml) : null, [data?.xml])
+  const nota: Nota | null = useMemo(() => { if (!data) return null; if (doc) { try { return notaDoXml(doc) as Nota } catch { return data.nota } } return data.nota }, [data, doc])
   const fecharRef = useRef(fechar); fecharRef.current = fechar
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') fecharRef.current() }
     window.addEventListener('keydown', esc); document.body.classList.add('danfe-aberta')
-    return () => { window.removeEventListener('keydown', esc); document.body.classList.remove('danfe-aberta', 'imprimindo-danfe') }
+    return () => { window.removeEventListener('keydown', esc); document.body.classList.remove('danfe-aberta', 'imprimindo-danfe', 'danfe-so') }
   }, [])
-  const imprimir = () => {
-    document.body.classList.add('imprimindo-danfe')
-    const fim = () => { document.body.classList.remove('imprimindo-danfe'); window.removeEventListener('afterprint', fim) }
+  const imprimir = (tudo: boolean) => {
+    document.body.classList.add('imprimindo-danfe'); document.body.classList.toggle('danfe-so', !tudo)
+    const fim = () => { document.body.classList.remove('imprimindo-danfe', 'danfe-so'); window.removeEventListener('afterprint', fim) }
     window.addEventListener('afterprint', fim)
     window.print()
   }
   return createPortal(
-    <div className="danfe-modal" role="dialog" aria-modal="true" aria-label={data ? `Nota fiscal ${data.nota.numero}` : 'Nota fiscal'}>
+    <div className="danfe-modal" role="dialog" aria-modal="true" aria-label={nota ? `Nota fiscal ${nota.numero}` : 'Nota fiscal'}>
       <div className="danfe-barra">
-        <b>{data ? `NF ${data.nota.numero}${data.nota.serie ? `-${data.nota.serie}` : ''} · ${data.nota.emit.nome ?? ''}` : 'Nota fiscal'}</b>
+        <b>{nota ? `NF ${nota.numero}${nota.serie ? `-${nota.serie}` : ''} · ${nota.emit.nome ?? ''}` : 'Nota fiscal'}</b>
         <div>
-          <button type="button" className="btn small" onClick={imprimir} disabled={!data}><Printer size={15} aria-hidden />Imprimir</button>
+          <button type="button" className="btn small" onClick={() => imprimir(false)} disabled={!nota}><Printer size={15} aria-hidden />Imprimir DANFE</button>
+          {doc && <button type="button" className="btn secondary small" onClick={() => imprimir(true)}><Printer size={15} aria-hidden />Imprimir com todas as informações</button>}
           <button type="button" className="btn secondary small" onClick={fechar}><X size={15} aria-hidden />Fechar</button>
         </div>
       </div>
-      {data && !data.completa && <div className="notice danfe-aviso">Esta nota foi importada antes da visualização completa: endereços, transporte, duplicatas e impostos por item ficam em branco. Para preencher, use “Incluir XML” nesta conferência e envie o mesmo XML de novo.</div>}
+      {data && !doc && <div className="notice danfe-aviso">{data.coluna_xml === false
+        ? 'Para mostrar todas as informações do XML, rode no Supabase o SQL 20261226000000_rec_nota_xml.sql e depois envie o XML desta nota de novo em “Incluir XML”. Por enquanto aparecem os campos principais.'
+        : 'Esta nota foi importada antes de o sistema guardar o XML completo. Para ver todas as informações, use “Incluir XML” nesta conferência e envie o mesmo XML de novo. Por enquanto aparecem os campos principais.'}</div>}
       <div className="danfe-folha">
-        {loading && !data ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} /> : data ? <DanfeDoc nota={data.nota} /> : null}
+        {loading && !data ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} /> : nota ? <><DanfeDoc nota={nota} />{doc && <XmlCompleto doc={doc} />}</> : null}
       </div>
     </div>,
     document.body,

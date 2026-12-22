@@ -218,6 +218,16 @@ function tituloDe(titulo: string, notas: { numero: string | null; emit_nome: str
 // ---------------------------------------------------------------------------------------------------------------
 // Ações
 
+// O XML original fica guardado (coluna xml, SQL 20261226000000_rec_nota_xml.sql) para a nota ser vista com todas as
+// informações. Sem a coluna, grava como antes e a visualização usa os campos já lidos.
+const semColunaXml = (e: unknown) => /\bxml\b/.test(e instanceof Error ? e.message : String(e))
+async function comXml(gravar: (r: Record<string, unknown>) => Promise<unknown>, r: Record<string, unknown>, xml: string) {
+  try { await gravar({ ...r, xml }) } catch (e) { if (!semColunaXml(e)) throw e; await gravar(r) }
+}
+async function comXmlLote(gravar: (r: Record<string, unknown>[]) => Promise<unknown>, rows: Record<string, unknown>[]) {
+  try { await gravar(rows) } catch (e) { if (!semColunaXml(e)) throw e; await gravar(rows.map(({ xml: _x, ...r }) => r)) }
+}
+
 export async function novoRecebimento(db: Supabase, b: Record<string, unknown>, quem: string | null) {
   const xmls = b.xmls
   if (!Array.isArray(xmls) || !xmls.length || xmls.length > 10 || !xmls.every(x => typeof x === 'string' && x.length < 3_000_000)) throw new DashError('Envie de 1 a 10 arquivos XML de NF-e.')
@@ -231,7 +241,8 @@ export async function novoRecebimento(db: Supabase, b: Record<string, unknown>, 
   const novas = notas.filter((x, i) => notas.findIndex(y => y.chave === x.chave) === i && !ja.some(j => j.chave === x.chave))
   // A mesma nota enviada de novo na mesma conferência: atualiza os dados lidos do XML (traz os campos da DANFE).
   const repetidas = notas.filter(x => ja.some(j => j.chave === x.chave))
-  for (const x of repetidas) await db.update('rec_nota', `chave=eq.${x.chave}&auditoria_id=eq.${audId}`, { dados: x })
+  const xmlDe = new Map(notas.map((x, i) => [x.chave, (xmls as string[])[i]]))
+  for (const x of repetidas) await comXml(r => db.update('rec_nota', `chave=eq.${x.chave}&auditoria_id=eq.${audId}`, r), { dados: x }, xmlDe.get(x.chave)!)
   if (!novas.length) return { ok: true, id: audId, adicionadas: 0, atualizadas: repetidas.length }
   if (audId === null) {
     const fat = novas.filter(x => !x.bonificacao), base = fat.length ? fat : novas
@@ -243,10 +254,10 @@ export async function novoRecebimento(db: Supabase, b: Record<string, unknown>, 
     if (!a) throw new DashError('Conferência não encontrada.')
     if (a.status === 'fechada') throw new DashError('Esta conferência está fechada. Reabra para incluir notas.')
   }
-  await db.insert('rec_nota', novas.map(x => ({
+  await comXmlLote(rows => db.insert('rec_nota', rows), novas.map(x => ({
     auditoria_id: audId, chave: x.chave, numero: x.numero, serie: x.serie, emissao: x.emissao, natureza: x.natureza.slice(0, 200),
     emit_cnpj: x.emit.cnpj, emit_nome: x.emit.nome, dest_cnpj: x.dest.cnpj, dest_nome: x.dest.nome, valor_total: x.total.vnf,
-    bonificacao: x.bonificacao, dados: x, enviado_por: quem?.slice(0, 120) ?? null,
+    bonificacao: x.bonificacao, dados: x, enviado_por: quem?.slice(0, 120) ?? null, xml: xmlDe.get(x.chave)!,
   })))
   await db.update('rec_auditoria', `id=eq.${audId}`, { atualizado_em: new Date().toISOString() })
   return { ok: true, id: audId, adicionadas: novas.length }
@@ -817,7 +828,9 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
 export async function notaRecebimento(db: Supabase, qs: URLSearchParams) {
   const id = Number(qs.get('id'))
   if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"id" inválido.')
-  const [row] = await db.select<NotaRow>('rec_nota', `id=eq.${id}&select=id,auditoria_id,dados,enviado_por,enviado_em`).catch(e => { throw faltaTabela(e) })
+  const sel = (xml: boolean) => db.select<NotaRow & { xml?: string | null }>('rec_nota', `id=eq.${id}&select=id,auditoria_id,dados,enviado_por,enviado_em${xml ? ',xml' : ''}`)
+  let coluna = true
+  const [row] = await sel(true).catch(e => { if (!semColunaXml(e)) throw faltaTabela(e); coluna = false; return sel(false) })
   if (!row) throw new DashError('Nota não encontrada.')
-  return { id: row.id, auditoria_id: row.auditoria_id, nota: row.dados, completa: !!row.dados.danfe }
+  return { id: row.id, auditoria_id: row.auditoria_id, nota: row.dados, completa: !!row.dados.danfe, xml: row.xml ?? null, coluna_xml: coluna }
 }

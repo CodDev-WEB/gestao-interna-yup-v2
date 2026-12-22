@@ -2126,3 +2126,33 @@ body.danfe-aberta { overflow: hidden; }
 .rec-preco-antes { color: var(--ink-2); font-size: 13px; }
 .rec-hist summary { cursor: pointer; font-size: 12px; color: var(--turquoise-ink); }
 .rec-hist small { display: block; }
+/* Todas as informações do XML */
+.nfe-completo { width: 210mm; max-width: 100%; margin: 16px auto 0; box-sizing: border-box; padding: 18px 20px; background: #fff; color: #111; border-radius: 4px; box-shadow: 0 4px 24px rgba(0,0,0,.35); font-size: 13px; }
+.nfe-completo h2 { margin: 0 0 2px; font-size: 17px; }
+.nfe-completo > p { margin: 0 0 10px; font-size: 12px; }
+.nfe-grupo { border: 1px solid #c9d1d4; border-radius: 6px; margin: 6px 0; padding: 0 10px 6px; break-inside: auto; }
+.nfe-grupo > summary { cursor: pointer; padding: 6px 0; font-weight: 700; font-size: 13px; }
+.nfe-grupo > summary small, .nfe-campos dt small { font-weight: 400; color: #6b7478; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; margin-left: 4px; }
+.nfe-grupo.n0 { border: 0; padding: 0; }
+.nfe-grupo.n0 > summary { display: none; }
+.nfe-grupo.n1 > summary { font-size: 14px; color: var(--turquoise-ink); }
+.nfe-campos { margin: 0 0 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 14px; }
+.nfe-campos > div { padding: 3px 0; border-bottom: 1px dotted #d6dcde; min-width: 0; break-inside: avoid; }
+.nfe-campos dt { font-size: 11px; color: #4b5458; }
+.nfe-campos dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media print {
+  body.imprimindo-danfe .nfe-completo { width: 100%; box-shadow: none; padding: 0; margin: 0; break-before: page; font-size: 10px; }
+  body.imprimindo-danfe.danfe-so .nfe-completo { display: none; }
+  body.imprimindo-danfe .nfe-grupo > summary { list-style: none; }
+  body.imprimindo-danfe .nfe-grupo > summary::-webkit-details-marker { display: none; }
+}
+@media print {
+  body.imprimindo-danfe .nfe-completo { font-size: 8.5px; }
+  body.imprimindo-danfe .nfe-completo h2 { font-size: 12px; }
+  body.imprimindo-danfe .nfe-grupo { padding: 0 6px 3px; margin: 3px 0; border-radius: 3px; }
+  body.imprimindo-danfe .nfe-grupo > summary { padding: 3px 0; font-size: 9.5px; }
+  body.imprimindo-danfe .nfe-campos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 8px; }
+  body.imprimindo-danfe .nfe-campos > div { padding: 1px 0; }
+  body.imprimindo-danfe .nfe-campos dt { font-size: 7px; }
+  body.imprimindo-danfe .nfe-campos dt small, body.imprimindo-danfe .nfe-grupo > summary small { font-size: 6.5px; }
+}
