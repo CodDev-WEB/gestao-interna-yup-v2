@@ -175,18 +175,22 @@ export async function cfBipe(db: Supabase, codigo: string) {
   const c = codigo.trim()
   if (!/^\d{1,14}$/.test(c)) throw new CfErro('Código inválido.')
   const filtro = `or=(codigobarras.in.(${variantesCodigo(c).join(',')})${c.length <= 9 ? `,_idmercadoriavariacao.eq.${c}` : ''})`
-  const vars = await db.select<{ _idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null }>('erp_mercadoria_variacao',
-    `select=_idmercadoriavariacao,descricao,codigobarras&sync_deleted_at=is.null&${filtro}&limit=10`)
+  const vars = await db.select<{ _idmercadoriavariacao: number; idmercadoria: number | null; descricao: string | null; codigobarras: string | null }>('erp_mercadoria_variacao',
+    `select=_idmercadoriavariacao,idmercadoria,descricao,codigobarras&sync_deleted_at=is.null&${filtro}&limit=10`)
   if (!vars.length) return { produtos: [], conferencias: [] }
   const ids = vars.map(v => Number(v._idmercadoriavariacao))
-  const [saldos, abertas] = await Promise.all([
+  // O nome do produto fica no cadastro da mercadoria; a variação (que tem o código de barras) vem sem descrição.
+  const mercs = [...new Set(vars.map(v => Number(v.idmercadoria)).filter(n => Number.isSafeInteger(n) && n > 0))]
+  const [saldos, abertas, nomes] = await Promise.all([
     db.select<{ _idmercadoriavariacao: number; qtdsaldo: number }>('erp_mercadoria_estoque', `select=_idmercadoriavariacao,qtdsaldo&_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${ids.join(',')})`),
     db_(db.select<{ conferencia_id: number; titulo: string; status: string; idmercadoriavariacao: number; qtd_fisica: number | null }>('cf_item_v',
       `select=conferencia_id,titulo,status,idmercadoriavariacao,qtd_fisica&status=in.(nao_iniciada,em_andamento)&idmercadoriavariacao=in.(${ids.join(',')})&order=conferencia_id.desc&limit=20`)),
+    mercs.length ? db.select<{ _idmercadoria: number; descricao: string | null }>('erp_mercadoria', `select=_idmercadoria,descricao&_idmercadoria=in.(${mercs.join(',')})`) : Promise.resolve([]),
   ])
+  const nome = new Map(nomes.map(m => [Number(m._idmercadoria), m.descricao]))
   const saldo = new Map(saldos.map(x => [Number(x._idmercadoriavariacao), num(x.qtdsaldo)]))
   return {
-    produtos: vars.map(v => ({ idmercadoriavariacao: Number(v._idmercadoriavariacao), descricao: v.descricao, codigobarras: v.codigobarras, estoque_atual: saldo.get(Number(v._idmercadoriavariacao)) ?? null })),
+    produtos: vars.map(v => ({ idmercadoriavariacao: Number(v._idmercadoriavariacao), descricao: (v.descricao?.trim() || nome.get(Number(v.idmercadoria))?.trim()) ?? null, codigobarras: v.codigobarras, estoque_atual: saldo.get(Number(v._idmercadoriavariacao)) ?? null })),
     conferencias: abertas.map(a => ({ id: Number(a.conferencia_id), titulo: a.titulo, status: a.status, idmercadoriavariacao: Number(a.idmercadoriavariacao), contado: a.qtd_fisica !== null })),
   }
 }
