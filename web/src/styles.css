@@ -2711,3 +2711,12 @@ th button.cf-th { white-space: nowrap; }
 @media (max-width: 760px) { .cf-duas { grid-template-columns: 1fr; } }
 .cf-duas > *, .cf-painel > * { min-width: 0; }
 .cf-cod small.cf-sub { white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; }
+.cf-leitor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--turquoise-soft); }
+.cf-leitor-tit { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--turquoise-ink); }
+.cf-leitor .tabs { margin-left: auto; }
+.cf-lido { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--panel); border: 2px solid var(--turquoise); }
+.cf-lido-erro { border-color: var(--critical); }
+.cf-lido-txt { flex: 1; min-width: 0; }
+.cf-lido-num { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); min-width: 64px; text-align: right; }
+.cf-tabela tbody tr.cf-tr-lido td { background: var(--turquoise-soft); }
+@media (max-width: 760px) { .cf-leitor .tabs { margin-left: 0; } }

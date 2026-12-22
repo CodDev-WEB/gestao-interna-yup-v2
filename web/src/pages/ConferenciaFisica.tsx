@@ -6,10 +6,11 @@
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import { ArrowLeft, Camera, CheckCircle2, ClipboardList, Lock, Plus, Printer, Scale, Search, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowLeft, Camera, Minus, Usb, CheckCircle2, ClipboardList, Lock, Plus, Printer, Scale, Search, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, useApi } from '../api'
 import { SUBABAS_CF } from '../nav'
+import { bipe, useLeitorUsb } from '../leitorUsb'
 import { brl, dec, int, pct } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam, useParamsSet } from '../ui'
 
@@ -329,6 +330,13 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
   const [camera, setCamera] = useState(false), [aviso, setAviso] = useState<string | null>(null)
   const [movs, setMovs] = useState<Item | null>(null)
   const refs = useRef(new Map<number, HTMLInputElement>())
+  // Leitor USB: "ir" leva o cursor à quantidade do produto; "somar" conta 1 unidade a cada bipe e salva sozinho.
+  const [modo, setModoSt] = useState<'ir' | 'somar'>(() => (localStorage.getItem('cf.modoLeitor') === 'somar' ? 'somar' : 'ir'))
+  const setModo = (m: 'ir' | 'somar') => { setModoSt(m); localStorage.setItem('cf.modoLeitor', m) }
+  const [lido, setLido] = useState<{ id: number; descricao: string; total: number; estado: 'salvando' | 'salvo' | 'erro'; erro?: string } | null>(null)
+  const somados = useRef(new Map<number, number>())
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+  useEffect(() => () => { timers.current.forEach(t => clearTimeout(t)) }, [])
   const opcoes = useMemo(() => ({
     forn: [...new Set(itens.map(i => i.fornecedor).filter((x): x is string => !!x))].sort(),
     nota: [...new Set(itens.map(i => i.nota).filter((x): x is string => !!x))].sort(),
@@ -350,6 +358,42 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
     setAviso(null); setSit(''); setBusca(''); setForn(''); setNota(''); setGrupo('')
     setTimeout(() => { const el = refs.current.get(it.id); el?.scrollIntoView({ block: 'center' }); el?.focus(); el?.select() }, 60)
   }
+  function achar(c: string) {
+    return itens.find(i => i.codigobarras === c) ?? itens.find(i => String(i.idmercadoriavariacao) === c)
+  }
+  function somar(it: Item, delta: number) {
+    const base = somados.current.get(it.id) ?? it.qtd_fisica ?? 0
+    const total = Math.max(0, Math.round((base + delta) * 1000) / 1000)
+    somados.current.set(it.id, total)
+    setLido({ id: it.id, descricao: it.descricao ?? String(it.idmercadoriavariacao), total, estado: 'salvando' })
+    const t = timers.current.get(it.id); if (t) clearTimeout(t)
+    timers.current.set(it.id, setTimeout(async () => {
+      timers.current.delete(it.id)
+      try {
+        await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: it.id, qtd: total }) })
+        setLido(l => l && l.id === it.id && l.total === total ? { ...l, estado: 'salvo' } : l)
+        recarregar()
+      } catch (e) {
+        somados.current.delete(it.id); bipe(false)
+        setLido(l => l && l.id === it.id ? { ...l, estado: 'erro', erro: e instanceof Error ? e.message : String(e) } : l)
+      }
+    }, 700))
+  }
+  function leitura(codigo: string) {
+    const c = codigo.trim(); if (!c) return
+    if (camera) return
+    const it = achar(c)
+    if (!it) { bipe(false); setAviso(`O código ${c} não está nesta conferência.`); return }
+    if (modo === 'somar') {
+      if (fechada) { bipe(false); setAviso('Conferência finalizada: para corrigir, use “Corrigir” na linha do produto.'); return }
+      bipe(true); setAviso(null); somar(it, 1)
+      setTimeout(() => document.getElementById(`cf-linha-${it.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 30)
+      return
+    }
+    bipe(true); irPara(c)
+  }
+  useLeitorUsb(leitura, !movs)
+
   function proximo(id: number) {
     const ordem = visiveis.filter(i => i.qtd_fisica === null && i.id !== id)
     const idx = visiveis.findIndex(i => i.id === id)
@@ -362,9 +406,25 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
       <div className="cf-filtros" data-exportar="nao">
         <form className="cf-busca" onSubmit={e => { e.preventDefault(); if (/^\d{4,14}$/.test(busca.trim())) irPara(busca) }}>
           <Search size={16} aria-hidden />
-          <input className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Produto, código interno ou código de barras (leitor: bipe e Enter)" aria-label="Pesquisar produto" autoFocus={!fechada} />
+          <input className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar produto por nome, código interno ou código de barras" aria-label="Pesquisar produto" autoFocus={!fechada} />
         </form>
         {!fechada && <button type="button" className="btn secondary" onClick={() => setCamera(true)}><Camera size={16} aria-hidden /> Ler pela câmera</button>}
+      </div>
+      <div className="cf-leitor" data-exportar="nao">
+        <span className="cf-leitor-tit"><Usb size={16} aria-hidden /> Leitor USB pronto</span>
+        <span className="cf-sub">Pode bipar a qualquer momento, sem clicar em nada.</span>
+        {!fechada && <Tabs label="O que o bipe faz" value={modo} onChange={v => setModo(v as 'ir' | 'somar')}
+          options={[{ id: 'ir', label: 'Bipe leva à quantidade' }, { id: 'somar', label: 'Cada bipe soma 1 unidade' }]} />}
+      </div>
+      {lido && modo === 'somar' && (
+        <div className={`cf-lido cf-lido-${lido.estado}`} role="status" aria-live="polite">
+          <div className="cf-lido-txt"><strong>{lido.descricao}</strong>
+            <small className="cf-sub">{lido.estado === 'salvando' ? 'salvando…' : lido.estado === 'salvo' ? 'salvo' : lido.erro}</small></div>
+          <span className="cf-lido-num">{dec(lido.total)}</span>
+          <button type="button" className="btn secondary" aria-label="Tirar 1 unidade" onClick={() => { const it = itens.find(i => i.id === lido.id); if (it) somar(it, -1) }}><Minus size={16} aria-hidden /> 1</button>
+        </div>
+      )}
+      <div className="cf-filtros" data-exportar="nao">
         <Tabs label="Situação do produto" value={sit} onChange={v => setSit(v as FiltroSit)}
           options={[{ id: '', label: 'Todos' }, { id: 'pendente', label: 'Pendentes' }, { id: 'divergencia', label: 'Divergências' }, { id: 'falta', label: 'Faltas' }, { id: 'sobra', label: 'Sobras' }, { id: 'conforme', label: 'Conformes' }]} />
         {opcoes.forn.length > 1 && <select className="input cf-sel" value={forn} onChange={e => setForn(e.target.value)} aria-label="Fornecedor"><option value="">Todos os fornecedores</option>{opcoes.forn.map(x => <option key={x}>{x}</option>)}</select>}
@@ -373,7 +433,7 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
       </div>
       {aviso && <p className="cf-erro" role="alert">{aviso}</p>}
       {camera && <Suspense fallback={null}><LeitorCodigo onLer={c => { setCamera(false); irPara(c) }} onFechar={() => setCamera(false)} /></Suspense>}
-      <p className="hint">{int(visiveis.length)} de {int(itens.length)} produtos.{!fechada && ' Digite a quantidade e tecle Enter para salvar e ir ao próximo pendente. Aceita decimais (ex.: 2,5) e zero.'}</p>
+      <p className="hint">{int(visiveis.length)} de {int(itens.length)} produtos.{!fechada && (modo === 'somar' ? ' Bipe cada unidade: a quantidade física soma sozinha e é salva. Para caixa fechada, digite a quantidade no campo.' : ' Bipe o produto (ou procure), digite a quantidade e tecle Enter para salvar e ir ao próximo pendente. Aceita decimais (ex.: 2,5) e zero.')}</p>
       {visiveis.length === 0 ? <Empty>{sit === 'pendente' ? 'Nenhum produto pendente. Confira as divergências e finalize.' : 'Nenhum produto com esses filtros.'}</Empty> : (
         <div className="table-wrap cards-sm cf-tabela-wrap"><table className="cf-tabela">
           <thead><tr>
@@ -381,13 +441,13 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
             <th className="r">Física</th><th className="r">Esperada</th><th className="r">Diferença</th><th>Situação</th>
           </tr></thead>
           <tbody>{visiveis.map(i => (
-            <tr key={i.id} className={`cf-tr-${i.situacao}`}>
+            <tr key={i.id} id={`cf-linha-${i.id}`} className={`cf-tr-${i.situacao}${lido?.id === i.id && modo === 'somar' ? ' cf-tr-lido' : ''}`}>
               <td data-label="Código / EAN" className="cf-cod">{i.idmercadoriavariacao}<small className="cf-sub">{i.codigobarras ?? 'sem EAN'}</small></td>
               <td data-label="Produto" className="cf-prod"><strong>{i.descricao ?? '—'}</strong><small className="cf-sub">{[i.grupo, i.setor].filter(Boolean).join(' · ')}</small></td>
               <td data-label="Fornecedor">{i.fornecedor ?? '—'}</td>
               <td data-label="Nota e entrada" className="cf-nw">{i.nota ? `NF ${i.nota}` : '—'}<small className="cf-sub">{data(i.data_entrada)}</small></td>
               <td data-label="Recebida" className="r">{qtdTxt(i.qtd_recebida)}</td>
-              <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={() => { recarregar(); proximo(i.id) }} /></td>
+              <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={() => { somados.current.delete(i.id); recarregar(); proximo(i.id) }} /></td>
               <td data-label="Esperada" className="r">
                 {i.qtd_fisica === null ? <span className="cf-sub">após contar</span> : (
                   <button type="button" className="link" onClick={() => setMovs(i)} title="Ver como foi calculada">{qtdTxt(i.qtd_esperada)}</button>)}
@@ -408,14 +468,15 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
 function CampoFisico({ item, fechada, refFn, onSalvo }: { item: Item; fechada: boolean; refFn: (el: HTMLInputElement | null) => void; onSalvo: () => void }) {
   const inicial = item.qtd_fisica === null ? '' : String(item.qtd_fisica).replace('.', ',')
   const [v, setV] = useState(inicial), [estado, setEstado] = useState<'' | 'salvando' | 'erro'>(''), [erro, setErro] = useState('')
-  useEffect(() => { setV(inicial) }, [inicial])
+  const enviado = useRef<{ qtd: number | null } | null>(null)
+  useEffect(() => { setV(inicial); enviado.current = null }, [inicial])
   async function salvar(proximo: boolean) {
     const n = lerNumero(v)
     if (n !== null && (Number.isNaN(n) || n < 0)) { setEstado('erro'); setErro('Use um número igual ou maior que zero.'); return }
-    if ((n ?? null) === item.qtd_fisica) { if (proximo) onSalvo(); return }
-    setEstado('salvando'); setErro('')
+    if ((n ?? null) === item.qtd_fisica || (enviado.current && enviado.current.qtd === n)) { if (proximo) onSalvo(); return }
+    setEstado('salvando'); setErro(''); enviado.current = { qtd: n }
     try { await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: item.id, qtd: n }) }); setEstado(''); onSalvo() }
-    catch (e) { setEstado('erro'); setErro(e instanceof Error ? e.message : String(e)) }
+    catch (e) { enviado.current = null; setEstado('erro'); setErro(e instanceof Error ? e.message : String(e)) }
   }
   async function corrigir() {
     const novo = prompt(`Corrigir a quantidade física de ${item.descricao ?? item.idmercadoriavariacao} (atual: ${qtdTxt(item.qtd_fisica)}):`, inicial)
