@@ -2013,3 +2013,43 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
   .pvs-trunc { max-width: none; white-space: normal; }
 }
 .pvs-tabela td[data-label='Paciente'] span { white-space: nowrap; }
+/* Estoque: seleção para análise antes de receitar */
+.pvs-estoque { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+.pvs-sel { flex: none; display: grid; place-items: center; width: 32px; align-self: center; cursor: pointer; }
+.pvs-sel input { width: 20px; height: 20px; accent-color: var(--turquoise-ink); cursor: pointer; }
+.pv-prod.pvs-marcado { border-color: var(--turquoise-ink); background: #f2fafb; }
+.pvs .pv-prod { align-items: center; }
+.pvs .pv-prod-info { flex: 1; min-width: 0; }
+.pvs-analise { position: sticky; top: 92px; max-height: calc(100vh - 116px); grid-template-rows: auto minmax(0, 1fr); padding: 0; overflow: hidden; }
+.pvs-analise-cab { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--line); background: #f7f9fa; font: inherit; font-size: 15px; color: var(--ink); cursor: default; text-align: left; }
+.pvs-analise-cab > span { display: inline-flex; align-items: center; gap: 8px; }
+.pvs-analise-cab .pv-badge { background: var(--turquoise-ink); color: #fff; }
+.pvs-analise-abrir { display: none; color: var(--turquoise-ink); font-weight: 700; }
+.pvs-analise-corpo { overflow-y: auto; padding: 12px 16px 16px; display: grid; gap: 12px; align-content: start; }
+.pvs-analise-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pvs-analise-lista li { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.pvs-analise-info { min-width: 0; display: grid; gap: 3px; }
+.pvs-analise-info b { font-size: 13px; line-height: 1.3; }
+.pvs-analise-info small { color: var(--muted); font-size: 12px; }
+.pvs-analise-info .pv-prod-tags { gap: 4px; }
+.pvs-analise-acoes { display: grid; justify-items: end; gap: 6px; flex: none; }
+.pvs-analise-tirar { width: 30px; height: 30px; color: var(--muted); order: -1; }
+.pvs-analise-tirar:hover { background: var(--line); color: var(--ink); }
+.pvs-analise-ok { display: inline-flex; align-items: center; gap: 3px; color: var(--good); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.pvs-analise-rodape { display: grid; gap: 8px; justify-items: center; padding-top: 4px; border-top: 1px solid var(--line); }
+.pvs-analise-rodape .pvs-btn { width: 100%; margin-top: 8px; }
+@media (max-width: 1100px) { .pvs-estoque { grid-template-columns: minmax(0, 1fr) 290px; } }
+@media (max-width: 900px) {
+  .pvs-estoque { grid-template-columns: 1fr; padding-bottom: 60px; }
+  .pvs-analise { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 5; max-height: 62vh; box-shadow: 0 -6px 24px rgba(0,0,0,.15); }
+  .pvs-analise.vazio { display: none; }
+  .pvs-analise-cab { cursor: pointer; border-bottom: 0; }
+  .pvs-analise-abrir { display: inline; }
+  .pvs-analise:not(.aberto) .pvs-analise-corpo { display: none; }
+  .pvs-analise.aberto .pvs-analise-cab { border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 560px) {
+  .pvs .pv-prod { display: grid; grid-template-columns: 32px minmax(0, 1fr); flex-direction: row; align-items: start; gap: 4px 8px; }
+  .pvs .pv-prod .pvs-sel { align-self: start; padding-top: 2px; }
+  .pvs .pv-prod > .pv-acao { grid-column: 2; justify-self: stretch; }
+}

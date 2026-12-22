@@ -2,7 +2,7 @@
 // Catálogo com a disponibilidade da loja (sem custo), receita montada só com o que há em estoque e
 // histórico das receitas emitidas (reimprimir, repetir ou cancelar enquanto a loja não separou).
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Boxes, ClipboardList, FilePlus2, Home, LoaderCircle, LogOut, Minus, PawPrint, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Boxes, Check, ClipboardList, FilePlus2, Home, LoaderCircle, LogOut, Minus, PawPrint, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
 import logo from '../assets/logo-yup.png'
 import { DURACOES, INDICACAO_VAZIA, INTERVALOS, montarPosologia, totalTratamento, UNIDADES, VIAS, type Indicacao } from './posologia'
 import { DISP, dataHora, telefone, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
@@ -100,6 +100,10 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   const [pagina, setPagina] = useState<Pagina>(soEstoque ? 'estoque' : 'inicio')
   const [rasc, setRasc] = useState<Rascunho>(() => { try { return { ...VAZIO, ...JSON.parse(lerLocal(chaveRasc) ?? '{}') } } catch { return VAZIO } })
   useEffect(() => { gravarLocal(chaveRasc, JSON.stringify(rasc)) }, [rasc, chaveRasc])
+  // Produtos separados no estoque para analisar antes de levar à receita.
+  const chaveSel = `${CHAVE}.analise.${eu.medico.id}`
+  const [sel, setSel] = useState<Prod[]>(() => { try { const v = JSON.parse(lerLocal(chaveSel) ?? '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })
+  useEffect(() => { gravarLocal(chaveSel, JSON.stringify(sel)) }, [sel, chaveSel])
   const [ver, setVer] = useState<Receita | null>(null), [fichaId, setFichaId] = useState<number | null>(null), [buscaPac, setBuscaPac] = useState('')
   const pedir = useCallback(async <T,>(rota: string, corpo?: object) => {
     try { return await chamar<T>(rota, token, corpo) } catch (e) { if (e instanceof Expirou) sair(e.message); throw e }
@@ -132,7 +136,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   else if (pagina === 'nova') conteudo = <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} adicionar={adicionar} naReceita={naReceita} irCatalogo={() => ir('estoque')} emitida={r => { setRasc(VAZIO); setVer(r) }} />
   else if (pagina === 'receitas') conteudo = <Emitidas pedir={pedir} abrir={setVer} repetir={repetir} />
   else if (pagina === 'pacientes') conteudo = <Pacientes pedir={pedir} abrir={setFichaId} busca={buscaPac} setBusca={setBuscaPac} />
-  else conteudo = <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => ir('nova')} soVer={soEstoque} />
+  else conteudo = <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => ir('nova')} soVer={soEstoque} sel={sel} setSel={setSel} />
 
   return (
     <div className="pvs">
@@ -143,6 +147,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
             <button key={x.id} aria-current={!ver && !fichaId && pagina === x.id ? 'page' : undefined} onClick={() => ir(x.id)}>
               <x.icon size={19} aria-hidden /><span>{x.label}</span>
               {x.id === 'nova' && rasc.itens.length > 0 && <span className="pv-badge">{rasc.itens.length}</span>}
+              {x.id === 'estoque' && sel.length > 0 && <span className="pv-badge" title="Produtos em análise">{sel.length}</span>}
             </button>
           ))}
         </nav>
@@ -316,11 +321,11 @@ function Disponibilidade({ p, config }: { p: { disponibilidade: Disp; estoque: n
   return <span className={`pill ${d.tom}`}>{d.label}{config.mostrar_qtd && p.estoque !== null && p.disponibilidade !== 'falta' ? ` · ${p.estoque} un.` : ''}</span>
 }
 
-function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean }) {
+function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, setSel }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean; sel: Prod[]; setSel: React.Dispatch<React.SetStateAction<Prod[]>> }) {
   const [busca, setBusca] = useState(''), [setor, setSetor] = useState(''), [soDisp, setSoDisp] = useState(false)
   const [rows, setRows] = useState<Prod[]>([]), [total, setTotal] = useState(0), [carregando, setCarregando] = useState(false), [erro, setErro] = useState<string | null>(null)
   const [alt, setAlt] = useState<{ id: number; grupo?: string | null; rows: Prod[] } | null>(null)
-  const seq = useRef(0)
+  const seq = useRef(0), [aberto, setAberto] = useState(false)
   const carregar = useCallback(async (offset: number) => {
     const n = ++seq.current
     setCarregando(true); setErro(null)
@@ -337,8 +342,15 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { c
     setAlt({ id: p.idmercadoriavariacao, rows: [] })
     try { const r = await pedir<{ grupo?: string | null; rows: Prod[] }>(`alternativas?id=${p.idmercadoriavariacao}`); setAlt({ id: p.idmercadoriavariacao, grupo: r.grupo, rows: r.rows }) } catch (e) { setErro((e as Error).message); setAlt(null) }
   }
-  const Cartao = ({ p, sub }: { p: Prod; sub?: boolean }) => (
-    <li className={sub ? 'pv-prod pv-alt' : 'pv-prod'}>
+  const selIds = new Set(sel.map(x => x.idmercadoriavariacao))
+  const alternar = (p: Prod) => setSel(v => v.some(x => x.idmercadoriavariacao === p.idmercadoriavariacao) ? v.filter(x => x.idmercadoriavariacao !== p.idmercadoriavariacao) : [...v, p])
+  const Cartao = ({ p, sub }: { p: Prod; sub?: boolean }) => {
+    const marcado = selIds.has(p.idmercadoriavariacao)
+    return (
+    <li className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}`}>
+      <label className="pvs-sel" title={marcado ? 'Tirar da análise' : 'Selecionar para analisar'}>
+        <input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} />
+      </label>
       <div className="pv-prod-info">
         <b>{p.descricao}</b>
         <small>{[p.grupo, p.codigobarras].filter(Boolean).join(' · ')}</small>
@@ -353,10 +365,13 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { c
         : soVer ? null
         : naReceita.has(p.idmercadoriavariacao)
           ? <button className="pv-acao feito" onClick={irReceita}>Na receita</button>
-          : <button className="pv-acao" onClick={() => adicionar(p)}><Plus size={16} aria-hidden />Receitar</button>}
+          : <button className={marcado ? 'pv-acao' : 'pv-acao secundaria'} onClick={() => alternar(p)} aria-pressed={marcado}>{marcado ? <><Check size={16} aria-hidden />Selecionado</> : <><Plus size={16} aria-hidden />Selecionar</>}</button>}
     </li>
-  )
+    )
+  }
+  const enviaveis = sel.filter(p => p.disponibilidade !== 'falta' && !naReceita.has(p.idmercadoriavariacao))
   return (
+    <div className="pvs-estoque">
     <section className="pvs-painel pv-catalogo">
       <div className="vp-input-icone pv-busca">
         <Search size={18} aria-hidden />
@@ -385,6 +400,49 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer }: { c
       </ul>
       {rows.length < total && <button className="vp-link" onClick={() => void carregar(rows.length)} disabled={carregando}>{carregando ? 'Carregando…' : 'Mostrar mais'}</button>}
     </section>
+    <aside className={`pvs-painel pvs-analise${aberto ? ' aberto' : ''}${sel.length ? '' : ' vazio'}`} aria-label="Produtos em análise">
+      <button type="button" className="pvs-analise-cab" onClick={() => setAberto(a => !a)} aria-expanded={aberto}>
+        <span><b>Em análise</b>{sel.length > 0 && <span className="pv-badge">{sel.length}</span>}</span>
+        {sel.length > 0 && <small className="pvs-analise-abrir">{aberto ? 'Fechar' : 'Ver'}</small>}
+      </button>
+      <div className="pvs-analise-corpo">
+        {!sel.length ? <p className="vp-hint">Marque os produtos que quer comparar. Eles ficam aqui até você decidir{soVer ? '.' : ' o que vai para a receita.'}</p> : (
+          <>
+            <ul className="pvs-analise-lista">
+              {sel.map(p => {
+                const na = naReceita.has(p.idmercadoriavariacao)
+                return (
+                  <li key={p.idmercadoriavariacao}>
+                    <div className="pvs-analise-info">
+                      <b>{p.descricao}</b>
+                      <small>{[p.grupo, p.codigobarras].filter(Boolean).join(' · ')}</small>
+                      <div className="pv-prod-tags">
+                        <Disponibilidade p={p} config={config} />
+                        {p.controlado && <span className="pill neutral">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span>}
+                        {config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}
+                      </div>
+                    </div>
+                    <div className="pvs-analise-acoes">
+                      {!soVer && (na ? <span className="pvs-analise-ok"><Check size={14} aria-hidden />Na receita</span>
+                        : p.disponibilidade === 'falta' ? <button type="button" className="vp-link" onClick={() => void alternativas(p)}>Ver alternativas</button>
+                        : <button type="button" className="pvs-btn peq" onClick={() => adicionar(p)}><Plus size={14} aria-hidden />Receitar</button>)}
+                      <button type="button" className="pvs-sair pvs-analise-tirar" onClick={() => alternar(p)} aria-label={`Tirar ${p.descricao} da análise`} title="Tirar da análise"><X size={16} /></button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="pvs-analise-rodape">
+              {!soVer && <button type="button" className="pvs-btn" disabled={!enviaveis.length} onClick={() => { enviaveis.forEach(adicionar); setSel(v => v.filter(p => p.disponibilidade === 'falta')); irReceita() }}>
+                <FilePlus2 size={16} aria-hidden />{enviaveis.length ? `Levar ${enviaveis.length === 1 ? 'o produto' : `os ${enviaveis.length}`} para a receita` : 'Nada para levar à receita'}
+              </button>}
+              <button type="button" className="vp-link" onClick={() => setSel([])}>Limpar seleção</button>
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+    </div>
   )
 }
 
