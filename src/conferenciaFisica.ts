@@ -33,12 +33,16 @@ type Item = {
   qtd_fisica: number | null; contado_em: string | null; contado_por: string | null; qtd_esperada: number | null; saldo_fonte: string | null; saldo_provisorio: boolean
   custo_unitario: number | null; titulo: string; status: string; conferencia_criada_em: string; finalizado_em: string | null
   vendido_qtd?: number | null; vendido_valor?: number | null; devolvido_qtd?: number | null; vendas_qtd_docs?: number | null
+  saldo_antes_entrada?: number | null; deveria_ter?: number | null; outras_mov?: number | null; entrada_anterior_em?: string | null; entrada_anterior_qtd?: number | null
+  saldo_antes_anterior?: number | null; vendido_entre_entradas?: number | null; entradas_12m?: number | null; qtd_entrada_12m?: number | null
   situacao: typeof SITUACOES[number]; diferenca: number | null; valor_diferenca: number | null
 }
 const normaliza = (r: Record<string, unknown>) => ({
   ...r, qtd_recebida: num(r.qtd_recebida), qtd_fisica: num(r.qtd_fisica), qtd_esperada: num(r.qtd_esperada), custo_unitario: num(r.custo_unitario),
   diferenca: num(r.diferenca), valor_diferenca: num(r.valor_diferenca),
   vendido_qtd: num(r.vendido_qtd), vendido_valor: num(r.vendido_valor), devolvido_qtd: num(r.devolvido_qtd), vendas_qtd_docs: num(r.vendas_qtd_docs),
+  saldo_antes_entrada: num(r.saldo_antes_entrada), deveria_ter: num(r.deveria_ter), outras_mov: num(r.outras_mov), entrada_anterior_qtd: num(r.entrada_anterior_qtd),
+  saldo_antes_anterior: num(r.saldo_antes_anterior), vendido_entre_entradas: num(r.vendido_entre_entradas), entradas_12m: num(r.entradas_12m), qtd_entrada_12m: num(r.qtd_entrada_12m),
 }) as Item
 
 /** Opções para criar uma conferência: notas de entrada recentes, fornecedores, grupos e setores. */
@@ -98,18 +102,61 @@ async function completarNomes(db: Supabase, itens: Record<string, unknown>[]) {
 }
 
 /** Uma conferência: recalcula as esperadas (se aberta) e devolve itens, histórico e a última leitura do estoque do ERP. */
-/** Vendido no período de cada item: da data da entrada até a contagem (ou até agora, se ainda não contado).
- *  Fonte: as vendas por item que o sistema já mantém (PV, NFC-e e NF-e de venda emitidas), menos as devoluções de
- *  clientes no mesmo período. Também devolve até quando as vendas estão carregadas. */
-async function comVendas(db: Supabase, itens: Record<string, unknown>[]) {
+/** Análise de entrada e venda de cada item (só leitura do espelho do ERP):
+ *  - saldo antes da entrada mais recente: o "saldo anterior" do movimento de estoque que aquela nota gerou (o que restou
+ *    das entradas anteriores quando a mercadoria chegou);
+ *  - entrada anterior: data, quantidade, saldo antes dela e quanto foi vendido até a entrada mais recente;
+ *  - vendido no período: da entrada mais recente até a contagem (ou até agora), menos devoluções de clientes;
+ *  - deveria ter = saldo antes da entrada + recebido − vendido; outras movimentações = esperada (ERP) − deveria ter
+ *    (ajustes, perdas, transferências, trocas: tudo o que mexeu no estoque e não é compra nem venda). */
+async function comAnalise(db: Supabase, itens: Record<string, unknown>[]) {
   const comEntrada = itens.filter(i => i.data_entrada)
   if (!comEntrada.length) return { itens, vendas_ate: null as string | null }
   const ids = [...new Set(comEntrada.map(i => Number(i.idmercadoriavariacao)))]
-  const desde = comEntrada.map(i => String(i.data_entrada)).sort()[0]
+  const t = (s: string) => Date.parse(s), r3 = (n: number) => Math.round(n * 1000) / 1000
+  const maisRecente = comEntrada.map(i => String(i.data_entrada)).sort().at(-1)!
+  const umAnoAntes = new Date(t(comEntrada.map(i => String(i.data_entrada)).sort()[0]) - 400 * 86400_000).toISOString()
+
+  // Entradas de cada produto (para achar a anterior).
+  type E = { iddocumento: number; idmercadoriavariacao: number; datahora: string; qtdestoque: number }
+  const entradas: E[] = []
+  for (let k = 0; k < ids.length; k += 150) entradas.push(...await db.selectAll<E>('vw_compra_item',
+    `select=iddocumento,idmercadoriavariacao,datahora,qtdestoque&idmercadoriavariacao=in.(${ids.slice(k, k + 150).join(',')})&datahora=gte.${encodeURIComponent(umAnoAntes)}&datahora=lte.${encodeURIComponent(maisRecente)}`).catch(() => [] as E[]))
+  const porProdEnt = new Map<number, Map<number, { doc: number; datahora: string; qtd: number }>>()
+  for (const e of entradas) {
+    const k = Number(e.idmercadoriavariacao), m = porProdEnt.get(k) ?? porProdEnt.set(k, new Map()).get(k)!
+    const x = m.get(Number(e.iddocumento)) ?? { doc: Number(e.iddocumento), datahora: e.datahora, qtd: 0 }
+    x.qtd += Number(e.qtdestoque ?? 0); m.set(Number(e.iddocumento), x)
+  }
+  const anterior = new Map<number, { doc: number; datahora: string; qtd: number; qtd_12m: number; entradas_12m: number }>()
+  for (const i of comEntrada) {
+    const lista = [...(porProdEnt.get(Number(i.idmercadoriavariacao))?.values() ?? [])]
+    const atual = t(String(i.data_entrada)), doc = Number(i.iddocumento_entrada)
+    const antes = lista.filter(e => e.doc !== doc && t(e.datahora) < atual).sort((a, b) => t(b.datahora) - t(a.datahora))
+    const ano = lista.filter(e => t(e.datahora) >= atual - 365 * 86400_000)
+    if (antes[0]) anterior.set(Number(i.id), { ...antes[0], qtd_12m: r3(ano.reduce((a, e) => a + e.qtd, 0)), entradas_12m: ano.length })
+    else anterior.set(Number(i.id), { doc: 0, datahora: '', qtd: 0, qtd_12m: r3(ano.reduce((a, e) => a + e.qtd, 0)), entradas_12m: ano.length })
+  }
+
+  // Saldo antes de cada nota (entrada mais recente e anterior), pelo movimento de estoque que a nota gerou.
+  const docs = [...new Set([...comEntrada.map(i => Number(i.iddocumento_entrada)), ...[...anterior.values()].map(a => a.doc)].filter(d => d > 0))]
+  type H = { _iddocumento: number; idmercadoriavariacao: number; _idhistorico: number; qtdsaldoatual: number }
+  const hist: H[] = []
+  for (let k = 0; k < docs.length; k += 150) hist.push(...await db.selectAll<H>('erp_mercadoria_estoque_historico',
+    `select=_iddocumento,idmercadoriavariacao,_idhistorico,qtdsaldoatual&_iddocumento=in.(${docs.slice(k, k + 150).join(',')})&idmercadoriavariacao=in.(${ids.join(',')})&_idlocalestoque=eq.1&sync_deleted_at=is.null`).catch(() => [] as H[]))
+  const saldoAntes = new Map<string, { h: number; s: number }>()
+  for (const h of hist) {
+    const k = `${h._iddocumento}:${h.idmercadoriavariacao}`, cur = saldoAntes.get(k)
+    if (!cur || Number(h._idhistorico) < cur.h) saldoAntes.set(k, { h: Number(h._idhistorico), s: Number(h.qtdsaldoatual) })
+  }
+  const sa = (doc: number, id: number) => saldoAntes.get(`${doc}:${id}`)?.s ?? null
+
+  // Vendas e devoluções desde a entrada anterior mais antiga.
+  const inicio = [...comEntrada.map(i => String(i.data_entrada)), ...[...anterior.values()].map(a => a.datahora).filter(Boolean)].sort()[0]
   type V = { iddocumento: number; idmercadoriavariacao: number; datahora: string; qtd: number; valtotalliquido: number }
   const vendas: V[] = [], devol: V[] = []
   for (let k = 0; k < ids.length; k += 150) {
-    const f = `idmercadoriavariacao=in.(${ids.slice(k, k + 150).join(',')})&datahora=gte.${encodeURIComponent(desde)}`
+    const f = `idmercadoriavariacao=in.(${ids.slice(k, k + 150).join(',')})&datahora=gte.${encodeURIComponent(inicio)}`
     const [v, d] = await Promise.all([
       db.selectAll<V>('vw_venda_item', `select=iddocumento,idmercadoriavariacao,datahora,qtd,valtotalliquido&${f}`),
       db.selectAll<V>('vw_devolucao_item', `select=iddocumento,idmercadoriavariacao,datahora,qtd,valtotalliquido&${f}`).catch(() => [] as V[]),
@@ -119,17 +166,32 @@ async function comVendas(db: Supabase, itens: Record<string, unknown>[]) {
   const [ult] = await db.select<{ datahora: string }>('vw_venda_item', 'select=datahora&order=datahora.desc&limit=1').catch(() => [])
   const porId = (lista: V[]) => { const m = new Map<number, V[]>(); for (const x of lista) { const k = Number(x.idmercadoriavariacao); (m.get(k) ?? m.set(k, []).get(k)!).push(x) } return m }
   const pv = porId(vendas), pd = porId(devol), agora = new Date().toISOString()
-  const t = (s: string) => Date.parse(s)
+  const janela = (id: number, de: number, ate: number, fimAberto: boolean) => {
+    const dentro = (x: V) => { const h = t(x.datahora); return h >= de && (fimAberto ? h <= ate : h < ate) }
+    const v = (pv.get(id) ?? []).filter(dentro), d = (pd.get(id) ?? []).filter(dentro)
+    const soma = (l: V[], c: 'qtd' | 'valtotalliquido') => l.reduce((a, x) => a + Number(x[c] ?? 0), 0)
+    return { qtd: r3(soma(v, 'qtd') - soma(d, 'qtd')), valor: Math.round((soma(v, 'valtotalliquido') - soma(d, 'valtotalliquido')) * 100) / 100, docs: new Set(v.map(x => x.iddocumento)).size, devolvido: r3(soma(d, 'qtd')) }
+  }
   return {
     vendas_ate: ult?.datahora ?? null,
     itens: itens.map(i => {
       if (!i.data_entrada) return { ...i, vendido_qtd: null, vendido_valor: null, vendas_qtd_docs: null, devolvido_qtd: null }
-      const ini = t(String(i.data_entrada)), fim = t(String(i.contado_em ?? agora))
-      const dentro = (x: V) => { const h = t(x.datahora); return h >= ini && h <= fim }
-      const v = (pv.get(Number(i.idmercadoriavariacao)) ?? []).filter(dentro), d = (pd.get(Number(i.idmercadoriavariacao)) ?? []).filter(dentro)
-      const soma = (l: V[], c: 'qtd' | 'valtotalliquido') => l.reduce((a, x) => a + Number(x[c] ?? 0), 0)
-      const r3 = (n: number) => Math.round(n * 1000) / 1000
-      return { ...i, vendido_qtd: r3(soma(v, 'qtd') - soma(d, 'qtd')), vendido_valor: Math.round((soma(v, 'valtotalliquido') - soma(d, 'valtotalliquido')) * 100) / 100, vendas_qtd_docs: new Set(v.map(x => x.iddocumento)).size, devolvido_qtd: r3(soma(d, 'qtd')) }
+      const id = Number(i.idmercadoriavariacao), ini = t(String(i.data_entrada)), fim = t(String(i.contado_em ?? agora))
+      const per = janela(id, ini, fim, true)
+      const antesEnt = sa(Number(i.iddocumento_entrada), id)
+      const recebido = i.qtd_recebida === null || i.qtd_recebida === undefined ? null : Number(i.qtd_recebida)
+      const deveria = antesEnt === null || recebido === null ? null : r3(antesEnt + recebido - per.qtd)
+      const esperada = i.qtd_esperada === null || i.qtd_esperada === undefined || i.qtd_fisica === null || i.qtd_fisica === undefined ? null : Number(i.qtd_esperada)
+      const ant = anterior.get(Number(i.id))
+      const antInfo = ant && ant.doc ? (() => {
+        const v = janela(id, t(ant.datahora), ini, false)
+        return { entrada_anterior_em: ant.datahora, entrada_anterior_qtd: r3(ant.qtd), saldo_antes_anterior: sa(ant.doc, id), vendido_entre_entradas: v.qtd }
+      })() : { entrada_anterior_em: null, entrada_anterior_qtd: null, saldo_antes_anterior: null, vendido_entre_entradas: null }
+      return {
+        ...i, vendido_qtd: per.qtd, vendido_valor: per.valor, vendas_qtd_docs: per.docs, devolvido_qtd: per.devolvido,
+        saldo_antes_entrada: antesEnt, deveria_ter: deveria, outras_mov: deveria === null || esperada === null ? null : r3(esperada - deveria),
+        entradas_12m: ant?.entradas_12m ?? null, qtd_entrada_12m: ant?.qtd_12m ?? null, ...antInfo,
+      }
     }),
   }
 }
@@ -143,7 +205,7 @@ export async function cfDetalhe(db: Supabase, id: number) {
     db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
   ])
   if (!conf) throw new CfErro('Conferência não encontrada.')
-  const cv = await comVendas(db, await completarNomes(db, itens))
+  const cv = await comAnalise(db, await completarNomes(db, itens))
   return { conferencia: conf, itens: cv.itens.map(normaliza), alteracoes, estoque_lido_em: sync[0]?.last_synced_at ?? null, vendas_ate: cv.vendas_ate }
 }
 
@@ -183,7 +245,7 @@ export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&contado_em=gte.${encodeURIComponent(ini)}&contado_em=lt.${encodeURIComponent(fim)}${extra}&order=contado_em.desc`)),
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&qtd_fisica=is.null&conferencia_criada_em=gte.${encodeURIComponent(ini)}&conferencia_criada_em=lt.${encodeURIComponent(fim)}${extra}`)),
   ])
-  const cvRel = await comVendas(db, await completarNomes(db, contados))
+  const cvRel = await comAnalise(db, await completarNomes(db, contados))
   let itens = cvRel.itens.map(normaliza)
   const pend = (await completarNomes(db, pendentes)).map(normaliza)
   const sit = q.get('situacao')

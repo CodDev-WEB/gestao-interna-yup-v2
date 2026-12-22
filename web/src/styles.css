@@ -2727,3 +2727,4 @@ th button.cf-th { white-space: nowrap; }
 .cf-bip-confs { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .cf-painel > .cf-largo { grid-column: 1 / -1; }
+.cf-analise td, .cf-analise th { padding-left: 8px; padding-right: 8px; }

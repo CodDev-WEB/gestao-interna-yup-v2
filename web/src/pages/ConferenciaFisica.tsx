@@ -28,6 +28,8 @@ type Item = {
   qtd_fisica: number | null; contado_em: string | null; contado_por: string | null; qtd_esperada: number | null; saldo_fonte: string | null; saldo_provisorio: boolean
   custo_unitario: number | null; titulo: string; status: Status; situacao: Situacao; diferenca: number | null; valor_diferenca: number | null
   vendido_qtd?: number | null; vendido_valor?: number | null; devolvido_qtd?: number | null; vendas_qtd_docs?: number | null
+  saldo_antes_entrada?: number | null; deveria_ter?: number | null; outras_mov?: number | null; entrada_anterior_em?: string | null; entrada_anterior_qtd?: number | null
+  saldo_antes_anterior?: number | null; vendido_entre_entradas?: number | null; entradas_12m?: number | null; qtd_entrada_12m?: number | null
 }
 type Conf = {
   id: number; titulo: string; origem: Record<string, unknown>; status: Status; criado_por: string | null; criado_em: string; iniciado_em: string | null
@@ -52,12 +54,14 @@ const somaDias = (iso: string, d: number) => { const [y, m, dd] = iso.split('-')
 /** Vendido entre a entrada e a contagem (ou até agora, se ainda não contado). */
 function Vendido({ i }: { i: Item }) {
   if (i.vendido_qtd === null || i.vendido_qtd === undefined) return <span className="cf-sub">sem entrada</span>
-  const pctRec = i.qtd_recebida ? i.vendido_qtd / i.qtd_recebida * 100 : null
+  const temAntes = i.saldo_antes_entrada !== null && i.saldo_antes_entrada !== undefined
+  const base = (i.qtd_recebida ?? 0) + (temAntes ? Math.max(0, i.saldo_antes_entrada as number) : 0)
+  const pctRec = base ? i.vendido_qtd / base * 100 : null
   return (
     <span title={`Da entrada (${data(i.data_entrada)}) até ${i.contado_em ? `a contagem (${dataHora(i.contado_em)})` : 'agora (ainda não contado)'}${i.devolvido_qtd ? ` · ${dec(i.devolvido_qtd)} devolvido(s) por clientes já descontado(s)` : ''}`}>
       <strong>{dec(i.vendido_qtd)}</strong>
       <small className="cf-sub">{brl(i.vendido_valor ?? 0)} · {int(i.vendas_qtd_docs ?? 0)} venda{i.vendas_qtd_docs === 1 ? '' : 's'}</small>
-      {pctRec !== null && <small className="cf-sub">{pct(pctRec, 0)} do recebido{i.qtd_fisica === null ? ' · até agora' : ''}</small>}
+      {pctRec !== null && <small className="cf-sub">{pct(pctRec, 0)} {temAntes ? 'do disponível' : 'do recebido'}{i.qtd_fisica === null ? ' · até agora' : ''}</small>}
     </span>
   )
 }
@@ -359,9 +363,9 @@ function Detalhe({ id }: { id: number }) {
 }
 
 function resumo(itens: Item[]) {
-  const s = { total: itens.length, contados: 0, pendentes: 0, conformes: 0, faltas: 0, sobras: 0, uf: 0, us: 0, valor: 0, semSaldo: 0, vendido: 0, vendidoValor: 0, recebido: 0 }
+  const s = { total: itens.length, contados: 0, pendentes: 0, conformes: 0, faltas: 0, sobras: 0, uf: 0, us: 0, valor: 0, semSaldo: 0, vendido: 0, vendidoValor: 0, recebido: 0, restou: 0 }
   for (const i of itens) {
-    if (i.vendido_qtd !== null && i.vendido_qtd !== undefined) { s.vendido += i.vendido_qtd; s.vendidoValor += i.vendido_valor ?? 0; s.recebido += i.qtd_recebida ?? 0 }
+    if (i.vendido_qtd !== null && i.vendido_qtd !== undefined) { s.vendido += i.vendido_qtd; s.vendidoValor += i.vendido_valor ?? 0; s.recebido += i.qtd_recebida ?? 0; s.restou += i.saldo_antes_entrada ?? 0 }
     if (i.situacao === 'pendente') { s.pendentes++; continue }
     s.contados++
     if (i.situacao === 'sem_saldo') { s.semSaldo++; continue }
@@ -384,7 +388,7 @@ function Indicadores({ itens }: { itens: Item[] }) {
       <Metric icon={<TrendingUp size={18} />} tone="gold" label="Sobra" value={`${int(s.sobras)} produtos`} detail={`${dec(s.us)} unidades a mais`} />
       <Metric icon={<Scale size={18} />} tone="blue" label="Valor das diferenças" value={brl(s.valor)} detail="Diferença × custo médio no momento da contagem" />
       <Metric icon={<ShoppingBag size={18} />} tone="purple" label="Vendido no período" value={`${dec(s.vendido)} un.`}
-        detail={<>{brl(s.vendidoValor)} entre a entrada e a contagem{s.recebido ? ` · ${pct(s.vendido / s.recebido * 100, 0)} do recebido` : ''}</>} />
+        detail={<>{brl(s.vendidoValor)} entre a entrada e a contagem · base: {dec(s.restou)} que restavam + {dec(s.recebido)} recebidos{s.recebido + s.restou ? ` (vendeu ${pct(s.vendido / (s.recebido + s.restou) * 100, 0)})` : ''}</>} />
     </div>
   )
 }
@@ -518,7 +522,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
               <td data-label="Produto" className="cf-prod"><strong>{i.descricao ?? '—'}</strong><small className="cf-sub">{[i.grupo, i.setor].filter(Boolean).join(' · ')}</small></td>
               <td data-label="Fornecedor">{i.fornecedor ?? '—'}</td>
               <td data-label="Nota e entrada" className="cf-nw">{i.nota ? `NF ${i.nota}` : '—'}<small className="cf-sub">{data(i.data_entrada)}</small></td>
-              <td data-label="Recebida" className="r">{qtdTxt(i.qtd_recebida)}</td>
+              <td data-label="Recebida" className="r">{qtdTxt(i.qtd_recebida)}{i.saldo_antes_entrada !== null && i.saldo_antes_entrada !== undefined && <small className="cf-sub" title="Saldo que restava das entradas anteriores quando esta nota entrou">+ {dec(i.saldo_antes_entrada)} de antes</small>}</td>
               <td data-label="Vendido no período" className="r"><Vendido i={i} /></td>
               <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={() => { somados.current.delete(i.id); recarregar(); proximo(i.id) }} /></td>
               <td data-label="Esperada" className="r">
@@ -620,26 +624,50 @@ function Painel({ itens }: { itens: Item[] }) {
       <TopLista titulo="Maiores faltas" itens={faltas} nome={nome} cor={COR_GRAFICO.falta} />
       <TopLista titulo="Maiores sobras" itens={sobras} nome={nome} cor={COR_GRAFICO.sobra} />
       <section className="aud-card cf-largo">
-        <h3>Entrada, venda e contagem</h3>
-        <p className="hint">Para cada produto: o que entrou na nota, o que foi vendido da entrada até a contagem (devoluções de clientes já descontadas) e o que foi contado.
-          “Sobra da entrada” é recebido menos vendido: quando a contagem fica abaixo disso, faltou mercadoria que veio na nota (ou havia saldo de antes que não aparece aqui).</p>
-        <div className="table-wrap cards-sm"><table>
-          <thead><tr><th>Produto</th><th>Entrada</th><th className="r">Recebido</th><th className="r">Vendido no período</th><th className="r">Sobra da entrada</th><th className="r">Física</th><th className="r">Esperada (ERP)</th><th className="r">Diferença</th></tr></thead>
-          <tbody>{[...itens].sort((a, b) => (b.vendido_qtd ?? -1) - (a.vendido_qtd ?? -1)).map(i => {
-            const resto = i.qtd_recebida !== null && i.vendido_qtd !== null && i.vendido_qtd !== undefined ? i.qtd_recebida - i.vendido_qtd : null
+        <h3>Entradas, vendas e contagem</h3>
+        <p className="hint">Base da análise: o que <b>restou</b> das entradas anteriores quando a nota mais recente chegou, mais o que essa nota trouxe, menos o que foi
+          <b> vendido</b> dela até a contagem, dá quanto o produto <b>deveria ter</b>. “Outras movimentações” é o que mexeu no estoque do ERP no mesmo período sem ser
+          compra nem venda (ajustes, perdas, trocas, transferências). A coluna “Entrada anterior” mostra a nota de antes e quanto dela foi vendido até a mais recente:
+          o que não vendeu é o que restou.</p>
+        <div className="table-wrap cards-sm"><table className="cf-analise">
+          <thead><tr>
+            <th>Produto</th><th className="r">Entrada anterior</th><th className="r">Restou na chegada</th><th className="r">Entrada mais recente</th>
+            <th className="r">Vendido até a contagem</th><th className="r">Deveria ter</th><th className="r">Outras mov. (ERP)</th><th className="r">Esperada (ERP)</th><th className="r">Física</th><th className="r">Diferença</th>
+          </tr></thead>
+          <tbody>{[...itens].sort((a, b) => Math.abs(b.diferenca ?? 0) - Math.abs(a.diferenca ?? 0) || (b.vendido_qtd ?? -1) - (a.vendido_qtd ?? -1)).map(i => {
+            const contado = i.qtd_fisica !== null
+            const vsDeveria = contado && i.deveria_ter !== null && i.deveria_ter !== undefined ? (i.qtd_fisica as number) - i.deveria_ter : null
             return (
               <tr key={i.id}>
-                <td data-label="Produto">{i.descricao}<small className="cf-sub">Cód. {i.idmercadoriavariacao}</small></td>
-                <td data-label="Entrada" className="cf-nw">{data(i.data_entrada)}<small className="cf-sub">{i.nota ? `NF ${i.nota}` : ''}</small></td>
-                <td data-label="Recebido" className="r">{qtdTxt(i.qtd_recebida)}</td>
-                <td data-label="Vendido no período" className="r"><Vendido i={i} /></td>
-                <td data-label="Sobra da entrada" className="r">{resto === null ? '—' : dec(resto)}</td>
+                <td data-label="Produto" className="cf-prod">{i.descricao}<small className="cf-sub">Cód. {i.idmercadoriavariacao}</small>{i.entradas_12m ? <small className="cf-sub">{int(i.entradas_12m)} entradas em 12 meses · {dec(i.qtd_entrada_12m ?? 0)} un.</small> : null}</td>
+                <td data-label="Entrada anterior" className="r">{i.entrada_anterior_em ? <>
+                  <span className="cf-nw">{data(i.entrada_anterior_em)} · +{dec(i.entrada_anterior_qtd ?? 0)}</span>
+                  {i.saldo_antes_anterior !== null && i.saldo_antes_anterior !== undefined && <small className="cf-sub">tinha {dec(i.saldo_antes_anterior)} antes</small>}
+                  {i.vendido_entre_entradas !== null && i.vendido_entre_entradas !== undefined && <small className="cf-sub">vendeu {dec(i.vendido_entre_entradas)} até a próxima</small>}
+                </> : <span className="cf-sub">nenhuma em 12 meses</span>}</td>
+                <td data-label="Restou na chegada" className="r">{i.saldo_antes_entrada === null || i.saldo_antes_entrada === undefined ? <span className="cf-sub">sem histórico</span> : <strong>{dec(i.saldo_antes_entrada)}</strong>}</td>
+                <td data-label="Entrada mais recente" className="r">{i.data_entrada ? <><span className="cf-nw">{data(i.data_entrada)} · +{qtdTxt(i.qtd_recebida)}</span><small className="cf-sub">{i.nota ? `NF ${i.nota}` : ''}</small></> : '—'}</td>
+                <td data-label="Vendido até a contagem" className="r"><Vendido i={i} /></td>
+                <td data-label="Deveria ter" className="r">{i.deveria_ter === null || i.deveria_ter === undefined ? '—' : <><strong>{dec(i.deveria_ter)}</strong>{vsDeveria !== null && vsDeveria !== 0 && <small className={`cf-sub ${vsDeveria < 0 ? 'cf-txt-falta' : 'cf-txt-sobra'}`}>contou {difTxt(vsDeveria)}</small>}</>}</td>
+                <td data-label="Outras mov. (ERP)" className="r">{i.outras_mov === null || i.outras_mov === undefined ? '—' : i.outras_mov === 0 ? '0' : <span className={i.outras_mov < 0 ? 'cf-txt-falta' : 'cf-txt-sobra'}>{difTxt(i.outras_mov)}</span>}</td>
+                <td data-label="Esperada (ERP)" className="r">{contado ? qtdTxt(i.qtd_esperada) : '—'}</td>
                 <td data-label="Física" className="r">{qtdTxt(i.qtd_fisica)}</td>
-                <td data-label="Esperada (ERP)" className="r">{i.qtd_fisica === null ? '—' : qtdTxt(i.qtd_esperada)}</td>
                 <td data-label="Diferença" className={`r cf-dif ${i.situacao === 'falta' ? 'cf-txt-falta' : i.situacao === 'sobra' ? 'cf-txt-sobra' : ''}`}>{difTxt(i.diferenca)}</td>
               </tr>
             )
           })}</tbody>
+          <tfoot><tr>
+            <td data-label="">Total</td>
+            <td data-label="Entrada anterior" className="r">{dec(itens.reduce((a, i) => a + (i.entrada_anterior_qtd ?? 0), 0))}</td>
+            <td data-label="Restou na chegada" className="r">{dec(itens.reduce((a, i) => a + (i.saldo_antes_entrada ?? 0), 0))}</td>
+            <td data-label="Entrada mais recente" className="r">{dec(itens.reduce((a, i) => a + (i.qtd_recebida ?? 0), 0))}</td>
+            <td data-label="Vendido até a contagem" className="r">{dec(itens.reduce((a, i) => a + (i.vendido_qtd ?? 0), 0))}</td>
+            <td data-label="Deveria ter" className="r">{dec(itens.reduce((a, i) => a + (i.deveria_ter ?? 0), 0))}</td>
+            <td data-label="Outras mov. (ERP)" className="r">{difTxt(itens.reduce((a, i) => a + (i.outras_mov ?? 0), 0))}</td>
+            <td data-label="Esperada (ERP)" className="r">{dec(itens.reduce((a, i) => a + (i.qtd_fisica !== null ? i.qtd_esperada ?? 0 : 0), 0))}</td>
+            <td data-label="Física" className="r">{dec(itens.reduce((a, i) => a + (i.qtd_fisica ?? 0), 0))}</td>
+            <td data-label="Diferença" className="r">{difTxt(itens.reduce((a, i) => a + (i.diferenca ?? 0), 0))}</td>
+          </tr></tfoot>
         </table></div>
       </section>
     </div>
