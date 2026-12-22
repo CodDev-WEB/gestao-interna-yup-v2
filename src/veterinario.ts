@@ -28,6 +28,22 @@ async function chave(env: Env) {
   return crypto.subtle.importKey('raw', base, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
 }
 type Sessao = { m: number; sv: number; exp: number }
+
+// PIN guardado também cifrado (AES-GCM, chave derivada do segredo do servidor) para a loja poder consultá-lo no painel.
+async function chavePin(env: Env) {
+  const base = await crypto.subtle.digest('SHA-256', enc.encode(`yup-vet-pin-v1|${env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`))
+  return crypto.subtle.importKey('raw', base, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+}
+async function cifrarPin(env: Env, pin: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  return `${b64url(iv)}.${b64url(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await chavePin(env), enc.encode(pin)))}`
+}
+async function decifrarPin(env: Env, s: string) {
+  const [iv, ct] = s.split('.')
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(iv) }, await chavePin(env), deB64url(ct)))
+}
+const FALTA_PIN = 'Para guardar o PIN e poder vê-lo depois, rode no Supabase a migração 20261227000000_vet_pin_cifrado.sql.'
+const semColunaPin = (e: unknown) => e instanceof SupabaseError && /pin_cifrado/.test(e.message)
 async function assinar(env: Env, s: Sessao) {
   const corpo = b64url(enc.encode(JSON.stringify(s)))
   return `${corpo}.${b64url(await crypto.subtle.sign('HMAC', await chave(env), enc.encode(corpo)))}`
@@ -115,7 +131,7 @@ function filtroBusca(q: string) {
 }
 
 // ---------- Médico ----------
-type Medico = { modo?: string; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; sessao_v: number; tentativas: number; bloqueado_ate: string | null; ultimo_acesso: string | null; pin_hash?: string; pin_salt?: string }
+type Medico = { modo?: string; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; sessao_v: number; tentativas: number; bloqueado_ate: string | null; ultimo_acesso: string | null; pin_hash?: string; pin_salt?: string; pin_cifrado?: string | null }
 const MED_COLS = 'id,nome,crmv,uf,telefone,codigo,ativo,sessao_v,tentativas,bloqueado_ate,ultimo_acesso'
 
 async function entrar(env: Env, db: Supabase, b: Record<string, unknown>) {
@@ -467,7 +483,7 @@ export async function vetReceita(db: Supabase, q: URLSearchParams) {
 
 export async function vetMedicos(db: Supabase) {
   const [ms, rs] = await Promise.all([
-    inst(db.select<Medico>('vet_medico', 'select=*&order=nome.asc')).then(r => r.map(({ pin_hash: _h, pin_salt: _s, ...x }) => ({ ...x, modo: modoDe(x) }))),
+    inst(db.select<Medico>('vet_medico', 'select=*&order=nome.asc')).then(r => r.map(({ pin_hash: _h, pin_salt: _s, pin_cifrado: c, ...x }) => ({ ...x, modo: modoDe(x), pin_guardado: !!c }))),
     inst(db.selectAll<{ medico_id: number; status: string; criado_em: string }>('vet_receita', 'select=medico_id,status,criado_em&order=id.asc')),
   ])
   const cont = new Map<number, { receitas: number; ultima: string | null }>()
@@ -529,7 +545,7 @@ async function codigoMedico(db: Supabase) {
   throw new VetErro('Não foi possível gerar o código. Tente de novo.', 503)
 }
 
-export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null) {
+export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null, env?: Env) {
   if (acao === 'medico') {
     const nome = txt(b.nome, 120), crmv = txt(b.crmv, 20).replace(/[^\dA-Za-z-]/g, ''), uf = txt(b.uf, 2).toUpperCase() || 'PA'
     const modo = b.modo === 'estoque' ? 'estoque' : 'receita'
@@ -541,17 +557,37 @@ export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string,
     const id = Number(b.id) || null
     if (id) { await inst(db.patch('vet_medico', `id=eq.${id}`, { nome, crmv, uf, telefone: tel || null, modo })); return { ok: true } }
     const pin = novoPin(), salt = b64url(crypto.getRandomValues(new Uint8Array(16))), codigo = await codigoMedico(db)
-    await inst(db.insertMinimal('vet_medico', { nome, crmv, uf, telefone: tel || null, modo, codigo, pin_hash: await hashPin(pin, salt), pin_salt: salt, criado_por: quem }))
+    const linha = { nome, crmv, uf, telefone: tel || null, modo, codigo, pin_hash: await hashPin(pin, salt), pin_salt: salt, criado_por: quem }
+    try { await inst(db.insertMinimal('vet_medico', { ...linha, ...(env ? { pin_cifrado: await cifrarPin(env, pin) } : {}) })) }
+    catch (e) { if (!semColunaPin(e)) throw e; await inst(db.insertMinimal('vet_medico', linha)) }
     return { ok: true, codigo, pin }
   }
   if (acao === 'medico-pin') {
     const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Veterinário inválido.')
     const [m] = await inst(db.select<Medico>('vet_medico', `id=eq.${id}&select=${MED_COLS}`))
     if (!m) throw new VetErro('Veterinário não encontrado.', 404)
-    const pin = novoPin(), salt = b64url(crypto.getRandomValues(new Uint8Array(16)))
+    const escolhido = String(b.pin ?? '').trim()
+    if (escolhido) {
+      if (!/^\d{6}$/.test(escolhido)) throw new VetErro('O PIN precisa ter exatamente 6 números.')
+      const seq = '0123456789012345', inv = '9876543210987654'
+      if (/^(\d)\1{5}$/.test(escolhido) || seq.includes(escolhido) || inv.includes(escolhido)) throw new VetErro('PIN fácil demais (números repetidos ou em sequência). Escolha outro.')
+    }
+    const pin = escolhido || novoPin(), salt = b64url(crypto.getRandomValues(new Uint8Array(16)))
     // Novo PIN encerra os acessos abertos (sessao_v) e desbloqueia.
-    await db.patch('vet_medico', `id=eq.${id}`, { pin_hash: await hashPin(pin, salt), pin_salt: salt, sessao_v: num(m.sessao_v) + 1, tentativas: 0, bloqueado_ate: null })
+    const novo = { pin_hash: await hashPin(pin, salt), pin_salt: salt, sessao_v: num(m.sessao_v) + 1, tentativas: 0, bloqueado_ate: null }
+    try { await db.patch('vet_medico', `id=eq.${id}`, { ...novo, ...(env ? { pin_cifrado: await cifrarPin(env, pin) } : {}) }) }
+    catch (e) { if (!semColunaPin(e)) throw e; await db.patch('vet_medico', `id=eq.${id}`, novo) }
     return { ok: true, codigo: m.codigo, pin }
+  }
+  if (acao === 'medico-ver-pin') {
+    const id = Number(b.id); if (!Number.isSafeInteger(id) || !env) throw new VetErro('Veterinário inválido.')
+    let m: { codigo: string; pin_cifrado: string | null } | undefined
+    try { [m] = await db.select<{ codigo: string; pin_cifrado: string | null }>('vet_medico', `id=eq.${id}&select=codigo,pin_cifrado`) }
+    catch (e) { if (semColunaPin(e)) throw new VetErro(FALTA_PIN, 503); throw e }
+    if (!m) throw new VetErro('Veterinário não encontrado.', 404)
+    if (!m.pin_cifrado) throw new VetErro('Este PIN foi criado antes de o sistema guardar PINs e não tem como ser recuperado. Gere um novo PIN uma vez: daí em diante ele fica visível aqui.', 404)
+    try { return { ok: true, codigo: m.codigo, pin: await decifrarPin(env, m.pin_cifrado) } }
+    catch { throw new VetErro('Não foi possível ler este PIN. Gere um novo PIN.', 500) }
   }
   if (acao === 'medico-modo') {
     const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Veterinário inválido.')

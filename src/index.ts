@@ -276,7 +276,7 @@ export default {
         } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/dash/vet/')) {
-        try { return json(await acaoVetAdmin(new Supabase(env), url.pathname.slice('/api/dash/vet/'.length), await body(req), auth.who ? String(auth.who) : null)) }
+        try { return json(await acaoVetAdmin(new Supabase(env), url.pathname.slice('/api/dash/vet/'.length), await body(req), auth.who ? String(auth.who) : null, env)) }
         catch (e) { if (e instanceof VetErro) throw new BadRequest(e.message); throw e }
       }
       if (route === 'POST /api/dash/faltas-pin') {

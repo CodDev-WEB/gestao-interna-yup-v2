@@ -17,7 +17,7 @@ type Relatorio = {
   por_medico: { medico_id: number; nome: string; receitas: number; retiradas: number; valor: number }[]
   medicos: { id: number; nome: string }[]
 }
-type Medico = { modo: 'receita' | 'estoque'; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; bloqueado: boolean; ultimo_acesso: string | null; receitas: number; ultima_receita: string | null; criado_em: string }
+type Medico = { modo: 'receita' | 'estoque'; id: number; nome: string; crmv: string; uf: string; telefone: string | null; codigo: string; ativo: boolean; bloqueado: boolean; pin_guardado?: boolean; ultimo_acesso: string | null; receitas: number; ultima_receita: string | null; criado_em: string }
 type Config = ConfigPub & { limite_ultimas: number; atualizado_em?: string; atualizado_por?: string | null }
 type CfgResp = { config: Config; setores_disponiveis: string[]; controlados: { idmercadoriavariacao: number; tipo: string; descricao: string; definido_por: string | null }[] }
 
@@ -271,7 +271,7 @@ function Tutores() {
 function Medicos() {
   const { data, error, loading, reload } = useApi<{ rows: Medico[] }>('dash/vet-medicos')
   const vazio = { id: 0, nome: '', crmv: '', uf: 'PA', telefone: '', modo: 'receita' as 'receita' | 'estoque' }
-  const [f, setF] = useState(vazio), [msg, setMsg] = useState<{ tipo: 'ok' | 'error'; txt: string } | null>(null), [acesso, setAcesso] = useState<{ nome: string; codigo: string; pin: string } | null>(null)
+  const [f, setF] = useState(vazio), [msg, setMsg] = useState<{ tipo: 'ok' | 'error'; txt: string } | null>(null), [acesso, setAcesso] = useState<{ nome: string; codigo: string; pin: string; guardado?: boolean } | null>(null)
   async function enviar(rota: string, corpo: object) {
     setMsg(null)
     try { const r = await api<{ codigo?: string; pin?: string }>(`dash/vet/${rota}`, { method: 'POST', body: JSON.stringify(corpo) }); reload(); return r }
@@ -291,8 +291,8 @@ function Medicos() {
           <h2><KeyRound size={18} aria-hidden /> Acesso de {acesso.nome}</h2>
           <p>Portal: <b>{location.origin}/vet</b></p>
           <p className="pv-acesso-cod">Código <b>{acesso.codigo}</b> · PIN <b>{acesso.pin}</b></p>
-          <p className="muted">Anote ou envie agora ao veterinário: o PIN não aparece de novo. Se perder, gere um novo PIN aqui (o anterior deixa de funcionar).</p>
-          <button className="btn secondary small" onClick={() => setAcesso(null)}>Já anotei</button>
+          <p className="muted">{acesso.guardado ? 'Envie ao veterinário. Você pode ver este PIN de novo quando precisar, no botão Ver PIN.' : 'Envie ao veterinário. Ele fica guardado: depois é só clicar em Ver PIN na lista de acessos.'}</p>
+          <button className="btn secondary small" onClick={() => setAcesso(null)}>Fechar</button>
         </section>
       )}
       <section className="panel" data-exportar="nao">
@@ -337,6 +337,13 @@ function Medicos() {
                 <td data-label="Receitas" className="right">{int(m.receitas)}</td>
                 <td data-label="" className="pv-acoes-linha">
                   <button className="btn secondary small" onClick={() => setF({ id: m.id, nome: m.nome, crmv: m.crmv, uf: m.uf, telefone: m.telefone ?? '', modo: m.modo })}>Editar</button>
+                  <button className="btn secondary small" title={m.pin_guardado ? 'Mostrar código e PIN' : 'PIN antigo: gere um novo uma vez para poder vê-lo depois'} onClick={async () => { const r = await enviar('medico-ver-pin', { id: m.id }); if (r?.pin && r.codigo) setAcesso({ nome: m.nome, codigo: r.codigo, pin: r.pin, guardado: true }) }}>Ver PIN</button>
+                  <button className="btn secondary small" onClick={async () => {
+                    const p = prompt(`Novo PIN para ${m.nome} (6 números). O PIN atual deixa de funcionar e ele precisa entrar de novo.`)?.replace(/\D/g, '')
+                    if (!p) return
+                    if (p.length !== 6) { setMsg({ tipo: 'error', txt: 'O PIN precisa ter exatamente 6 números.' }); return }
+                    const r = await enviar('medico-pin', { id: m.id, pin: p }); if (r?.pin && r.codigo) setAcesso({ nome: m.nome, codigo: r.codigo, pin: r.pin })
+                  }}>Definir PIN</button>
                   <button className="btn secondary small" onClick={async () => { if (!confirm(`Gerar novo PIN para ${m.nome}? O PIN atual deixa de funcionar.`)) return; const r = await enviar('medico-pin', { id: m.id }); if (r?.pin && r.codigo) setAcesso({ nome: m.nome, codigo: r.codigo, pin: r.pin }) }}>Novo PIN</button>
                   <button className="btn secondary small" onClick={() => void enviar('medico-ativo', { id: m.id, ativo: !m.ativo })}>{m.ativo ? 'Desativar' : 'Reativar'}</button>
                 </td>
