@@ -38,6 +38,22 @@ export type ItemXml = {
   n: number; cprod: string; ean: string | null; descricao: string; ncm: string | null; cest: string | null; cfop: string; unidade: string
   qtd: number; vunit: number; vprod: number; vdesc: number; vfrete: number; vseg: number; voutro: number; vipi: number; vst: number; vicms: number
   bonificacao: boolean; lotes: Lote[]; info: string | null
+  /** Campos fiscais do item para a DANFE (notas importadas antes desta versão não têm). */
+  fiscal?: { orig: string | null; cst: string | null; vbc: number; picms: number; pipi: number }
+}
+export type Endereco = { lgr: string | null; nro: string | null; cpl: string | null; bairro: string | null; mun: string | null; uf: string | null; cep: string | null; fone: string | null }
+/** Dados da NF-e que só a representação impressa (DANFE) usa. */
+export type Danfe = {
+  tpnf: string | null
+  emit: { fantasia: string | null; ie: string | null; iest: string | null; crt: string | null; end: Endereco }
+  dest: { ie: string | null; email: string | null; end: Endereco }
+  transp: { modfrete: string | null; nome: string | null; doc: string | null; ie: string | null; end: string | null; mun: string | null; uf: string | null; placa: string | null; placa_uf: string | null
+    vols: { qtd: number | null; esp: string | null; marca: string | null; nvol: string | null; pesol: number | null; pesob: number | null }[] }
+  fatura: { nfat: string | null; vorig: number; vdesc: number; vliq: number } | null
+  dups: { n: string | null; venc: string | null; valor: number }[]
+  pag: { forma: string | null; valor: number }[]
+  totais: { vbc: number; vbcst: number; vii: number; vpis: number; vcofins: number; vtottrib: number; vicmsdeson: number; vfcp: number; vfcpst: number }
+  infcpl: string | null; infadfisco: string | null; protocolo_em: string | null
 }
 export type NotaXml = {
   chave: string; numero: string; serie: string | null; modelo: string | null; emissao: string | null; saida: string | null; natureza: string
@@ -45,6 +61,7 @@ export type NotaXml = {
   pedido: string | null; autorizada: boolean; cstat: string | null; protocolo: string | null; bonificacao: boolean
   total: { vprod: number; vdesc: number; vfrete: number; vseg: number; voutro: number; vst: number; vipi: number; vnf: number; vicms: number }
   itens: ItemXml[]
+  danfe?: Danfe
 }
 
 const ent = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d))).replace(/&amp;/g, '&')
@@ -79,13 +96,14 @@ export function lerXml(xml: string): NotaXml {
   const itens: ItemXml[] = [...inf.matchAll(/<det\s+nItem="(\d+)"[^>]*>([\s\S]*?)<\/det>/g)].map(m => {
     const det = m[2], prod = bloco(det, 'prod') ?? '', imp = bloco(det, 'imposto') ?? ''
     const ean = txt(prod, 'cEAN'), info = txt(det, 'infAdProd'), cfop = txt(prod, 'CFOP') ?? ''
-    const icms = bloco(imp, 'ICMS') ?? '', ipi = bloco(imp, 'IPI') ?? ''
+    const icms = bloco(imp, 'ICMS') ?? '', ipi = bloco(imp, 'IPI') ?? '', ipiTrib = bloco(ipi, 'IPITrib')
     return {
       n: Number(m[1]), cprod: txt(prod, 'cProd') ?? '', ean: ean && /^\d{8,14}$/.test(ean) ? ean : null, descricao: txt(prod, 'xProd') ?? '',
       ncm: txt(prod, 'NCM'), cest: txt(prod, 'CEST'), cfop, unidade: (txt(prod, 'uCom') ?? 'UN').toUpperCase(),
       qtd: num(prod, 'qCom'), vunit: num(prod, 'vUnCom'), vprod: num(prod, 'vProd'), vdesc: num(prod, 'vDesc'), vfrete: num(prod, 'vFrete'),
       vseg: num(prod, 'vSeg'), voutro: num(prod, 'vOutro'), vipi: num(ipi, 'vIPI'), vst: num(icms, 'vICMSST'), vicms: num(icms, 'vICMS'),
       bonificacao: CFOP_BONIF.has(cfop), lotes: lotesDe(det, info), info,
+      fiscal: { orig: txt(icms, 'orig'), cst: txt(icms, 'CST') ?? txt(icms, 'CSOSN'), vbc: num(icms, 'vBC'), picms: num(icms, 'pICMS'), pipi: num(ipiTrib, 'pIPI') },
     }
   })
   if (!itens.length) throw new DashError(`A NF-e ${txt(ide, 'nNF') ?? id} não tem itens no XML.`)
@@ -101,6 +119,28 @@ export function lerXml(xml: string): NotaXml {
     cstat: txt(prot, 'cStat'), protocolo: txt(prot, 'nProt'), autorizada: ['100', '150'].includes(txt(prot, 'cStat') ?? ''), bonificacao: bonifNota,
     total: { vprod: num(tot, 'vProd'), vdesc: num(tot, 'vDesc'), vfrete: num(tot, 'vFrete'), vseg: num(tot, 'vSeg'), voutro: num(tot, 'vOutro'), vst: num(tot, 'vST'), vipi: num(tot, 'vIPI'), vnf: num(tot, 'vNF'), vicms: num(tot, 'vICMS') },
     itens,
+    danfe: danfeDe(xml, inf, ide, emit, dest, tot),
+  }
+}
+
+const enderecoDe = (e: string | null): Endereco => ({ lgr: txt(e, 'xLgr'), nro: txt(e, 'nro'), cpl: txt(e, 'xCpl'), bairro: txt(e, 'xBairro'), mun: txt(e, 'xMun'), uf: txt(e, 'UF'), cep: txt(e, 'CEP'), fone: txt(e, 'fone') })
+function danfeDe(xml: string, inf: string, ide: string | null, emit: string | null, dest: string | null, tot: string | null): Danfe {
+  const transp = bloco(inf, 'transp'), ta = bloco(transp, 'transporta'), vei = bloco(transp, 'veicTransp'), cobr = bloco(inf, 'cobr'), fat = bloco(cobr, 'fat'), adic = bloco(inf, 'infAdic')
+  const opt = (b: string | null, t: string) => { const v = txt(b, t); return v === null ? null : Number(v) }
+  return {
+    tpnf: txt(ide, 'tpNF'),
+    emit: { fantasia: txt(emit, 'xFant'), ie: txt(emit, 'IE'), iest: txt(emit, 'IEST'), crt: txt(emit, 'CRT'), end: enderecoDe(bloco(emit, 'enderEmit')) },
+    dest: { ie: txt(dest, 'IE'), email: txt(dest, 'email'), end: enderecoDe(bloco(dest, 'enderDest')) },
+    transp: {
+      modfrete: txt(transp, 'modFrete'), nome: txt(ta, 'xNome'), doc: txt(ta, 'CNPJ') ?? txt(ta, 'CPF'), ie: txt(ta, 'IE'), end: txt(ta, 'xEnder'), mun: txt(ta, 'xMun'), uf: txt(ta, 'UF'),
+      placa: txt(vei, 'placa'), placa_uf: txt(vei, 'UF'),
+      vols: transp ? blocosDe(transp, 'vol').map(v => ({ qtd: opt(v, 'qVol'), esp: txt(v, 'esp'), marca: txt(v, 'marca'), nvol: txt(v, 'nVol'), pesol: opt(v, 'pesoL'), pesob: opt(v, 'pesoB') })) : [],
+    },
+    fatura: fat ? { nfat: txt(fat, 'nFat'), vorig: num(fat, 'vOrig'), vdesc: num(fat, 'vDesc'), vliq: num(fat, 'vLiq') } : null,
+    dups: cobr ? blocosDe(cobr, 'dup').map(d => ({ n: txt(d, 'nDup'), venc: txt(d, 'dVenc'), valor: num(d, 'vDup') })) : [],
+    pag: blocosDe(bloco(inf, 'pag') ?? '', 'detPag').map(d => ({ forma: txt(d, 'tPag'), valor: num(d, 'vPag') })),
+    totais: { vbc: num(tot, 'vBC'), vbcst: num(tot, 'vBCST'), vii: num(tot, 'vII'), vpis: num(tot, 'vPIS'), vcofins: num(tot, 'vCOFINS'), vtottrib: num(tot, 'vTotTrib'), vicmsdeson: num(tot, 'vICMSDeson'), vfcp: num(tot, 'vFCP'), vfcpst: num(tot, 'vFCPST') },
+    infcpl: txt(adic, 'infCpl'), infadfisco: txt(adic, 'infAdFisco'), protocolo_em: txt(bloco(xml, 'infProt'), 'dhRecbto'),
   }
 }
 
@@ -189,7 +229,10 @@ export async function novoRecebimento(db: Supabase, b: Record<string, unknown>, 
   const outra = ja.find(x => x.auditoria_id !== audId)
   if (outra) throw new DashError(`A NF ${outra.numero ?? outra.chave} já está na conferência nº ${outra.auditoria_id}.`)
   const novas = notas.filter((x, i) => notas.findIndex(y => y.chave === x.chave) === i && !ja.some(j => j.chave === x.chave))
-  if (!novas.length) return { ok: true, id: audId, adicionadas: 0 }
+  // A mesma nota enviada de novo na mesma conferência: atualiza os dados lidos do XML (traz os campos da DANFE).
+  const repetidas = notas.filter(x => ja.some(j => j.chave === x.chave))
+  for (const x of repetidas) await db.update('rec_nota', `chave=eq.${x.chave}&auditoria_id=eq.${audId}`, { dados: x })
+  if (!novas.length) return { ok: true, id: audId, adicionadas: 0, atualizadas: repetidas.length }
   if (audId === null) {
     const fat = novas.filter(x => !x.bonificacao), base = fat.length ? fat : novas
     const titulo = `NF ${novas.map(x => x.numero).join(' + ')} · ${base[0].emit.nome ?? ''}`.slice(0, 200)
@@ -725,4 +768,13 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       dif_estoque_valor: soma(i => i.valor_dif_estoque ?? 0), dif_estoque_falta: soma(i => i.valor_dif_estoque && i.valor_dif_estoque < 0 ? -i.valor_dif_estoque : 0), dif_estoque_sobra: soma(i => i.valor_dif_estoque && i.valor_dif_estoque > 0 ? i.valor_dif_estoque : 0),
     },
   }
+}
+
+/** Nota completa, lida do XML, para a visualização no formato da DANFE. */
+export async function notaRecebimento(db: Supabase, qs: URLSearchParams) {
+  const id = Number(qs.get('id'))
+  if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"id" inválido.')
+  const [row] = await db.select<NotaRow>('rec_nota', `id=eq.${id}&select=id,auditoria_id,dados,enviado_por,enviado_em`).catch(e => { throw faltaTabela(e) })
+  if (!row) throw new DashError('Nota não encontrada.')
+  return { id: row.id, auditoria_id: row.auditoria_id, nota: row.dados, completa: !!row.dados.danfe }
 }

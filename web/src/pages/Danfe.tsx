@@ -1,0 +1,252 @@
+// Visualização da NF-e no formato da DANFE (retrato, A4), montada a partir do XML importado na conferência.
+import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { Printer, X } from 'lucide-react'
+import { useApi } from '../api'
+import { ErrorState, Loading } from '../ui'
+
+type End = { lgr: string | null; nro: string | null; cpl: string | null; bairro: string | null; mun: string | null; uf: string | null; cep: string | null; fone: string | null }
+type Item = {
+  n: number; cprod: string; ean: string | null; descricao: string; ncm: string | null; cfop: string; unidade: string; qtd: number; vunit: number; vprod: number; vdesc: number
+  vipi: number; vicms: number; lotes: { lote: string; qtd: number | null; validade: string | null }[]; info: string | null
+  fiscal?: { orig: string | null; cst: string | null; vbc: number; picms: number; pipi: number }
+}
+type Nota = {
+  chave: string; numero: string; serie: string | null; emissao: string | null; saida: string | null; natureza: string; protocolo: string | null; autorizada: boolean
+  emit: { cnpj: string | null; nome: string | null; uf: string | null }; dest: { cnpj: string | null; nome: string | null }
+  total: { vprod: number; vdesc: number; vfrete: number; vseg: number; voutro: number; vst: number; vipi: number; vnf: number; vicms: number }
+  itens: Item[]
+  danfe?: {
+    tpnf: string | null
+    emit: { fantasia: string | null; ie: string | null; iest: string | null; crt: string | null; end: End }
+    dest: { ie: string | null; email: string | null; end: End }
+    transp: { modfrete: string | null; nome: string | null; doc: string | null; ie: string | null; end: string | null; mun: string | null; uf: string | null; placa: string | null; placa_uf: string | null
+      vols: { qtd: number | null; esp: string | null; marca: string | null; nvol: string | null; pesol: number | null; pesob: number | null }[] }
+    fatura: { nfat: string | null; vorig: number; vdesc: number; vliq: number } | null
+    dups: { n: string | null; venc: string | null; valor: number }[]
+    pag: { forma: string | null; valor: number }[]
+    totais: { vbc: number; vbcst: number; vii: number; vpis: number; vcofins: number; vtottrib: number; vicmsdeson: number; vfcp: number; vfcpst: number }
+    infcpl: string | null; infadfisco: string | null; protocolo_em: string | null
+  }
+}
+
+// ---- Código de barras CODE-128 (conjunto C), o mesmo padrão da chave de acesso na DANFE.
+const C128 = '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ')
+export function code128c(digitos: string): number[] {
+  const vals = [105]
+  for (let i = 0; i < digitos.length; i += 2) vals.push(Number(digitos.slice(i, i + 2)))
+  vals.push(vals.reduce((s, v, i) => s + v * (i || 1), 0) % 103, 106)
+  return vals.flatMap(v => [...C128[v]].map(Number))
+}
+function Barras({ valor }: { valor: string }) {
+  const larguras = code128c(valor), total = larguras.reduce((s, w) => s + w, 0)
+  let x = 0
+  return (
+    <svg className="danfe-barras" viewBox={`0 0 ${total} 40`} preserveAspectRatio="none" role="img" aria-label={`Código de barras da chave ${valor}`}>
+      {larguras.map((w, i) => { const r = i % 2 === 0 ? <rect key={i} x={x} y={0} width={w} height={40} /> : null; x += w; return r })}
+    </svg>
+  )
+}
+
+const f2 = (v: number | null | undefined) => (v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const f4 = (v: number | null | undefined) => (v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+const fq = (v: number | null | undefined) => (v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 4 })
+const dia = (iso: string | null | undefined) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : ''
+const hora = (iso: string | null | undefined) => iso && iso.length > 16 ? iso.slice(11, 19) : ''
+const doc = (d: string | null | undefined) => !d ? '' : d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : d
+const cep = (c: string | null | undefined) => c && c.length === 8 ? `${c.slice(0, 5)}-${c.slice(5)}` : c ?? ''
+const fone = (f: string | null | undefined) => { const d = (f ?? '').replace(/\D/g, ''); return d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : f ?? '' }
+const chaveFmt = (c: string) => c.replace(/(\d{4})(?=\d)/g, '$1 ')
+const linhaEnd = (e?: End) => e ? [[e.lgr, e.nro].filter(Boolean).join(', '), e.cpl].filter(Boolean).join(' - ') : ''
+const FRETE: Record<string, string> = { '0': '0 - Por conta do emitente', '1': '1 - Por conta do destinatário', '2': '2 - Por conta de terceiros', '3': '3 - Próprio, por conta do remetente', '4': '4 - Próprio, por conta do destinatário', '9': '9 - Sem frete' }
+const PAG: Record<string, string> = { '01': 'Dinheiro', '02': 'Cheque', '03': 'Cartão de crédito', '04': 'Cartão de débito', '05': 'Crédito loja', '10': 'Vale alimentação', '11': 'Vale refeição', '12': 'Vale presente', '13': 'Vale combustível', '15': 'Boleto bancário', '16': 'Depósito bancário', '17': 'PIX', '18': 'Transferência', '19': 'Fidelidade', '90': 'Sem pagamento', '99': 'Outros' }
+
+/** Campo da DANFE: rótulo pequeno em cima e o valor embaixo. */
+const F = ({ l, v, cls, r }: { l: string; v: React.ReactNode; cls?: string; r?: boolean }) => <div className={`danfe-f${cls ? ` ${cls}` : ''}${r ? ' r' : ''}`}><span>{l}</span><b>{v || '\u00a0'}</b></div>
+
+export function DanfeDoc({ nota: n }: { nota: Nota }) {
+  const d = n.danfe, t = n.total, tt = d?.totais
+  const vol = d?.transp.vols ?? []
+  const somaVol = (k: 'qtd' | 'pesol' | 'pesob') => vol.some(v => v[k] !== null) ? vol.reduce((s, v) => s + (v[k] ?? 0), 0) : null
+  const emitEnd = d?.emit.end
+  return (
+    <article className="danfe">
+      <div className="danfe-canhoto">
+        <div className="danfe-canhoto-txt">
+          <F l="" v={<>RECEBEMOS DE {n.emit.nome} OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO. EMISSÃO: {dia(n.emissao)} · VALOR TOTAL: R$ {f2(t.vnf)} · DESTINATÁRIO: {n.dest.nome}</>} cls="danfe-canhoto-msg" />
+          <div className="danfe-linha"><F l="Data de recebimento" v="" cls="w30" /><F l="Identificação e assinatura do recebedor" v="" cls="cresce" /></div>
+        </div>
+        <div className="danfe-canhoto-nf"><b>NF-e</b><span>Nº {n.numero.padStart(9, '0').replace(/(\d{3})(\d{3})(\d{3})/, '$1.$2.$3')}</span><span>Série {n.serie ?? ''}</span></div>
+      </div>
+      <div className="danfe-corte" aria-hidden />
+
+      <div className="danfe-cab">
+        <div className="danfe-emit">
+          <b className="danfe-emit-nome">{n.emit.nome}</b>
+          {d?.emit.fantasia && <small>{d.emit.fantasia}</small>}
+          {emitEnd && <span>{linhaEnd(emitEnd)}<br />{[emitEnd.bairro, cep(emitEnd.cep)].filter(Boolean).join(' - ')}<br />{[emitEnd.mun, emitEnd.uf].filter(Boolean).join(' - ')}{emitEnd.fone ? ` · Fone ${fone(emitEnd.fone)}` : ''}</span>}
+        </div>
+        <div className="danfe-tit">
+          <b>DANFE</b>
+          <small>Documento Auxiliar da Nota Fiscal Eletrônica</small>
+          <div className="danfe-tipo"><span>0 - Entrada<br />1 - Saída</span><b>{d?.tpnf ?? '1'}</b></div>
+          <b className="danfe-num">Nº {n.numero.padStart(9, '0').replace(/(\d{3})(\d{3})(\d{3})/, '$1.$2.$3')}</b>
+          <span>Série {n.serie ?? ''} · Folha 1/1</span>
+        </div>
+        <div className="danfe-chave">
+          <Barras valor={n.chave} />
+          <F l="Chave de acesso" v={chaveFmt(n.chave)} cls="danfe-chave-num" />
+          <p>Consulta de autenticidade no portal nacional da NF-e www.nfe.fazenda.gov.br/portal ou no site da Sefaz autorizadora</p>
+        </div>
+      </div>
+      <div className="danfe-linha">
+        <F l="Natureza da operação" v={n.natureza} cls="cresce" />
+        <F l="Protocolo de autorização de uso" v={n.protocolo ? `${n.protocolo}${d?.protocolo_em ? ` - ${dia(d.protocolo_em)} ${hora(d.protocolo_em)}` : ''}` : n.autorizada ? '' : 'SEM AUTORIZAÇÃO NO XML'} cls="w40" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Inscrição estadual" v={d?.emit.ie} cls="cresce" />
+        <F l="Insc. estadual do subst. trib." v={d?.emit.iest} cls="cresce" />
+        <F l="CNPJ / CPF" v={doc(n.emit.cnpj)} cls="cresce" />
+      </div>
+
+      <h3>Destinatário / remetente</h3>
+      <div className="danfe-linha">
+        <F l="Nome / razão social" v={n.dest.nome} cls="cresce" />
+        <F l="CNPJ / CPF" v={doc(n.dest.cnpj)} cls="w25" />
+        <F l="Data da emissão" v={dia(n.emissao)} cls="w15" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Endereço" v={linhaEnd(d?.dest.end)} cls="cresce" />
+        <F l="Bairro / distrito" v={d?.dest.end.bairro} cls="w20" />
+        <F l="CEP" v={cep(d?.dest.end.cep)} cls="w12" />
+        <F l="Data da saída / entrada" v={dia(n.saida)} cls="w15" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Município" v={d?.dest.end.mun} cls="cresce" />
+        <F l="Fone / fax" v={fone(d?.dest.end.fone)} cls="w20" />
+        <F l="UF" v={d?.dest.end.uf} cls="w6" />
+        <F l="Inscrição estadual" v={d?.dest.ie} cls="w20" />
+        <F l="Hora da saída / entrada" v={hora(n.saida)} cls="w15" />
+      </div>
+
+      {d && (d.dups.length > 0 || d.fatura || d.pag.length > 0) && <>
+        <h3>Fatura / duplicatas</h3>
+        <div className="danfe-linha danfe-dups">
+          {d.dups.length ? d.dups.map((x, i) => <F key={i} l={`Duplicata ${x.n ?? i + 1}`} v={<>Venc. {dia(x.venc)}<br />R$ {f2(x.valor)}</>} cls="danfe-dup" />)
+            : d.fatura ? <F l={`Fatura ${d.fatura.nfat ?? ''}`} v={`Original R$ ${f2(d.fatura.vorig)} · Desconto R$ ${f2(d.fatura.vdesc)} · Líquido R$ ${f2(d.fatura.vliq)}`} cls="cresce" />
+              : <F l="Pagamento" v={d.pag.map(p => `${PAG[p.forma ?? ''] ?? p.forma ?? ''} R$ ${f2(p.valor)}`).join(' · ')} cls="cresce" />}
+        </div>
+      </>}
+
+      <h3>Cálculo do imposto</h3>
+      <div className="danfe-linha">
+        <F l="Base de cálc. do ICMS" v={f2(tt?.vbc)} r cls="cresce" />
+        <F l="Valor do ICMS" v={f2(t.vicms)} r cls="cresce" />
+        <F l="Base de cálc. ICMS S.T." v={f2(tt?.vbcst)} r cls="cresce" />
+        <F l="Valor do ICMS subst." v={f2(t.vst)} r cls="cresce" />
+        <F l="V. imp. importação" v={f2(tt?.vii)} r cls="cresce" />
+        <F l="V. FCP" v={f2(tt?.vfcp)} r cls="cresce" />
+        <F l="Valor total dos produtos" v={f2(t.vprod)} r cls="cresce" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Valor do frete" v={f2(t.vfrete)} r cls="cresce" />
+        <F l="Valor do seguro" v={f2(t.vseg)} r cls="cresce" />
+        <F l="Desconto" v={f2(t.vdesc)} r cls="cresce" />
+        <F l="Outras despesas" v={f2(t.voutro)} r cls="cresce" />
+        <F l="Valor total do IPI" v={f2(t.vipi)} r cls="cresce" />
+        <F l="V. tot. tributos" v={f2(tt?.vtottrib)} r cls="cresce" />
+        <F l="Valor total da nota" v={f2(t.vnf)} r cls="cresce danfe-forte" />
+      </div>
+
+      <h3>Transportador / volumes transportados</h3>
+      <div className="danfe-linha">
+        <F l="Nome / razão social" v={d?.transp.nome} cls="cresce" />
+        <F l="Frete" v={FRETE[d?.transp.modfrete ?? ''] ?? d?.transp.modfrete} cls="w20" />
+        <F l="Placa do veículo" v={d?.transp.placa} cls="w12" />
+        <F l="UF" v={d?.transp.placa_uf} cls="w6" />
+        <F l="CNPJ / CPF" v={doc(d?.transp.doc)} cls="w20" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Endereço" v={d?.transp.end} cls="cresce" />
+        <F l="Município" v={d?.transp.mun} cls="w25" />
+        <F l="UF" v={d?.transp.uf} cls="w6" />
+        <F l="Inscrição estadual" v={d?.transp.ie} cls="w20" />
+      </div>
+      <div className="danfe-linha">
+        <F l="Quantidade" v={somaVol('qtd') === null ? '' : fq(somaVol('qtd'))} r cls="cresce" />
+        <F l="Espécie" v={[...new Set(vol.map(v => v.esp).filter(Boolean))].join(', ')} cls="cresce" />
+        <F l="Marca" v={[...new Set(vol.map(v => v.marca).filter(Boolean))].join(', ')} cls="cresce" />
+        <F l="Numeração" v={[...new Set(vol.map(v => v.nvol).filter(Boolean))].join(', ')} cls="cresce" />
+        <F l="Peso bruto" v={somaVol('pesob') === null ? '' : f4(somaVol('pesob')).replace(/0+$/, '').replace(/,$/, ',0')} r cls="cresce" />
+        <F l="Peso líquido" v={somaVol('pesol') === null ? '' : f4(somaVol('pesol')).replace(/0+$/, '').replace(/,$/, ',0')} r cls="cresce" />
+      </div>
+
+      <h3>Dados dos produtos / serviços</h3>
+      <table className="danfe-itens">
+        <thead><tr>
+          <th>Código</th><th className="danfe-desc">Descrição do produto / serviço</th><th>NCM/SH</th><th>O/CST</th><th>CFOP</th><th>Un.</th>
+          <th className="r">Quant.</th><th className="r">Valor unit.</th><th className="r">Valor total</th><th className="r">Desc.</th><th className="r">B. cálc. ICMS</th><th className="r">Valor ICMS</th><th className="r">Valor IPI</th><th className="r">Alíq. ICMS</th><th className="r">Alíq. IPI</th>
+        </tr></thead>
+        <tbody>{n.itens.map(i => (
+          <tr key={i.n}>
+            <td>{i.cprod}</td>
+            <td className="danfe-desc">{i.descricao}{i.ean ? <small> · EAN {i.ean}</small> : null}{i.lotes.length > 0 && <small><br />{i.lotes.map(l => `Lote ${l.lote}${l.qtd !== null ? ` qtd ${fq(l.qtd)}` : ''}${l.validade ? ` val. ${dia(l.validade)}` : ''}`).join(' · ')}</small>}{i.info && !i.lotes.length ? <small><br />{i.info}</small> : null}</td>
+            <td>{i.ncm}</td>
+            <td>{i.fiscal ? `${i.fiscal.orig ?? ''}${i.fiscal.cst ?? ''}` : ''}</td>
+            <td>{i.cfop}</td>
+            <td>{i.unidade}</td>
+            <td className="r">{f4(i.qtd)}</td>
+            <td className="r">{f4(i.vunit)}</td>
+            <td className="r">{f2(i.vprod)}</td>
+            <td className="r">{f2(i.vdesc)}</td>
+            <td className="r">{f2(i.fiscal?.vbc)}</td>
+            <td className="r">{f2(i.vicms)}</td>
+            <td className="r">{f2(i.vipi)}</td>
+            <td className="r">{f2(i.fiscal?.picms)}</td>
+            <td className="r">{f2(i.fiscal?.pipi)}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+
+      <h3>Dados adicionais</h3>
+      <div className="danfe-linha danfe-adic">
+        <F l="Informações complementares" v={<span className="danfe-pre">{d?.infcpl ?? ''}</span>} cls="cresce" />
+        <F l="Reservado ao fisco" v={<span className="danfe-pre">{d?.infadfisco ?? ''}</span>} cls="w30" />
+      </div>
+      <p className="danfe-rodape">Representação da NF-e gerada pelo YUP Intelligence a partir do XML importado na conferência de recebimento.</p>
+    </article>
+  )
+}
+
+/** Tela cheia com a DANFE e o botão de imprimir. */
+export default function DanfeModal({ notaId, fechar }: { notaId: number; fechar: () => void }) {
+  const { data, error, loading, reload } = useApi<{ id: number; nota: Nota; completa: boolean }>(`dash/recebimento-nota?id=${notaId}`)
+  const fecharRef = useRef(fechar); fecharRef.current = fechar
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') fecharRef.current() }
+    window.addEventListener('keydown', esc); document.body.classList.add('danfe-aberta')
+    return () => { window.removeEventListener('keydown', esc); document.body.classList.remove('danfe-aberta', 'imprimindo-danfe') }
+  }, [])
+  const imprimir = () => {
+    document.body.classList.add('imprimindo-danfe')
+    const fim = () => { document.body.classList.remove('imprimindo-danfe'); window.removeEventListener('afterprint', fim) }
+    window.addEventListener('afterprint', fim)
+    window.print()
+  }
+  return createPortal(
+    <div className="danfe-modal" role="dialog" aria-modal="true" aria-label={data ? `Nota fiscal ${data.nota.numero}` : 'Nota fiscal'}>
+      <div className="danfe-barra">
+        <b>{data ? `NF ${data.nota.numero}${data.nota.serie ? `-${data.nota.serie}` : ''} · ${data.nota.emit.nome ?? ''}` : 'Nota fiscal'}</b>
+        <div>
+          <button type="button" className="btn small" onClick={imprimir} disabled={!data}><Printer size={15} aria-hidden />Imprimir</button>
+          <button type="button" className="btn secondary small" onClick={fechar}><X size={15} aria-hidden />Fechar</button>
+        </div>
+      </div>
+      {data && !data.completa && <div className="notice danfe-aviso">Esta nota foi importada antes da visualização completa: endereços, transporte, duplicatas e impostos por item ficam em branco. Para preencher, use “Incluir XML” nesta conferência e envie o mesmo XML de novo.</div>}
+      <div className="danfe-folha">
+        {loading && !data ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} /> : data ? <DanfeDoc nota={data.nota} /> : null}
+      </div>
+    </div>,
+    document.body,
+  )
+}

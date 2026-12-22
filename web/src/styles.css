@@ -2053,3 +2053,73 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
   .pvs .pv-prod .pvs-sel { align-self: start; padding-top: 2px; }
   .pvs .pv-prod > .pv-acao { grid-column: 2; justify-self: stretch; }
 }
+
+/* ---------- DANFE (visualização da NF-e na conferência de recebimento) ---------- */
+body.danfe-aberta { overflow: hidden; }
+.danfe-modal { position: fixed; inset: 0; z-index: 80; background: #5b6266; display: flex; flex-direction: column; }
+.danfe-barra { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.danfe-barra > div { display: flex; gap: 8px; }
+.danfe-barra .btn { display: inline-flex; align-items: center; gap: 6px; }
+.danfe-aviso { margin: 10px auto 0; max-width: 210mm; width: calc(100% - 24px); box-sizing: border-box; }
+.danfe-folha { flex: 1; overflow: auto; padding: 16px 12px 40px; }
+.danfe { width: 210mm; min-height: 297mm; margin: 0 auto; box-sizing: border-box; padding: 8mm 7mm; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 8.5px; line-height: 1.2; box-shadow: 0 4px 24px rgba(0,0,0,.35); }
+.danfe h3 { margin: 5px 0 1px; font-size: 7.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0; }
+.danfe-linha { display: flex; margin-top: -1px; }
+.danfe-linha > .danfe-f + .danfe-f { margin-left: -1px; }
+.danfe-f { border: 1px solid #000; border-radius: 3px; padding: 1px 4px 2px; min-height: 22px; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; }
+.danfe-f > span { font-size: 6px; text-transform: uppercase; line-height: 1.15; }
+.danfe-f > b { font-size: 9px; font-weight: 600; overflow-wrap: anywhere; }
+.danfe-f.r > b { text-align: right; }
+.danfe-f.cresce { flex: 1 1 0; }
+.danfe-f.w6 { flex: 0 0 6%; } .danfe-f.w12 { flex: 0 0 12%; } .danfe-f.w15 { flex: 0 0 15%; } .danfe-f.w20 { flex: 0 0 20%; } .danfe-f.w25 { flex: 0 0 25%; } .danfe-f.w30 { flex: 0 0 30%; } .danfe-f.w40 { flex: 0 0 40%; }
+.danfe-forte > b { font-size: 10px; font-weight: 800; }
+.danfe-canhoto { display: flex; border: 1px solid #000; border-radius: 3px; }
+.danfe-canhoto-txt { flex: 1; min-width: 0; }
+.danfe-canhoto-txt .danfe-f { border: 0; border-bottom: 1px solid #000; border-radius: 0; }
+.danfe-canhoto-txt .danfe-linha .danfe-f { border-bottom: 0; }
+.danfe-canhoto-txt .danfe-linha .danfe-f + .danfe-f { border-left: 1px solid #000; margin-left: 0; }
+.danfe-canhoto-msg > b { font-size: 7px; font-weight: 400; }
+.danfe-canhoto-nf { flex: 0 0 26mm; border-left: 1px solid #000; display: grid; place-content: center; text-align: center; gap: 1px; font-size: 9px; }
+.danfe-canhoto-nf b { font-size: 13px; }
+.danfe-corte { border-top: 1px dashed #000; margin: 4px 0 5px; }
+.danfe-cab { display: grid; grid-template-columns: 1fr 34mm 1.15fr; border: 1px solid #000; border-radius: 3px; min-height: 34mm; }
+.danfe-emit { padding: 4px 6px; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: center; }
+.danfe-emit-nome { font-size: 11px; }
+.danfe-emit span { font-size: 8px; }
+.danfe-tit { border-left: 1px solid #000; border-right: 1px solid #000; padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; }
+.danfe-tit > b:first-child { font-size: 15px; letter-spacing: .02em; }
+.danfe-tit small { font-size: 7px; }
+.danfe-tipo { display: flex; align-items: center; gap: 8px; font-size: 7.5px; text-align: left; margin: 2px 0; }
+.danfe-tipo b { border: 1px solid #000; padding: 1px 6px; font-size: 12px; }
+.danfe-num { font-size: 10px; }
+.danfe-chave { padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; justify-content: center; }
+.danfe-barras { width: 100%; height: 12mm; display: block; fill: #000; }
+.danfe-chave-num { border: 0 !important; padding: 0 !important; min-height: 0 !important; text-align: center; }
+.danfe-chave-num > b { font-size: 9px; letter-spacing: .03em; }
+.danfe-chave p { margin: 0; font-size: 7px; text-align: center; }
+.danfe-cab + .danfe-linha { margin-top: -1px; }
+.danfe-dups { flex-wrap: wrap; }
+.danfe-dup { flex: 0 0 auto; min-width: 24mm; }
+.danfe-itens { width: 100%; border-collapse: collapse; font-size: 7px; }
+.danfe .danfe-itens th, .danfe .danfe-itens td { border: 1px solid #000; background: none; position: static; padding: 1px 2px; vertical-align: top; }
+.danfe-itens th { font-size: 6px; font-weight: 600; text-transform: uppercase; text-align: center; }
+.danfe-itens td.r, .danfe-itens th.r { text-align: right; }
+.danfe-itens td { font-size: 7.5px; }
+.danfe-itens td.danfe-desc { text-align: left; }
+.danfe-itens small { font-size: 6.5px; }
+.danfe-itens tbody tr { break-inside: avoid; }
+.danfe-adic .danfe-f { min-height: 26mm; }
+.danfe-pre { white-space: pre-wrap; font-weight: 400; font-size: 7.5px; }
+.danfe-rodape { margin: 4px 0 0; font-size: 6.5px; color: #333; }
+.rec-nota-acoes { white-space: nowrap; }
+.rec-nota-acoes .btn { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
+@media (max-width: 860px) { .danfe-folha { padding: 8px 0 24px; } .danfe { transform-origin: top left; zoom: calc(100vw / 220mm); } }
+@media print {
+  @page { size: A4 portrait; margin: 6mm; }
+  body.imprimindo-danfe > *:not(.danfe-modal) { display: none !important; }
+  body.imprimindo-danfe .danfe-modal { position: static; background: none; display: block; }
+  body.imprimindo-danfe .danfe-barra, body.imprimindo-danfe .danfe-aviso { display: none !important; }
+  body.imprimindo-danfe .danfe-folha { padding: 0; overflow: visible; }
+  body.imprimindo-danfe .danfe { width: 100%; min-height: 0; padding: 0; box-shadow: none; zoom: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.imprimindo-danfe .danfe-itens thead { display: table-header-group; }
+}

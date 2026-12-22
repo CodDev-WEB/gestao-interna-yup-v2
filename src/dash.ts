@@ -16,7 +16,7 @@ import { controleEmpresa, controleNota, lerNota } from './controleNotas'
 import { pedidoItens } from './pedido'
 import { auditoriaBonificacao } from './bonificacao'
 import { custoInfladoBonificacao } from './bonificacaoCusto'
-import { detalheRecebimento, listarRecebimentos } from './recebimento'
+import { detalheRecebimento, listarRecebimentos, notaRecebimento } from './recebimento'
 import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
@@ -645,6 +645,8 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       return listarRecebimentos(db)
     case 'recebimento':
       return detalheRecebimento(db, q)
+    case 'recebimento-nota':
+      return notaRecebimento(db, q)
     case 'vet-receitas': case 'vet-receita': case 'vet-medicos': case 'vet-config': case 'vet-tutores':
       try {
         return await (path === 'vet-receitas' ? vetReceitas(db, q) : path === 'vet-receita' ? vetReceita(db, q) : path === 'vet-medicos' ? vetMedicos(db) : path === 'vet-tutores' ? vetTutores(db, q) : vetConfigAdmin(db))
