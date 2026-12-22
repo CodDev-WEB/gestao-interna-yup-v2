@@ -2379,3 +2379,51 @@ body.danfe-aberta { overflow: hidden; }
 .vet-modo button { border: 0; background: transparent; padding: 5px 10px; border-radius: 7px; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .vet-modo button:hover:not(:disabled) { color: var(--ink); background: #fff; }
 .vet-modo button[aria-pressed='true'] { background: #fff; color: var(--turquoise-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); cursor: default; }
+/* Ajustes de layout: estoque */
+.pvs-conteudo { margin-inline: auto; max-width: 1280px; }
+.pvs.so-estoque { grid-template-columns: minmax(0, 1fr); }
+.pvs.so-estoque .pvs-topo { padding: 12px max(32px, calc((100% - 1280px) / 2 + 32px)); }
+.pvs-topo-marca { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.pvs-topo-marca img { width: 44px; height: 44px; object-fit: contain; background: #fff; border: 1px solid var(--borda); border-radius: 10px; padding: 4px; flex: none; }
+.pvs-topo-marca small { display: block; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvs-topo-usuario { display: flex; align-items: center; gap: 10px; }
+.pvs-topo-usuario b { font-weight: 600; font-size: 14px; }
+.pvs-topo-usuario .pvs-avatar { width: 34px; height: 34px; font-size: 13px; }
+.pvs-topo-usuario .pvs-btn { min-height: 38px; padding: 0 14px; font-size: 14px; }
+.pvs.so-estoque .pvs-sair-topo { display: none; }
+
+/* Filtros de setor: quebram em linhas, sem barra de rolagem aparente */
+.pvs .pv-chips { flex-wrap: wrap; overflow: visible; gap: 8px; }
+.pvs .pv-chips button { border-color: var(--borda-2); color: var(--tinta-2); }
+.pvs .pv-chips button[aria-pressed='true'] { background: var(--tinta); border-color: var(--tinta); color: #fff; }
+
+/* Produtos: lista contínua com divisórias em vez de caixas soltas */
+.pvs .pv-lista { gap: 0; border: 1px solid var(--borda); border-radius: 12px; overflow: hidden; background: var(--papel); }
+.pvs .pv-lista > li.pv-prod, .pvs .pv-lista > li > .pv-prod { border: 0; border-radius: 0; border-bottom: 1px solid #e7eeec; padding: 12px 18px; gap: 14px; }
+.pvs .pv-lista > li:last-child.pv-prod { border-bottom: 0; }
+.pvs .pv-lista .pv-prod:hover { background: #f6faf9; }
+.pvs .pv-lista .pv-prod.pv-alt { background: #f6f9f8; padding-left: 52px; }
+.pvs .pv-lista .pv-prod.pvs-marcado { background: #eef8f6; box-shadow: inset 3px 0 0 var(--acao); }
+.pvs .pv-prod-info { gap: 2px; }
+.pvs .pv-prod-info b { font-size: 14.5px; line-height: 1.35; color: var(--tinta); }
+.pvs .pv-prod-info small { font-size: 12.5px; color: var(--nevoa); }
+.pvs .pv-prod-tags { margin-top: 4px; }
+.pvs .pv-preco { font-variant-numeric: tabular-nums; }
+
+/* Em análise vazio: mais leve */
+.pvs-analise { border-color: var(--borda); }
+.pvs-analise-cab { background: transparent; padding: 16px 18px 12px; border-bottom-color: var(--borda); }
+.pvs-analise-cab > span { font-family: var(--titulo); font-weight: 650; font-size: 16px; }
+.pvs-analise-corpo { padding: 14px 18px 18px; }
+.pvs-analise-corpo > .vp-hint:only-child { margin: 0; font-size: 14px; line-height: 1.5; }
+
+@media (max-width: 900px) {
+  .pvs.so-estoque .pvs-topo { padding: 10px 16px; }
+  .pvs-topo-marca img { width: 36px; height: 36px; }
+  .pvs-topo-marca small { max-width: 52vw; }
+  .pvs-topo-usuario b, .pvs-topo-usuario .pvs-avatar { display: none; }
+  .pvs-topo-usuario .pvs-btn { min-height: 36px; padding: 0 10px; }
+  .pvs .pv-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
+  .pvs .pv-chips::-webkit-scrollbar { display: none; }
+  .pvs .pv-lista > li.pv-prod, .pvs .pv-lista > li > .pv-prod { padding: 12px 14px; }
+}

@@ -150,8 +150,8 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   else conteudo = <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => ir('nova')} soVer={soEstoque} sel={sel} setSel={setSel} />
 
   return (
-    <div className="pvs">
-      <aside className="pvs-lado" aria-label="Menu">
+    <div className={`pvs${soEstoque ? ' so-estoque' : ''}`}>
+      {!soEstoque && <aside className="pvs-lado" aria-label="Menu">
         <div className="pvs-marca"><img src={logo} alt="" /><span><b>Portal clínico</b><small>{eu.config.clinica_nome || 'Clínica veterinária'}</small></span></div>
         <nav className="pvs-menu">
           {menu.map(x => (
@@ -167,16 +167,25 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
           <span><b>{soEstoque ? eu.medico.nome : `Dr(a). ${eu.medico.nome}`}</b><small>{eu.medico.crmv ? `CRMV-${eu.medico.uf} ${eu.medico.crmv}` : 'Consulta de estoque'}</small></span>
           <button className="pvs-sair" onClick={() => sair()} aria-label="Sair" title="Sair"><LogOut size={18} /></button>
         </div>
-      </aside>
+      </aside>}
       <div className="pvs-corpo">
         <header className="pvs-topo">
-          <div><small>{soEstoque ? 'Consulta de estoque' : 'Portal do veterinário'}</small><h1>{titulo}</h1></div>
+          {soEstoque ? (
+            <div className="pvs-topo-marca"><img src={logo} alt="" /><div><small>{eu.config.clinica_nome || 'Consulta de estoque'}</small><h1>Estoque da loja</h1></div></div>
+          ) : <div><small>Portal do veterinário</small><h1>{titulo}</h1></div>}
           {!soEstoque && (
             <div className="pvs-topo-acoes">
               <form className="pvs-busca" onSubmit={e => { e.preventDefault(); ir('pacientes') }} role="search">
                 <Search size={16} aria-hidden /><input value={buscaPac} onChange={e => setBuscaPac(e.target.value)} placeholder="Buscar paciente ou tutor" aria-label="Buscar paciente ou tutor" />
               </form>
               <button className="pvs-btn" onClick={() => ir('nova')}><Plus size={17} aria-hidden />Nova receita</button>
+            </div>
+          )}
+          {soEstoque && (
+            <div className="pvs-topo-usuario">
+              <span className="pvs-avatar" aria-hidden>{iniciais(eu.medico.nome)}</span>
+              <b>{eu.medico.nome}</b>
+              <button className="pvs-btn sec" onClick={() => sair()}><LogOut size={16} aria-hidden />Sair</button>
             </div>
           )}
           <button className="pvs-sair pvs-sair-topo" onClick={() => sair()} aria-label="Sair"><LogOut size={18} /></button>
