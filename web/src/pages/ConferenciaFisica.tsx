@@ -6,7 +6,7 @@
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import { ArrowLeft, Camera, Minus, Usb, CheckCircle2, ClipboardList, Lock, Plus, Printer, Scale, Search, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowLeft, Camera, Minus, ShoppingBag, Usb, CheckCircle2, ClipboardList, Lock, Plus, Printer, Scale, Search, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, useApi } from '../api'
 import { SUBABAS_CF } from '../nav'
@@ -27,6 +27,7 @@ type Item = {
   idfornecedor: number | null; fornecedor: string | null; iddocumento_entrada: number | null; nota: string | null; data_entrada: string | null; qtd_recebida: number | null
   qtd_fisica: number | null; contado_em: string | null; contado_por: string | null; qtd_esperada: number | null; saldo_fonte: string | null; saldo_provisorio: boolean
   custo_unitario: number | null; titulo: string; status: Status; situacao: Situacao; diferenca: number | null; valor_diferenca: number | null
+  vendido_qtd?: number | null; vendido_valor?: number | null; devolvido_qtd?: number | null; vendas_qtd_docs?: number | null
 }
 type Conf = {
   id: number; titulo: string; origem: Record<string, unknown>; status: Status; criado_por: string | null; criado_em: string; iniciado_em: string | null
@@ -47,6 +48,19 @@ const difTxt = (v: number | null) => v === null ? '—' : v > 0 ? `+${dec(v)}` :
 const lerNumero = (s: string) => { const t = s.trim().replace(/\./g, '').replace(',', '.'); if (t === '') return null; const n = Number(t); return Number.isFinite(n) ? n : NaN }
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Belem' }).format(new Date())
 const somaDias = (iso: string, d: number) => { const [y, m, dd] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + d)).toISOString().slice(0, 10) }
+
+/** Vendido entre a entrada e a contagem (ou até agora, se ainda não contado). */
+function Vendido({ i }: { i: Item }) {
+  if (i.vendido_qtd === null || i.vendido_qtd === undefined) return <span className="cf-sub">sem entrada</span>
+  const pctRec = i.qtd_recebida ? i.vendido_qtd / i.qtd_recebida * 100 : null
+  return (
+    <span title={`Da entrada (${data(i.data_entrada)}) até ${i.contado_em ? `a contagem (${dataHora(i.contado_em)})` : 'agora (ainda não contado)'}${i.devolvido_qtd ? ` · ${dec(i.devolvido_qtd)} devolvido(s) por clientes já descontado(s)` : ''}`}>
+      <strong>{dec(i.vendido_qtd)}</strong>
+      <small className="cf-sub">{brl(i.vendido_valor ?? 0)} · {int(i.vendas_qtd_docs ?? 0)} venda{i.vendas_qtd_docs === 1 ? '' : 's'}</small>
+      {pctRec !== null && <small className="cf-sub">{pct(pctRec, 0)} do recebido{i.qtd_fisica === null ? ' · até agora' : ''}</small>}
+    </span>
+  )
+}
 
 function Situ({ s }: { s: Situacao }) {
   return <span className={`cf-sit cf-sit-${s}`}>{NOME_SIT[s]}</span>
@@ -285,7 +299,7 @@ function EscolherProdutos({ prods, setProds, codigos, setCodigos }: { prods: Pro
 
 // ───────────────────────────── Uma conferência ─────────────────────────────
 
-type Detalhe = { conferencia: Conf; itens: Item[]; alteracoes: Alteracao[]; estoque_lido_em: string | null }
+type Detalhe = { conferencia: Conf; itens: Item[]; alteracoes: Alteracao[]; estoque_lido_em: string | null; vendas_ate?: string | null }
 
 function Detalhe({ id }: { id: number }) {
   const [codigoInicial] = useParam('codigo')
@@ -329,6 +343,7 @@ function Detalhe({ id }: { id: number }) {
         <span className={`pill ${COR_STATUS[c.status]}`}>{NOME_STATUS[c.status]}</span>
         <span className="cf-sub">{int(c.contados)} de {int(c.itens)} contados{c.iniciado_em ? ` · início ${dataHora(c.iniciado_em)}` : ''}{c.finalizado_em ? ` · finalizada ${dataHora(c.finalizado_em)} por ${c.finalizado_por ?? '—'}` : ''}</span>
         {r.estoque_lido_em && <span className="cf-sub">Estoque do ERP lido em {dataHora(r.estoque_lido_em)}</span>}
+        {r.vendas_ate && <span className="cf-sub">Vendas carregadas até {dataHora(r.vendas_ate)}</span>}
       </div>
       {msg && <p className={msg.tipo === 'ok' ? 'cf-ok' : 'cf-erro'} role={msg.tipo === 'erro' ? 'alert' : 'status'}>{msg.texto}</p>}
       {!fechada && provisorios > 0 && <p className="hint cf-aviso">{provisorios} produto(s) foram contados depois da última leitura do estoque do ERP. A quantidade esperada deles é provisória e se confirma na próxima sincronização (até 30 minutos).</p>}
@@ -344,8 +359,9 @@ function Detalhe({ id }: { id: number }) {
 }
 
 function resumo(itens: Item[]) {
-  const s = { total: itens.length, contados: 0, pendentes: 0, conformes: 0, faltas: 0, sobras: 0, uf: 0, us: 0, valor: 0, semSaldo: 0 }
+  const s = { total: itens.length, contados: 0, pendentes: 0, conformes: 0, faltas: 0, sobras: 0, uf: 0, us: 0, valor: 0, semSaldo: 0, vendido: 0, vendidoValor: 0, recebido: 0 }
   for (const i of itens) {
+    if (i.vendido_qtd !== null && i.vendido_qtd !== undefined) { s.vendido += i.vendido_qtd; s.vendidoValor += i.vendido_valor ?? 0; s.recebido += i.qtd_recebida ?? 0 }
     if (i.situacao === 'pendente') { s.pendentes++; continue }
     s.contados++
     if (i.situacao === 'sem_saldo') { s.semSaldo++; continue }
@@ -367,6 +383,8 @@ function Indicadores({ itens }: { itens: Item[] }) {
       <Metric icon={<TrendingDown size={18} />} tone="red" label="Falta" value={`${int(s.faltas)} produtos`} detail={`${dec(s.uf)} unidades a menos`} />
       <Metric icon={<TrendingUp size={18} />} tone="gold" label="Sobra" value={`${int(s.sobras)} produtos`} detail={`${dec(s.us)} unidades a mais`} />
       <Metric icon={<Scale size={18} />} tone="blue" label="Valor das diferenças" value={brl(s.valor)} detail="Diferença × custo médio no momento da contagem" />
+      <Metric icon={<ShoppingBag size={18} />} tone="purple" label="Vendido no período" value={`${dec(s.vendido)} un.`}
+        detail={<>{brl(s.vendidoValor)} entre a entrada e a contagem{s.recebido ? ` · ${pct(s.vendido / s.recebido * 100, 0)} do recebido` : ''}</>} />
     </div>
   )
 }
@@ -491,7 +509,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
       {visiveis.length === 0 ? <Empty>{sit === 'pendente' ? 'Nenhum produto pendente. Confira as divergências e finalize.' : 'Nenhum produto com esses filtros.'}</Empty> : (
         <div className="table-wrap cards-sm cf-tabela-wrap"><table className="cf-tabela">
           <thead><tr>
-            <th>Código / EAN</th><th>Produto</th><th>Fornecedor</th><th>Nota e entrada</th><th className="r">Recebida</th>
+            <th>Código / EAN</th><th>Produto</th><th>Fornecedor</th><th>Nota e entrada</th><th className="r">Recebida</th><th className="r" title="Vendido (menos devoluções de clientes) entre a entrada e a contagem">Vendido no período</th>
             <th className="r">Física</th><th className="r">Esperada</th><th className="r">Diferença</th><th>Situação</th>
           </tr></thead>
           <tbody>{visiveis.map(i => (
@@ -501,6 +519,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
               <td data-label="Fornecedor">{i.fornecedor ?? '—'}</td>
               <td data-label="Nota e entrada" className="cf-nw">{i.nota ? `NF ${i.nota}` : '—'}<small className="cf-sub">{data(i.data_entrada)}</small></td>
               <td data-label="Recebida" className="r">{qtdTxt(i.qtd_recebida)}</td>
+              <td data-label="Vendido no período" className="r"><Vendido i={i} /></td>
               <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={() => { somados.current.delete(i.id); recarregar(); proximo(i.id) }} /></td>
               <td data-label="Esperada" className="r">
                 {i.qtd_fisica === null ? <span className="cf-sub">após contar</span> : (
@@ -600,6 +619,29 @@ function Painel({ itens }: { itens: Item[] }) {
       </section>
       <TopLista titulo="Maiores faltas" itens={faltas} nome={nome} cor={COR_GRAFICO.falta} />
       <TopLista titulo="Maiores sobras" itens={sobras} nome={nome} cor={COR_GRAFICO.sobra} />
+      <section className="aud-card cf-largo">
+        <h3>Entrada, venda e contagem</h3>
+        <p className="hint">Para cada produto: o que entrou na nota, o que foi vendido da entrada até a contagem (devoluções de clientes já descontadas) e o que foi contado.
+          “Sobra da entrada” é recebido menos vendido: quando a contagem fica abaixo disso, faltou mercadoria que veio na nota (ou havia saldo de antes que não aparece aqui).</p>
+        <div className="table-wrap cards-sm"><table>
+          <thead><tr><th>Produto</th><th>Entrada</th><th className="r">Recebido</th><th className="r">Vendido no período</th><th className="r">Sobra da entrada</th><th className="r">Física</th><th className="r">Esperada (ERP)</th><th className="r">Diferença</th></tr></thead>
+          <tbody>{[...itens].sort((a, b) => (b.vendido_qtd ?? -1) - (a.vendido_qtd ?? -1)).map(i => {
+            const resto = i.qtd_recebida !== null && i.vendido_qtd !== null && i.vendido_qtd !== undefined ? i.qtd_recebida - i.vendido_qtd : null
+            return (
+              <tr key={i.id}>
+                <td data-label="Produto">{i.descricao}<small className="cf-sub">Cód. {i.idmercadoriavariacao}</small></td>
+                <td data-label="Entrada" className="cf-nw">{data(i.data_entrada)}<small className="cf-sub">{i.nota ? `NF ${i.nota}` : ''}</small></td>
+                <td data-label="Recebido" className="r">{qtdTxt(i.qtd_recebida)}</td>
+                <td data-label="Vendido no período" className="r"><Vendido i={i} /></td>
+                <td data-label="Sobra da entrada" className="r">{resto === null ? '—' : dec(resto)}</td>
+                <td data-label="Física" className="r">{qtdTxt(i.qtd_fisica)}</td>
+                <td data-label="Esperada (ERP)" className="r">{i.qtd_fisica === null ? '—' : qtdTxt(i.qtd_esperada)}</td>
+                <td data-label="Diferença" className={`r cf-dif ${i.situacao === 'falta' ? 'cf-txt-falta' : i.situacao === 'sobra' ? 'cf-txt-sobra' : ''}`}>{difTxt(i.diferenca)}</td>
+              </tr>
+            )
+          })}</tbody>
+        </table></div>
+      </section>
     </div>
   )
 }
@@ -814,13 +856,14 @@ export function RelatorioConferencia() {
               <div className="table-wrap cards-sm"><table className="cf-tabela">
                 <thead><tr>
                   {th('contado_em', 'Data e responsável')}{th('descricao', 'Produto')}{th('fornecedor', 'Fornecedor')}{th('nota', 'Nota fiscal')}
-                  {th('qtd_esperada', 'Esperada', 'r')}{th('qtd_fisica', 'Física', 'r')}{th('diferenca', 'Diferença', 'r')}{th('valor_diferenca', 'Valor', 'r')}{th('situacao', 'Situação')}
+                  {th('vendido_qtd', 'Vendido', 'r')}{th('qtd_esperada', 'Esperada', 'r')}{th('qtd_fisica', 'Física', 'r')}{th('diferenca', 'Diferença', 'r')}{th('valor_diferenca', 'Valor', 'r')}{th('situacao', 'Situação')}
                 </tr></thead>
                 <tbody>{linhas.map(i => (
                   <tr key={i.id} className={`cf-tr-${i.situacao}`}>
                     <td data-label="Data e responsável" title={`Conferência: ${i.titulo}`}><span className="cf-nw">{dataHora(i.contado_em)}</span><small className="cf-sub">{i.contado_por ?? '—'}</small></td>
                     <td data-label="Produto">{i.descricao}<small className="cf-sub">Cód. {i.idmercadoriavariacao}{i.codigobarras ? ` · EAN ${i.codigobarras}` : ''}</small></td><td data-label="Fornecedor">{i.fornecedor ?? '—'}</td>
                     <td data-label="Nota fiscal">{i.nota ? `NF ${i.nota}` : '—'}</td>
+                    <td data-label="Vendido" className="r">{i.vendido_qtd === null || i.vendido_qtd === undefined ? '—' : dec(i.vendido_qtd)}</td>
                     <td data-label="Qtd. esperada" className="r">{qtdTxt(i.qtd_esperada)}</td><td data-label="Qtd. física" className="r">{qtdTxt(i.qtd_fisica)}</td>
                     <td data-label="Diferença" className={`r ${i.situacao === 'falta' ? 'cf-txt-falta' : i.situacao === 'sobra' ? 'cf-txt-sobra' : ''}`}>{difTxt(i.diferenca)}</td>
                     <td data-label="Valor" className="r cf-nw">{i.valor_diferenca === null ? '—' : brl(i.valor_diferenca)}</td>
@@ -828,6 +871,7 @@ export function RelatorioConferencia() {
                   </tr>))}</tbody>
                 <tfoot><tr>
                   <td data-label="">Total</td><td data-label="">{int(linhas.length)} contagens</td><td data-label="" /><td data-label="" />
+                  <td data-label="Vendido" className="r">{dec(linhas.reduce((s, i) => s + (i.vendido_qtd ?? 0), 0))}</td>
                   <td data-label="Qtd. esperada" className="r">{dec(linhas.reduce((s, i) => s + (i.qtd_esperada ?? 0), 0))}</td>
                   <td data-label="Qtd. física" className="r">{dec(linhas.reduce((s, i) => s + (i.qtd_fisica ?? 0), 0))}</td>
                   <td data-label="Diferença" className="r">{difTxt(linhas.reduce((s, i) => s + (i.diferenca ?? 0), 0))}</td>

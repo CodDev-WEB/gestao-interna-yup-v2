@@ -2705,7 +2705,7 @@ th button.cf-th { white-space: nowrap; }
   .cf-filtros, .cf-rel-filtros, .cf-acoes, .sub-tabs { display: none !important; }
 }
 .cf-cod, .cf-nw { white-space: nowrap; }
-@media (min-width: 1100px) { .cf-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .cf-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .cf-cod small, .cf-nw small { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
 
 @media (max-width: 760px) { .cf-duas { grid-template-columns: 1fr; } }
@@ -2725,3 +2725,5 @@ th button.cf-th { white-space: nowrap; }
 .cf-bip-prod + .cf-bip-prod { border-top: 1px solid var(--line); padding-top: 12px; }
 .cf-bip-prod strong { font-size: 17px; }
 .cf-bip-confs { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cf-painel > .cf-largo { grid-column: 1 / -1; }
