@@ -755,7 +755,7 @@ await test('Simples Nacional: faixa e alíquota efetiva do Anexo I', () => {
 await test('conferência física: esperada pela linha do tempo, recontagem, finalização, correção registrada, ERP intocado', async () => {
   // Produto fictício: entrou 100 (nota fictícia), vendeu 30 depois. Esperada no instante da contagem = 70.
   await sb.exec(`insert into erp_mercadoria (_idmercadoria, descricao, idgrupo) values (88801, 'RACAO TESTE 1KG', 1) on conflict do nothing`)
-  await sb.exec(`insert into erp_mercadoria_variacao (_idmercadoriavariacao, idmercadoria, descricao, codigobarras) values (88801, 88801, 'RACAO TESTE 1KG', '7890000088801') on conflict do nothing`)
+  await sb.exec(`insert into erp_mercadoria_variacao (_idmercadoriavariacao, idmercadoria, descricao, codigobarras) values (88801, 88801, '', '7890000088801') on conflict do nothing`)
   await sb.exec(`insert into erp_mercadoria_estoque (_idempresa, _idlocalestoque, _idmercadoriavariacao, qtdsaldo) values (1, 1, 88801, 70) on conflict do nothing`)
   await sb.exec(`insert into erp_mercadoria_custo (_idempresa, _idmercadoriavariacao, valcusto, valcustomedio) values (1, 88801, 10, 12) on conflict do nothing`)
   await sb.exec(`insert into erp_documento (_iddocumento, idempresa, idpessoa, datahora, numero, tipomovimento, tipomovimentofinanceiro, status, modelo) values
@@ -770,7 +770,8 @@ await test('conferência física: esperada pela linha do tempo, recontagem, fina
     await assert.rejects(sb.query(`select cf_criar('{"titulo":"x"}'::jsonb, 'teste')`), /Escolha uma nota/)
     const c = (await one<{ r: { id: number; itens: number } }>(`select cf_criar('{"titulo":"Nota 123","nota":"88801"}'::jsonb, 'teste') as r`)).r
     assert.equal(c.itens, 1)
-    const it = await one<{ id: string; nota: string; qtd_recebida: string; codigobarras: string }>(`select id::text, nota, qtd_recebida::text, codigobarras from cf_item where conferencia_id = ${c.id}`)
+    const it = await one<{ id: string; nota: string; qtd_recebida: string; codigobarras: string; descricao: string }>(`select id::text, nota, qtd_recebida::text, codigobarras, descricao from cf_item where conferencia_id = ${c.id}`)
+    assert.equal(it.descricao, 'RACAO TESTE 1KG', 'nome vem da mercadoria quando a variação está em branco')
     assert.equal(it.nota, '123'); assert.equal(Number(it.qtd_recebida), 100); assert.equal(it.codigobarras, '7890000088801')
     await assert.rejects(sb.query(`select cf_contar(${it.id}, -1, 'teste')`), /negativa/)
     await assert.rejects(sb.query(`select cf_finalizar(${c.id}, 'teste')`), /pendentes/)

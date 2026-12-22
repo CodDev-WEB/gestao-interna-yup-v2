@@ -168,7 +168,7 @@ begin
   )
   insert into public.cf_item (conferencia_id, idmercadoriavariacao, descricao, codigobarras, grupo, setor, idfornecedor, fornecedor,
                               iddocumento_entrada, nota, data_entrada, qtd_recebida)
-  select v_id, l.idmercadoriavariacao, coalesce(v.descricao, m.descricao), v.codigobarras, g.descricao, sc.setor, l.idforn,
+  select v_id, l.idmercadoriavariacao, coalesce(nullif(trim(v.descricao), ''), m.descricao), v.codigobarras, g.descricao, sc.setor, l.idforn,
          nullif(trim(concat_ws(' ', pe.nome, pe.sobrenome)), ''), l.iddoc, d.numero, l.data_entrada, l.qtd
     from linhas l
     join public.erp_mercadoria_variacao v on v._idmercadoriavariacao = l.idmercadoriavariacao
