@@ -2123,3 +2123,6 @@ body.danfe-aberta { overflow: hidden; }
   body.imprimindo-danfe .danfe { width: 100%; min-height: 0; padding: 0; box-shadow: none; zoom: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body.imprimindo-danfe .danfe-itens thead { display: table-header-group; }
 }
+.rec-preco-antes { color: var(--ink-2); font-size: 13px; }
+.rec-hist summary { cursor: pointer; font-size: 12px; color: var(--turquoise-ink); }
+.rec-hist small { display: block; }

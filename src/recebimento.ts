@@ -394,6 +394,12 @@ function montarItem(chave: string, ls: Linha[]) {
     // Preço
     preco_historico: [] as { data: string; de: number; para: number; usuario: string | null }[], preco_desde: null as string | null, preco_motivo: null as string | null,
     preco_dif_ref: null as number | null, preco_dif_ref_pct: null as number | null,
+    // Auditoria do reajuste: preço vigente quando a nota foi lançada × preço de agora, contra a referência.
+    reajuste: null as null | {
+      lancado_em: string | null; antes: number | null; depois: number | null; alterado_em: string | null; alterado_por: string | null; alteracoes: number
+      dias_apos_lancamento: number | null; antes_ref_pct: number | null; depois_ref_pct: number | null
+      situacao: 'aguardando_lancamento' | 'ok_sem_reajuste' | 'nao_reajustado' | 'reajustado_ok' | 'reajustado_abaixo' | 'reajustado_acima' | 'baixou_preco' | 'sem_preco' | 'sem_referencia'
+    },
     setor: null as string | null, markup_alvo: null as number | null, markup_origem: null as string | null,
     preco_venda: null as number | null, preco_ref: null as number | null, markup_atual: null as number | null, margem_real_pct: null as number | null,
     deixa_de_ganhar: 0, ultimas_compras: [] as { data: string; numero: string | null; custo: number; qtd: number }[], menor_custo: null as number | null, pago_a_mais: 0,
@@ -651,6 +657,41 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
         .slice(0, 5).map(h => ({ data: h.datahora, de: n(h.valprecotual), para: n(h.valpreconovo), usuario: h.nomeusuarioalteracao }))
       const ult = item.preco_historico[0]
       item.preco_desde = ult?.data ?? null
+      {
+        // Marco: o lançamento desta mercadoria no ERP (o último, se entrou em mais de um documento).
+        const datas = (erpDe.get(item.chave) ?? []).map(l => dataDoc.get(Number(l._iddocumento)) ?? '').filter(Boolean).sort()
+        const marco = datas.length ? datas[datas.length - 1] : null
+        const todas = hist.filter(h => Number(h._idmercadoriavariacao) === id && Number(h._idtabela) === (tabelaDe.get(id) ?? 1) && Math.abs(n(h.valpreconovo) - n(h.valprecotual)) >= 0.005)
+          .sort((a, b) => a.datahora.localeCompare(b.datahora))
+        // Alterações feitas a partir do dia da chegada da nota (o reajuste costuma vir junto com o lançamento ou logo depois).
+        const desde = marco ? (dataNota < marco.slice(0, 10) ? dataNota : marco.slice(0, 10)) : null
+        const depoisDe = desde ? todas.filter(h => h.datahora.slice(0, 10) >= desde) : []
+        const refPct = (v: number | null) => v !== null && rep && rep > 0 ? r2((v / (rep * markup) - 1) * 100) : null
+        const antes = depoisDe.length ? n(depoisDe[0].valprecotual) : pv
+        const ultAlt = depoisDe[depoisDe.length - 1]
+        const ref = rep && rep > 0 ? rep * markup : null
+        let situacao: NonNullable<typeof item.reajuste>['situacao']
+        if (!marco) situacao = 'aguardando_lancamento'
+        else if (!pv) situacao = 'sem_preco'
+        else if (!ref) situacao = 'sem_referencia'
+        else if (!depoisDe.length) situacao = antes !== null && antes >= ref * 0.99 ? 'ok_sem_reajuste' : 'nao_reajustado'
+        else if (antes !== null && pv < antes - 0.005) situacao = 'baixou_preco'
+        else if (pv < ref * 0.99) situacao = 'reajustado_abaixo'
+        else if (pv > ref * 1.15) situacao = 'reajustado_acima'
+        else situacao = 'reajustado_ok'
+        item.reajuste = {
+          lancado_em: marco, antes, depois: pv, alterado_em: ultAlt?.datahora ?? null, alterado_por: ultAlt?.nomeusuarioalteracao ?? null, alteracoes: depoisDe.length,
+          dias_apos_lancamento: ultAlt && marco ? Math.max(0, Math.round((Date.parse(diaDe(ultAlt.datahora)) - Date.parse(diaDe(marco))) / DIA)) : null,
+          antes_ref_pct: refPct(antes), depois_ref_pct: refPct(pv), situacao,
+        }
+        const r = item.reajuste
+        const quem = r.alterado_por ? ` por ${r.alterado_por}` : ''
+        if (situacao === 'nao_reajustado' && ref && pv) add({ nivel: 'erro', codigo: 'preco_nao_reajustado', texto: `${nome}: nota lançada em ${br(diaDe(marco!))} e o preço continua ${fmt(pv)}, ${Math.abs(r.depois_ref_pct ?? 0).toFixed(1).replace('.', ',')}% abaixo da referência de ${fmt(ref)} (custo ${fmt(rep!)} × ${q(markup)}).`, acao: `Quem lançou a compra deve atualizar o preço de venda para ${fmt(ref)} junto com o lançamento.` })
+        else if (situacao === 'reajustado_abaixo' && ref && pv) add({ nivel: 'atencao', codigo: 'reajuste_abaixo', texto: `${nome}: preço alterado de ${fmt(antes ?? 0)} para ${fmt(pv)} em ${br(diaDe(r.alterado_em!))}${quem}, mas ficou ${Math.abs(r.depois_ref_pct ?? 0).toFixed(1).replace('.', ',')}% abaixo da referência de ${fmt(ref)}.`, acao: `Complete o reajuste para ${fmt(ref)} ou registre o motivo (preço de concorrência, promoção).` })
+        else if (situacao === 'baixou_preco' && ref && pv) add({ nivel: pv < ref * 0.99 ? 'erro' : 'atencao', codigo: 'preco_baixado', texto: `${nome}: depois da chegada desta nota o preço foi baixado de ${fmt(antes ?? 0)} para ${fmt(pv)} em ${br(diaDe(r.alterado_em!))}${quem}; referência ${fmt(ref)}.`, acao: 'Confirme com o responsável o motivo da redução (o custo desta compra não justifica baixar).' })
+        else if (situacao === 'reajustado_acima' && ref && pv) add({ nivel: 'info', codigo: 'reajuste_acima', texto: `${nome}: preço alterado para ${fmt(pv)} em ${br(diaDe(r.alterado_em!))}${quem}, ${r.depois_ref_pct!.toFixed(1).replace('.', ',')}% acima da referência de ${fmt(ref)}.`, acao: 'Confira se o preço continua competitivo.' })
+        if (r.dias_apos_lancamento !== null && r.dias_apos_lancamento > 2 && situacao !== 'aguardando_lancamento') add({ nivel: 'info', codigo: 'reajuste_atrasado', texto: `${nome}: o preço foi alterado ${r.dias_apos_lancamento} dias depois do lançamento da nota${quem}; nesse intervalo vendeu a ${fmt(antes ?? 0)}.`, acao: 'Atualize o preço no mesmo momento em que lança a compra.' })
+      }
       if (pv) {
         // Por que o preço é este: a última alteração, o custo naquela época e o custo de agora.
         const partes: string[] = []
@@ -766,6 +807,8 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       pago_a_mais: soma(i => i.pago_a_mais), deixa_de_ganhar: soma(i => i.deixa_de_ganhar), custo_indevido: r2(achados.filter(a => a.codigo === 'custo_lancado').reduce((s, a) => s + (a.impacto ?? 0), 0)),
       contados, falta_fornecedor: soma(i => i.dif_fornecedor && i.dif_fornecedor < 0 ? -i.dif_fornecedor * (i.custo_correto || i.custo_nota || 0) : 0),
       dif_estoque_valor: soma(i => i.valor_dif_estoque ?? 0), dif_estoque_falta: soma(i => i.valor_dif_estoque && i.valor_dif_estoque < 0 ? -i.valor_dif_estoque : 0), dif_estoque_sobra: soma(i => i.valor_dif_estoque && i.valor_dif_estoque > 0 ? i.valor_dif_estoque : 0),
+      precos: (() => { const c = (k: string[]) => saida.filter(i => i.reajuste && k.includes(i.reajuste.situacao)).length
+        return { certos: c(['ok_sem_reajuste', 'reajustado_ok', 'reajustado_acima']), a_corrigir: c(['nao_reajustado', 'reajustado_abaixo', 'baixou_preco']), aguardando: c(['aguardando_lancamento']), avaliados: saida.filter(i => i.reajuste).length } })(),
     },
   }
 }

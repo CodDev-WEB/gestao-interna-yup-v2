@@ -4,7 +4,7 @@
 // O documento de auditoria sai pelos botões Excel/PDF do topo (lêem a tela inteira).
 
 import { Fragment, lazy, Suspense, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Receipt, Save, Search, Settings, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
+import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Receipt, Save, Search, Settings, Tag, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, useParam } from '../ui'
@@ -12,6 +12,23 @@ const DanfeModal = lazy(() => import('./Danfe'))
 
 type Lote = { lote: string; qtd: number | null; validade: string | null; nota: string; bonificacao: boolean }
 type Cont = { recebido: number | null; avariado: number | null; fisico: number | null; observacao: string; contado_por: string | null; contado_em: string }
+type Reajuste = {
+  lancado_em: string | null; antes: number | null; depois: number | null; alterado_em: string | null; alterado_por: string | null; alteracoes: number
+  dias_apos_lancamento: number | null; antes_ref_pct: number | null; depois_ref_pct: number | null
+  situacao: 'aguardando_lancamento' | 'ok_sem_reajuste' | 'nao_reajustado' | 'reajustado_ok' | 'reajustado_abaixo' | 'reajustado_acima' | 'baixou_preco' | 'sem_preco' | 'sem_referencia'
+}
+const SITUACAO_PRECO: Record<Reajuste['situacao'], { label: string; tom: 'good' | 'bad' | 'warn' | 'neutral' }> = {
+  aguardando_lancamento: { label: 'Aguardando lançamento', tom: 'neutral' },
+  ok_sem_reajuste: { label: 'Certo: preço já cobria', tom: 'good' },
+  reajustado_ok: { label: 'Certo: reajustado', tom: 'good' },
+  reajustado_acima: { label: 'Reajustado acima da ref.', tom: 'warn' },
+  nao_reajustado: { label: 'Não reajustou', tom: 'bad' },
+  reajustado_abaixo: { label: 'Reajuste abaixo da ref.', tom: 'bad' },
+  baixou_preco: { label: 'Preço baixado', tom: 'bad' },
+  sem_preco: { label: 'Sem preço', tom: 'bad' },
+  sem_referencia: { label: 'Sem referência', tom: 'neutral' },
+}
+const pctRef = (v: number | null) => v === null ? '' : Math.abs(v) < 1 ? 'na referência' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1).replace('.', ',')}% da ref.`
 type Item = {
   chave: string; cprod: string; ean: string | null; emit_cnpj: string; descricao_nota: string; unidade: string; notas: string[]
   idmercadoriavariacao: number | null; produto: string | null; vinculo: 'ean' | 'manual' | 'erp' | null; fator: number; fator_origem: string
@@ -21,6 +38,7 @@ type Item = {
   lancado: boolean; qtd_lancada: number; custo_lancado: number | null; lotes_lancados: string[]; validades_lancadas: string[]; sistema_sem_nota: number | null; estoque_antes: number | null; sistema_contagem: number | null; contagem_apos_lancamento: boolean
   preco_historico: { data: string; de: number; para: number; usuario: string | null }[]; preco_desde: string | null; preco_motivo: string | null; preco_dif_ref: number | null; preco_dif_ref_pct: number | null
   setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
+  reajuste?: Reajuste | null
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
   contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; esperado_depois: number | null; sistema_depois: number | null
   nivel: 'erro' | 'atencao' | 'ok'
@@ -37,6 +55,7 @@ type Total = {
   notas: number; produtos: number; unidades: number; valor_notas: number; valor_faturado: number; valor_bonificado: number; bonificacao_pct: number | null
   erros: number; atencoes: number; impacto_erros: number; pago_a_mais: number; deixa_de_ganhar: number; custo_indevido: number; contados: number
   falta_fornecedor: number; dif_estoque_valor: number; dif_estoque_falta: number; dif_estoque_sobra: number
+  precos?: { certos: number; a_corrigir: number; aguardando: number; avaliados: number }
 }
 type Detalhe = { auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
 type SetorMk = { setor: string; itens: number; praticado: number | null; p25: number | null; p75: number | null; alvo: number | null; usado: number; origem: 'definido' | 'praticado' | 'padrao' }
@@ -55,7 +74,7 @@ const ROTULO: Record<string, string> = {
   compra_como_bonificacao: 'Compra lançada como bonificação', status_r: 'Nota pendente no ERP', atraso: 'Lançamento com atraso', linha_sem_produto: 'Linha sem produto no ERP',
   total_lancado: 'Total lançado diferente', cnpj_loja: 'CNPJ da loja', fator_embalagem: 'Fator de embalagem', sem_cadastro: 'Produto sem cadastro', ean_duplicado: 'Código de barras repetido',
   qtd_lancada: 'Quantidade lançada errada', custo_lancado: 'Custo lançado errado', lote_generico: 'Lote genérico no ERP', lote_diferente: 'Lote diferente', validade_diferente: 'Validade diferente',
-  validade_curta: 'Validade curta', preco_acima: 'Preço acima das últimas compras', markup_abaixo: 'Preço abaixo do markup', sem_preco: 'Sem preço de venda',
+  validade_curta: 'Validade curta', preco_acima: 'Preço acima das últimas compras', markup_abaixo: 'Preço abaixo do markup', preco_nao_reajustado: 'Preço não reajustado no lançamento', reajuste_abaixo: 'Reajuste abaixo da referência', preco_baixado: 'Preço baixado depois da compra', reajuste_acima: 'Reajuste acima da referência', reajuste_atrasado: 'Reajuste feito dias depois do lançamento', sem_preco: 'Sem preço de venda',
   falta_fornecedor: 'Falta do fornecedor', sobra_fornecedor: 'Sobra do fornecedor', avaria_recebimento: 'Avaria no recebimento', divergencia_estoque: 'Estoque físico × sistema',
   contagem_pendente: 'Contagem pendente', entrada_manual: 'Entrada manual suspeita',
 }
@@ -67,6 +86,10 @@ const EXPLICA: Record<string, string> = {
   lote_generico: 'Lote "1" no ERP não identifica nada: o controle de validade, a venda do lote mais velho primeiro e um eventual recall dependem do lote certo.',
   divergencia_estoque: 'A contagem foi feita antes de guardar a mercadoria nova. A diferença entre o físico e o sistema já existia antes deste recebimento: é perda, venda errada ou entrada antiga mal lançada.',
   falta_fornecedor: 'Unidade cobrada e não entregue é dinheiro pago a mais. Precisa ser registrada no recebimento para o fornecedor reconhecer.',
+  preco_nao_reajustado: 'Ao lançar a compra, o preço de venda precisa ser revisto com o custo novo. Se ficou o preço antigo e ele não cobre a referência, a loja vende a mercadoria nova com margem menor.',
+  reajuste_abaixo: 'O preço foi mexido, mas não chegou ao custo desta compra × markup do setor.',
+  preco_baixado: 'Uma compra não costuma justificar baixar o preço de venda; confirme o motivo com quem alterou.',
+  reajuste_atrasado: 'Entre o lançamento e o reajuste, o estoque novo foi vendido pelo preço antigo.',
   markup_abaixo: 'O preço de venda deve cobrir o custo de reposição com o markup padrão. Abaixo disso a loja vende o estoque inteiro ganhando menos do que precisa.',
   preco_acima: 'O mesmo produto já foi comprado mais barato. A diferença, vezes a quantidade, é o quanto esta compra custou a mais.',
   fator_embalagem: 'Display/caixa vira várias unidades na prateleira. Lançado como 1, o estoque e o custo unitário ficam errados.',
@@ -259,6 +282,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
         <Metric icon={<Percent size={18} />} tone="gold" label="Custo lançado a mais" value={brl(t.custo_indevido)} detail="custo no ERP acima do custo correto" />
         <Metric icon={<TrendingDown size={18} />} tone="gold" label="Pago a mais" value={brl(t.pago_a_mais)} detail="contra o menor preço das 3 últimas compras" />
         <Metric icon={<Percent size={18} />} tone="turquoise" label="Deixa de ganhar" value={brl(t.deixa_de_ganhar)} detail="preço abaixo do markup padrão × estoque" />
+        {t.precos && <Metric icon={<Tag size={18} />} tone={t.precos.a_corrigir ? 'red' : 'green'} label="Preço após o lançamento" value={`${int(t.precos.certos)} certo(s)`} detail={`${int(t.precos.a_corrigir)} a corrigir · ${int(t.precos.aguardando)} aguardando lançamento`} />}
         <Metric icon={<Truck size={18} />} tone="red" label="Falta do fornecedor" value={brl(t.falta_fornecedor)} detail="cobrado e não entregue" />
         <Metric icon={<Boxes size={18} />} tone={t.dif_estoque_falta > 0 ? 'red' : 'green'} label="Físico × sistema" value={brl(t.dif_estoque_valor)} detail={`${int(t.contados)} de ${int(t.produtos)} contados · falta ${brl(t.dif_estoque_falta)} · sobra ${brl(t.dif_estoque_sobra)}`} />
       </div>
@@ -363,17 +387,29 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <h2>Preço, markup e margem</h2>
-        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × markup do setor (definido em Configurar; sem definição, o praticado no setor). Margem real sobre o custo médio correto. Embaixo de cada produto, o porquê do preço atual: última alteração (quem, quando, de quanto), o custo naquele dia e o custo de hoje. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
+        <p>Custo de reposição = custo desta nota (sem a bonificação). Preço de referência = custo de reposição × markup do setor (definido em Configurar; sem definição, o praticado no setor). Margem real sobre o custo médio correto. Preço antes → depois: o preço que valia quando a nota foi lançada e o de agora, cada um comparado com a referência, com quem alterou e quando (auditoria do lançamento da compra). Embaixo de cada produto, o porquê do preço atual: última alteração (quem, quando, de quanto), o custo naquele dia e o custo de hoje. Pago a mais = (custo − menor das 3 últimas compras) × quantidade.</p>
         <div className="table-wrap cards-sm"><table>
           <caption className="sr-only">Preço e markup</caption>
-          <thead><tr><th>Produto</th><th className="r">Custo de reposição</th><th>Últimas compras</th><th className="r">Pago a mais</th><th className="r">Preço atual no sistema</th><th className="r">Markup</th><th className="r">Preço de referência</th><th className="r">Atual × referência</th><th className="r">Margem real</th><th className="r">Deixa de ganhar</th></tr></thead>
+          <thead><tr><th>Produto</th><th className="r">Custo de reposição</th><th>Últimas compras</th><th className="r">Pago a mais</th><th className="r">Preço antes → depois do lançamento</th><th>Situação do preço</th><th className="r">Markup</th><th className="r">Preço de referência</th><th className="r">Atual × referência</th><th className="r">Margem real</th><th className="r">Deixa de ganhar</th></tr></thead>
           <tbody>{d.itens.filter(i => i.idmercadoriavariacao).map(i => (
             <tr key={i.chave}>
               <td data-label="Produto" className="wrap"><div className="log-cel">{nomeDe(i)}{i.preco_motivo && <small className="rec-motivo">{i.preco_motivo}</small>}</div></td>
               <td data-label="Custo de reposição" className="r money">{i.custo_nota === null ? '—' : brl(i.custo_nota)}</td>
               <td data-label="Últimas compras" className="wrap"><div className="log-cel">{i.ultimas_compras.length ? i.ultimas_compras.map(u => <small key={`${u.data}${u.numero}`}>{br(u.data)} NF {u.numero ?? '—'}: {brl(u.custo)}</small>) : <span className="muted">sem compra anterior</span>}</div></td>
               <td data-label="Pago a mais" className="r money">{i.pago_a_mais > 0 ? <span className="bon-ruim">{brl(i.pago_a_mais)}</span> : '—'}</td>
-              <td data-label="Preço atual no sistema" className="r money"><div className="log-cel">{i.preco_venda === null ? <span className="bon-ruim">sem preço</span> : <b>{brl(i.preco_venda)}</b>}{i.preco_desde && <small>desde {br(i.preco_desde.slice(0, 10))}</small>}{i.preco_historico.map((h, k) => <small key={k}>{br(h.data.slice(0, 10))}: {brl(h.de)} → {brl(h.para)}{h.usuario ? ` · ${h.usuario}` : ''}</small>)}</div></td>
+              <td data-label="Preço antes → depois" className="r money"><div className="log-cel">{(() => {
+                const r = i.reajuste
+                if (!r || r.situacao === 'aguardando_lancamento') return <>{i.preco_venda === null ? <span className="bon-ruim">sem preço</span> : <b>{brl(i.preco_venda)}</b>}<small>{r ? 'nota ainda não lançada' : ''}</small></>
+                const mudou = r.alteracoes > 0
+                return <>
+                  <span className="rec-preco-antes">Antes: {r.antes === null ? '—' : brl(r.antes)}<small className={r.antes_ref_pct !== null && r.antes_ref_pct < -1 ? 'bon-ruim' : ''}> {pctRef(r.antes_ref_pct)}</small></span>
+                  <b className={r.depois_ref_pct !== null && r.depois_ref_pct < -1 ? 'bon-ruim' : ''}>Depois: {r.depois === null ? 'sem preço' : brl(r.depois)}{mudou && r.antes ? ` (${r.depois! >= r.antes ? '+' : '−'}${Math.abs((r.depois! / r.antes - 1) * 100).toFixed(1).replace('.', ',')}%)` : ''}</b>
+                  <small>{pctRef(r.depois_ref_pct)}</small>
+                  <small>{mudou ? `alterado em ${dataHora(r.alterado_em)}${r.alterado_por ? ` por ${r.alterado_por}` : ''}${r.alteracoes > 1 ? ` (${r.alteracoes} alterações)` : ''}` : 'sem alteração desde a compra'}</small>
+                  <small>lançada em {dataHora(r.lancado_em)}{r.dias_apos_lancamento ? ` · reajuste ${r.dias_apos_lancamento} dia(s) depois` : ''}</small>
+                </>
+              })()}{i.preco_historico.length > 0 && <details className="rec-hist"><summary>Histórico de preço</summary>{i.preco_historico.map((h, k) => <small key={k}>{br(h.data.slice(0, 10))}: {brl(h.de)} → {brl(h.para)}{h.usuario ? ` · ${h.usuario}` : ''}</small>)}</details>}</div></td>
+              <td data-label="Situação do preço">{i.reajuste ? <span className={`pill ${SITUACAO_PRECO[i.reajuste.situacao].tom}`}>{SITUACAO_PRECO[i.reajuste.situacao].label}</span> : '—'}</td>
               <td data-label="Markup" className="r"><div className="log-cel">{i.markup_atual === null ? '—' : <span className={i.markup_alvo && i.markup_atual < i.markup_alvo * 0.99 ? 'bon-ruim' : ''}>{dec(i.markup_atual)}×</span>}{i.markup_alvo && <small>alvo {dec(i.markup_alvo)}× · {i.setor}</small>}</div></td>
               <td data-label="Preço de referência" className="r money">{i.preco_ref === null ? '—' : brl(i.preco_ref)}</td>
               <td data-label="Atual × referência" className="r money"><div className="log-cel">{i.preco_dif_ref === null ? '—' : <span className={i.preco_dif_ref_pct !== null && i.preco_dif_ref_pct < -1 ? 'bon-ruim' : ''}>{i.preco_dif_ref > 0 ? '+' : i.preco_dif_ref < 0 ? '−' : ''}{brl(Math.abs(i.preco_dif_ref))}</span>}{i.preco_dif_ref_pct !== null && <small>{i.preco_dif_ref_pct > 0 ? '+' : ''}{pct(i.preco_dif_ref_pct, 1)}</small>}</div></td>
