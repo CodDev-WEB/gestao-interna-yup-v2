@@ -11,7 +11,7 @@ type Mes = {
   mes: string; futuro: boolean; em_andamento: boolean
   nfce: number; nfce_valor: number; nfe: number; nfe_valor: number; notas_qtd: number; notas_valor: number
   canceladas: number; canceladas_valor: number; outras_situacoes: number; outras_situacoes_valor: number
-  nao_receita: number; nao_receita_valor: number; vendas_sistema: number; pct_com_nota: number | null
+  nao_receita: number; nao_receita_valor: number; vendas_sistema: number; sem_nota: number; rbt12_vendas: number; pct_com_nota: number | null
   rbt12: number; rbt12_completa: boolean; faixa: number | null; aliquota_efetiva: number | null; das_estimado: number | null
 }
 type Resp = {
@@ -19,8 +19,9 @@ type Resp = {
   anexo: { faixa: number; ate: number; aliquota: number; deduzir: number }[]
   resumo: {
     notas_valor: number; notas_qtd: number; nfce: number; nfce_valor: number; nfe: number; nfe_valor: number
-    canceladas: number; canceladas_valor: number; vendas_sistema: number; das_estimado: number; ano_anterior_notas: number
+    canceladas: number; canceladas_valor: number; vendas_sistema: number; sem_nota: number; das_estimado: number; ano_anterior_notas: number
     referencia: { mes: string; rbt12: number; completa: boolean; faixa: number | null; aliquota_efetiva: number | null } | null
+    referencia_vendas: { rbt12: number; faixa: number | null; aliquota_efetiva: number | null } | null
   }
   meses: Mes[]
   nao_receita: { natureza: string; notas: number; valor: number }[]
@@ -74,13 +75,29 @@ function Painel({ r, loading, setAno }: { r: Resp; loading: boolean; setAno: (v:
           detail={`Até o sublimite de ICMS (${brl(r.sublimite)}). Até o teto do Simples (${brl(r.teto)}): ${restanteTeto >= 0 ? brl(restanteTeto) : 'ultrapassado'}`} />
       </div>
 
+      <section className="aud-card simples-card simples-semnota-card">
+        <h3>Valor não faturado em {r.ano}{fechado ? '' : ' até hoje'}</h3>
+        <p className="hint">Vendas registradas no sistema que não saíram em nota fiscal: vendas do sistema (já sem as devoluções) menos as notas de venda autorizadas.</p>
+        <div className="simples-comparo">
+          <div><span>Vendas no sistema</span><strong>{brl(s.vendas_sistema)}</strong></div>
+          <div><span>Notas emitidas</span><strong>{brl(s.notas_valor)}</strong><small>{s.vendas_sistema > 0 ? `${pct(s.notas_valor / s.vendas_sistema * 100)} das vendas` : ''}</small></div>
+          <div className="destaque"><span>Não faturado</span><strong>{brl(s.sem_nota)}</strong><small>{s.vendas_sistema > 0 ? `${pct(s.sem_nota / s.vendas_sistema * 100)} das vendas` : ''}</small></div>
+        </div>
+        {ref && r.resumo.referencia_vendas && (
+          <p className="simples-se">Se todas as vendas tivessem nota, a RBT12 de {nomeMes(ref.mes)} seria <strong>{brl(r.resumo.referencia_vendas.rbt12)}</strong>
+            {r.resumo.referencia_vendas.faixa ? <> ({r.resumo.referencia_vendas.faixa}ª faixa, alíquota efetiva de <strong>{pct4(r.resumo.referencia_vendas.aliquota_efetiva)}</strong>)</> : <>, <strong>acima do teto do Simples</strong></>}
+            {' '}em vez de {brl(ref.rbt12)} ({ref.faixa ? `${ref.faixa}ª faixa, ${pct4(ref.aliquota_efetiva)}` : 'acima do teto'}).
+            {r.resumo.referencia_vendas.rbt12 > r.sublimite && <> Passa do sublimite de ICMS ({brl(r.sublimite)}).</>}</p>
+        )}
+      </section>
+
       <section className="aud-card simples-card">
         <h3>Notas emitidas por mês em {r.ano}</h3>
         <p className="hint">Só notas autorizadas de venda. Canceladas e notas que não são venda (devolução de compra, por exemplo) ficam fora da soma. O valor é a soma dos itens de cada nota.</p>
         <div className="table-wrap cards-sm" tabIndex={0} role="region" aria-label="Notas por mês"><table className="simples-tabela">
           <thead><tr>
             <th>Mês</th><th className="r">NFC-e</th><th className="r">NF-e de venda</th><th className="r">Total das notas</th><th className="r">Canceladas</th>
-            <th className="r">Vendas no sistema</th><th className="r">RBT12</th><th className="r">Alíquota efetiva</th><th className="r">DAS estimado</th>
+            <th className="r">Vendas no sistema</th><th className="r">Não faturado</th><th className="r">RBT12</th><th className="r">Alíquota efetiva</th><th className="r">DAS estimado</th>
           </tr></thead>
           <tbody>
             {visiveis.map(m => (
@@ -91,6 +108,7 @@ function Painel({ r, loading, setAno }: { r: Resp; loading: boolean; setAno: (v:
                 <td data-label="Total das notas" className="r"><strong>{brl(m.notas_valor)}</strong><small className="simples-sub">{int(m.notas_qtd)} notas</small></td>
                 <td data-label="Canceladas" className="r">{m.canceladas ? <>{brl(m.canceladas_valor)}<small className="simples-sub">{int(m.canceladas)} notas</small></> : '—'}</td>
                 <td data-label="Vendas no sistema" className="r">{brl(m.vendas_sistema)}{m.pct_com_nota !== null && <small className="simples-sub">{pct(m.pct_com_nota)} com nota</small>}</td>
+                <td data-label="Não faturado" className="r simples-semnota">{brl(m.sem_nota)}{m.vendas_sistema > 0 && <small className="simples-sub">{pct(m.sem_nota / m.vendas_sistema * 100)} das vendas</small>}</td>
                 <td data-label="RBT12" className="r">{brl(m.rbt12)}{!m.rbt12_completa && <small className="simples-sub simples-aviso">incompleta</small>}</td>
                 <td data-label="Alíquota efetiva" className="r">{pct4(m.aliquota_efetiva)}{m.faixa && <small className="simples-sub">{m.faixa}ª faixa</small>}</td>
                 <td data-label="DAS estimado" className="r">{brl(m.das_estimado)}</td>
@@ -104,6 +122,7 @@ function Painel({ r, loading, setAno }: { r: Resp; loading: boolean; setAno: (v:
             <td data-label="Total das notas" className="r"><strong>{brl(s.notas_valor)}</strong><small className="simples-sub">{int(s.notas_qtd)} notas</small></td>
             <td data-label="Canceladas" className="r">{s.canceladas ? <>{brl(s.canceladas_valor)}<small className="simples-sub">{int(s.canceladas)} notas</small></> : '—'}</td>
             <td data-label="Vendas no sistema" className="r">{brl(s.vendas_sistema)}{s.vendas_sistema > 0 && <small className="simples-sub">{pct(s.notas_valor / s.vendas_sistema * 100)} com nota</small>}</td>
+            <td data-label="Não faturado" className="r simples-semnota">{brl(s.sem_nota)}{s.vendas_sistema > 0 && <small className="simples-sub">{pct(s.sem_nota / s.vendas_sistema * 100)} das vendas</small>}</td>
             <td data-label="RBT12" /><td data-label="Alíquota efetiva" />
             <td data-label="DAS estimado" className="r">{brl(s.das_estimado)}</td>
           </tr></tfoot>

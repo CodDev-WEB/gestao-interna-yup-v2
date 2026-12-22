@@ -69,12 +69,14 @@ export async function simplesNacional(db: Supabase, ano: number, hoje: string) {
   for (const d of diarias) { const x = por.get(String(d.data).slice(0, 7)); if (x) x.vendas_sistema += Number(d.faturamento_liquido) || 0 }
 
   const total = (m: string) => { const x = por.get(m); return x ? x.nfce_valor + x.nfe_valor : 0 }
+  const vendasMes = (m: string) => por.get(m)?.vendas_sistema ?? 0
   const mesHoje = hoje.slice(0, 7)
   const linhasAno = meses.filter(m => m.startsWith(String(ano))).map(m => {
     const x = por.get(m)!
     const janela = Array.from({ length: 12 }, (_, i) => menosMeses(m, i + 1))
     // A janela de 12 meses de 2 anos atrás não foi buscada: a RBT12 só usa o ano anterior e o atual, que estão no mapa.
     const rbt12 = r2(janela.reduce((s, j) => s + total(j), 0))
+    const rbt12Vendas = r2(janela.reduce((s, j) => s + vendasMes(j), 0))
     const completa = !!desde && janela[11] >= desde
     const a = aliquotaEfetiva(rbt12)
     const notas = r2(x.nfce_valor + x.nfe_valor)
@@ -84,11 +86,11 @@ export async function simplesNacional(db: Supabase, ano: number, hoje: string) {
       notas_qtd: x.nfce + x.nfe, notas_valor: notas,
       canceladas: x.canceladas, canceladas_valor: r2(x.canceladas_valor), outras_situacoes: x.outras_situacoes, outras_situacoes_valor: r2(x.outras_situacoes_valor),
       nao_receita: x.nao_receita, nao_receita_valor: r2(x.nao_receita_valor),
-      vendas_sistema: r2(x.vendas_sistema), pct_com_nota: x.vendas_sistema > 0 ? Math.round(notas / x.vendas_sistema * 10000) / 100 : null,
+      vendas_sistema: r2(x.vendas_sistema), sem_nota: r2(x.vendas_sistema - notas), rbt12_vendas: rbt12Vendas, pct_com_nota: x.vendas_sistema > 0 ? Math.round(notas / x.vendas_sistema * 10000) / 100 : null,
       rbt12, rbt12_completa: completa, faixa: a.faixa, aliquota_efetiva: a.efetiva, das_estimado: a.efetiva === null ? null : r2(notas * a.efetiva / 100),
     }
   })
-  const soma = (k: 'notas_valor' | 'nfce_valor' | 'nfe_valor' | 'vendas_sistema' | 'canceladas_valor' | 'das_estimado') => r2(linhasAno.reduce((s, l) => s + (Number(l[k]) || 0), 0))
+  const soma = (k: 'notas_valor' | 'nfce_valor' | 'nfe_valor' | 'vendas_sistema' | 'sem_nota' | 'canceladas_valor' | 'das_estimado') => r2(linhasAno.reduce((s, l) => s + (Number(l[k]) || 0), 0))
   const somaN = (k: 'notas_qtd' | 'nfce' | 'nfe' | 'canceladas') => linhasAno.reduce((s, l) => s + l[k], 0)
   const anoAnterior = r2(meses.filter(m => m.startsWith(String(ano - 1))).reduce((s, m) => s + total(m), 0))
   // Mês de referência: o mês atual no ano corrente, dezembro nos anos já fechados.
@@ -100,9 +102,11 @@ export async function simplesNacional(db: Supabase, ano: number, hoje: string) {
     teto: TETO, sublimite: SUBLIMITE, anexo: ANEXO_I,
     resumo: {
       notas_valor: soma('notas_valor'), notas_qtd: somaN('notas_qtd'), nfce: somaN('nfce'), nfce_valor: soma('nfce_valor'), nfe: somaN('nfe'), nfe_valor: soma('nfe_valor'),
-      canceladas: somaN('canceladas'), canceladas_valor: soma('canceladas_valor'), vendas_sistema: soma('vendas_sistema'), das_estimado: soma('das_estimado'),
+      canceladas: somaN('canceladas'), canceladas_valor: soma('canceladas_valor'), vendas_sistema: soma('vendas_sistema'), sem_nota: soma('sem_nota'), das_estimado: soma('das_estimado'),
       ano_anterior_notas: anoAnterior,
       referencia: ref ? { mes: ref.mes, rbt12: ref.rbt12, completa: ref.rbt12_completa, faixa: ref.faixa, aliquota_efetiva: ref.aliquota_efetiva } : null,
+      // Se todas as vendas do sistema tivessem nota: RBT12, faixa e alíquota do mês de referência.
+      referencia_vendas: ref ? (() => { const a = aliquotaEfetiva(ref.rbt12_vendas); return { rbt12: ref.rbt12_vendas, faixa: a.faixa, aliquota_efetiva: a.efetiva } })() : null,
     },
     meses: linhasAno,
     nao_receita: [...naoReceita.values()].map(n => ({ ...n, valor: r2(n.valor) })).sort((a, b) => b.valor - a.valor),
