@@ -398,105 +398,112 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   }
   const selIds = new Set(sel.map(x => x.idmercadoriavariacao))
   const alternar = (p: Prod) => setSel(v => v.some(x => x.idmercadoriavariacao === p.idmercadoriavariacao) ? v.filter(x => x.idmercadoriavariacao !== p.idmercadoriavariacao) : [...v, p])
-  const Cartao = ({ p, sub }: { p: Prod; sub?: boolean }) => {
+  const Acao = ({ p, marcado }: { p: Prod; marcado: boolean }) => p.disponibilidade === 'falta'
+    ? <button type="button" className="est-btn" onClick={() => void alternativas(p)} aria-expanded={alt?.id === p.idmercadoriavariacao}>{alt?.id === p.idmercadoriavariacao ? 'Fechar alternativas' : 'Ver alternativas'}</button>
+    : soVer ? null
+    : naReceita.has(p.idmercadoriavariacao) ? <button type="button" className="est-btn ok" onClick={irReceita}><Check size={14} aria-hidden />Na receita</button>
+    : <button type="button" className={`est-btn${marcado ? ' ativo' : ''}`} onClick={() => alternar(p)} aria-pressed={marcado}>{marcado ? <><Check size={14} aria-hidden />Selecionado</> : <><Plus size={14} aria-hidden />Selecionar</>}</button>
+  const Linha = ({ p, sub }: { p: Prod; sub?: boolean }) => {
     const marcado = selIds.has(p.idmercadoriavariacao)
     return (
-    <li className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}`}>
-      <label className="pvs-sel" title={marcado ? 'Tirar da análise' : 'Selecionar para analisar'}>
-        <input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} />
-      </label>
-      <div className="pv-prod-info">
-        <b>{sub ? p.descricao : realce(p.descricao)}</b>
-        <small>{[p.grupo, p.codigobarras].filter(Boolean).join(' · ')}</small>
-        <div className="pv-prod-tags">
-          <Disponibilidade p={p} config={config} />
-          {p.controlado && <span className="pill neutral">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span>}
-          {config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}
-        </div>
-      </div>
-      {p.disponibilidade === 'falta'
-        ? <button className="pv-acao secundaria" onClick={() => void alternativas(p)} aria-expanded={alt?.id === p.idmercadoriavariacao}>{alt?.id === p.idmercadoriavariacao ? 'Fechar' : 'Ver alternativas'}</button>
-        : soVer ? null
-        : naReceita.has(p.idmercadoriavariacao)
-          ? <button className="pv-acao feito" onClick={irReceita}>Na receita</button>
-          : <button className={marcado ? 'pv-acao' : 'pv-acao secundaria'} onClick={() => alternar(p)} aria-pressed={marcado}>{marcado ? <><Check size={16} aria-hidden />Selecionado</> : <><Plus size={16} aria-hidden />Selecionar</>}</button>}
-    </li>
+      <tr className={`${sub ? 'sub' : ''}${marcado ? ' marcado' : ''}`}>
+        <td className="est-col-sel"><input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} /></td>
+        <td className="est-col-prod">
+          <b>{sub ? p.descricao : realce(p.descricao)}</b>
+          <small><span>{p.grupo || 'Sem grupo'}</span>{p.codigobarras && <span className="est-cod">{p.codigobarras}</span>}{p.controlado ? <span className="est-tag">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span> : null}</small>
+        </td>
+        <td className="est-col-sit" data-label="Situação"><Disponibilidade p={p} config={config} /></td>
+        {config.mostrar_preco && <td className="est-col-preco" data-label="Preço">{p.preco !== null ? brl(p.preco) : '–'}</td>}
+        <td className="est-col-acao"><Acao p={p} marcado={marcado} /></td>
+      </tr>
     )
   }
   const enviaveis = sel.filter(p => p.disponibilidade !== 'falta' && !naReceita.has(p.idmercadoriavariacao))
+  const colunas = config.mostrar_preco ? 5 : 4
   return (
-    <div className="pvs-estoque">
-    <section className="pvs-painel pv-catalogo">
-      <div className="vp-input-icone pv-busca">
-        <Search size={18} aria-hidden />
-        <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Comece a digitar: nome, princípio, marca ou código de barras" aria-label="Buscar produto" autoComplete="off" autoFocus />
-        {carregando && termo && <Patinhas peq />}
-      </div>
-      <div className="pv-chips" role="group" aria-label="Setor">
-        <button aria-pressed={!setor} onClick={() => setSetor('')}>Todos</button>
-        {config.setores.map(s => <button key={s} aria-pressed={setor === s} onClick={() => setSetor(s)}>{s}</button>)}
-      </div>
-      <label className="pv-check"><input type="checkbox" checked={soDisp} onChange={e => setSoDisp(e.target.checked)} /> Só o que tem em estoque</label>
-      {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-      {carregando && !rows.length ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} /> : <p className="vp-hint" aria-live="polite">{carregando ? `Buscando “${termo}”…` : total ? `${total.toLocaleString('pt-BR')} produto${total === 1 ? '' : 's'}${termo ? ` para “${termo}”` : ''}` : termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</p>}
-      <ul className="pv-lista" aria-busy={carregando}>
-        {rows.map(p => (
-          <Fragment key={p.idmercadoriavariacao}>
-            <Cartao p={p} />
-            {alt?.id === p.idmercadoriavariacao && (
-              <li className="pv-alternativas">
-                {!alt.rows.length && alt.grupo === undefined ? <p className="vp-hint"><Girando size={14} /> Procurando alternativas…</p>
-                  : !alt.rows.length ? <p className="vp-hint">Nenhuma alternativa do mesmo grupo em estoque agora.</p>
-                    : <><p className="vp-hint">Alternativas em estoque{alt.grupo ? ` (${alt.grupo})` : ''}:</p><ul className="pv-lista">{alt.rows.map(a => <Cartao key={a.idmercadoriavariacao} p={a} sub />)}</ul></>}
-              </li>
-            )}
-          </Fragment>
-        ))}
-      </ul>
-      {rows.length < total && <button className="vp-link" onClick={() => void carregar(rows.length)} disabled={carregando}>{carregando ? 'Carregando…' : 'Mostrar mais'}</button>}
-    </section>
-    <aside className={`pvs-painel pvs-analise${aberto ? ' aberto' : ''}${sel.length ? '' : ' vazio'}`} aria-label="Produtos em análise">
-      <button type="button" className="pvs-analise-cab" onClick={() => setAberto(a => !a)} aria-expanded={aberto}>
-        <span><b>Em análise</b>{sel.length > 0 && <span className="pv-badge">{sel.length}</span>}</span>
-        {sel.length > 0 && <small className="pvs-analise-abrir">{aberto ? 'Fechar' : 'Ver'}</small>}
-      </button>
-      <div className="pvs-analise-corpo">
-        {!sel.length ? <p className="vp-hint">Marque os produtos que quer comparar. Eles ficam aqui até você decidir{soVer ? '.' : ' o que vai para a receita.'}</p> : (
+    <div className="est">
+      <section className="est-principal" aria-label="Produtos da loja">
+        <div className="est-barra">
+          <div className="est-busca">
+            <Search size={16} aria-hidden />
+            <input type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por nome, princípio ativo, marca ou código de barras" aria-label="Buscar produto" autoComplete="off" autoFocus />
+            {carregando && termo && <Patinhas peq />}
+          </div>
+          <select className="est-select" value={setor} onChange={e => setSetor(e.target.value)} aria-label="Setor">
+            <option value="">Todos os setores</option>
+            {config.setores.map(x => <option key={x} value={x}>{x}</option>)}
+          </select>
+          <label className="est-check"><input type="checkbox" checked={soDisp} onChange={e => setSoDisp(e.target.checked)} />Só com estoque</label>
+        </div>
+        <div className="est-resumo" aria-live="polite">
+          {carregando && !rows.length ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} />
+            : carregando ? <span>Buscando “{termo}”…</span>
+            : total ? <span><b>{total.toLocaleString('pt-BR')}</b> produto{total === 1 ? '' : 's'}{termo ? <> para “{termo}”</> : null}{setor ? <> em {setor}</> : null}</span>
+            : <span>{termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</span>}
+        </div>
+        {erro && <p className="vp-msg erro est-erro" role="alert">{erro}</p>}
+        {rows.length > 0 && (
+          <div className="est-tabela-wrap">
+            <table className="est-tabela" aria-busy={carregando}>
+              <thead><tr><th className="est-col-sel"><span className="sr-only">Selecionar</span></th><th>Produto</th><th>Situação</th>{config.mostrar_preco && <th className="est-col-preco">Preço</th>}<th className="est-col-acao"><span className="sr-only">Ação</span></th></tr></thead>
+              <tbody>
+                {rows.map(p => (
+                  <Fragment key={p.idmercadoriavariacao}>
+                    <Linha p={p} />
+                    {alt?.id === p.idmercadoriavariacao && (alt.grupo === undefined && !alt.rows.length
+                      ? <tr className="sub info"><td /><td colSpan={colunas - 1}><Girando size={14} /> Procurando alternativas…</td></tr>
+                      : !alt.rows.length ? <tr className="sub info"><td /><td colSpan={colunas - 1}>Nenhuma alternativa do mesmo grupo em estoque agora.</td></tr>
+                      : <>
+                        <tr className="sub info"><td /><td colSpan={colunas - 1}>Alternativas em estoque{alt.grupo ? ` no grupo ${alt.grupo}` : ''}</td></tr>
+                        {alt.rows.map(a => <Linha key={`alt-${a.idmercadoriavariacao}`} p={a} sub />)}
+                      </>)}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {rows.length < total && <div className="est-mais"><button type="button" className="est-btn" onClick={() => void carregar(rows.length)} disabled={carregando}>{carregando ? 'Carregando…' : `Mostrar mais (${(total - rows.length).toLocaleString('pt-BR')} restantes)`}</button></div>}
+      </section>
+
+      <aside className={`est-analise${aberto ? ' aberto' : ''}${sel.length ? '' : ' vazio'}`} aria-label="Produtos em análise">
+        <header className="est-analise-cab">
+          <button type="button" onClick={() => setAberto(a => !a)} aria-expanded={aberto}>
+            <b>Em análise</b><span className="est-contador">{sel.length}</span>
+          </button>
+          {sel.length > 0 && <button type="button" className="est-link" onClick={() => setSel([])}>Limpar</button>}
+        </header>
+        {!sel.length ? <p className="est-analise-vazio">Marque a caixa ao lado de um produto para comparar aqui antes de decidir{soVer ? '.' : ' o que vai para a receita.'}</p> : (
           <>
-            <ul className="pvs-analise-lista">
+            <ul className="est-analise-lista">
               {sel.map(p => {
                 const na = naReceita.has(p.idmercadoriavariacao)
                 return (
                   <li key={p.idmercadoriavariacao}>
-                    <div className="pvs-analise-info">
+                    <div className="est-analise-info">
                       <b>{p.descricao}</b>
-                      <small>{[p.grupo, p.codigobarras].filter(Boolean).join(' · ')}</small>
-                      <div className="pv-prod-tags">
-                        <Disponibilidade p={p} config={config} />
-                        {p.controlado && <span className="pill neutral">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span>}
-                        {config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}
-                      </div>
+                      <span><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <em>{brl(p.preco)}</em>}</span>
                     </div>
-                    <div className="pvs-analise-acoes">
-                      {!soVer && (na ? <span className="pvs-analise-ok"><Check size={14} aria-hidden />Na receita</span>
-                        : p.disponibilidade === 'falta' ? <button type="button" className="vp-link" onClick={() => void alternativas(p)}>Ver alternativas</button>
-                        : <button type="button" className="pvs-btn peq" onClick={() => adicionar(p)}><Plus size={14} aria-hidden />Receitar</button>)}
-                      <button type="button" className="pvs-sair pvs-analise-tirar" onClick={() => alternar(p)} aria-label={`Tirar ${p.descricao} da análise`} title="Tirar da análise"><X size={16} /></button>
+                    <div className="est-analise-acoes">
+                      {!soVer && (na ? <span className="est-ok"><Check size={14} aria-hidden />Na receita</span>
+                        : p.disponibilidade === 'falta' ? <button type="button" className="est-link" onClick={() => void alternativas(p)}>Alternativas</button>
+                        : <button type="button" className="est-btn" onClick={() => adicionar(p)}>Receitar</button>)}
+                      <button type="button" className="est-x" onClick={() => alternar(p)} aria-label={`Tirar ${p.descricao} da análise`} title="Tirar da análise"><X size={15} /></button>
                     </div>
                   </li>
                 )
               })}
             </ul>
-            <div className="pvs-analise-rodape">
-              {!soVer && <button type="button" className="pvs-btn" disabled={!enviaveis.length} onClick={() => { enviaveis.forEach(adicionar); setSel(v => v.filter(p => p.disponibilidade === 'falta')); irReceita() }}>
-                <FilePlus2 size={16} aria-hidden />{enviaveis.length ? `Levar ${enviaveis.length === 1 ? 'o produto' : `os ${enviaveis.length}`} para a receita` : 'Nada para levar à receita'}
-              </button>}
-              <button type="button" className="vp-link" onClick={() => setSel([])}>Limpar seleção</button>
-            </div>
+            {!soVer && (
+              <footer className="est-analise-rodape">
+                <button type="button" className="est-btn primario" disabled={!enviaveis.length} onClick={() => { enviaveis.forEach(adicionar); setSel(v => v.filter(p => p.disponibilidade === 'falta')); irReceita() }}>
+                  <FilePlus2 size={15} aria-hidden />{enviaveis.length ? `Levar ${enviaveis.length === 1 ? '1 produto' : `${enviaveis.length} produtos`} para a receita` : 'Nada disponível para a receita'}
+                </button>
+              </footer>
+            )}
           </>
         )}
-      </div>
-    </aside>
+      </aside>
     </div>
   )
 }
