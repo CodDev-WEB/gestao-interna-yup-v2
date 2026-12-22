@@ -2142,7 +2142,7 @@ body.danfe-aberta { overflow: hidden; }
 .nfe-campos dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media print {
   body.imprimindo-danfe .nfe-completo { width: 100%; box-shadow: none; padding: 0; margin: 0; break-before: page; font-size: 10px; }
-  body.imprimindo-danfe.danfe-so .nfe-completo { display: none; }
+  body.imprimindo-danfe .nfe-completo { display: none !important; }
   body.imprimindo-danfe .nfe-grupo > summary { list-style: none; }
   body.imprimindo-danfe .nfe-grupo > summary::-webkit-details-marker { display: none; }
 }

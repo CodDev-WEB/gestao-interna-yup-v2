@@ -283,8 +283,7 @@ export default function DanfeModal({ notaId, fechar, pagina }: { notaId: number;
       <div className="danfe-barra">
         <b>{nota ? `NF ${nota.numero}${nota.serie ? `-${nota.serie}` : ''} · ${nota.emit.nome ?? ''}` : 'Nota fiscal'}</b>
         <div>
-          <button type="button" className="btn small" onClick={() => imprimir(false)} disabled={!nota}><Printer size={15} aria-hidden />Imprimir DANFE</button>
-          {doc && <button type="button" className="btn secondary small" onClick={() => imprimir(true)}><Printer size={15} aria-hidden />Imprimir com todas as informações</button>}
+          <button type="button" className="btn small" onClick={() => imprimir(false)} disabled={!nota}><Printer size={15} aria-hidden />Imprimir / PDF</button>
           <button type="button" className="btn secondary small" onClick={fechar}><X size={15} aria-hidden />{pagina ? 'Fechar aba' : 'Fechar'}</button>
         </div>
       </div>
