@@ -64,6 +64,12 @@ function Entrar({ aviso, onEntrou }: { aviso: string | null; onEntrou: (t: strin
         <h1>Portal clínico</h1>
         <p>Estoque da loja em tempo real, receitas com indicação de uso e ficha de cada paciente, num só lugar.</p>
         <ul><li>Receite só o que a loja tem</li><li>Histórico do paciente</li><li>Receita pronta para imprimir</li></ul>
+        <figure className="pvs-folha-ex" aria-hidden>
+          <div className="pvs-folha-ex-cab"><span>Receita veterinária</span><b>R-7K3M9P</b></div>
+          <p className="pvs-folha-ex-pac"><b>Rex</b> Cão, 12,5 kg</p>
+          <div className="pvs-folha-ex-item"><b>Dipirona gotas 20 ml</b><span>10 gotas por via oral a cada 8 horas, durante 5 dias.</span><em>Disponível na loja</em></div>
+          <div className="pvs-folha-ex-item"><b>Amoxicilina 250 mg</b><span>1 comprimido a cada 12 horas, durante 7 dias.</span><em>Disponível na loja</em></div>
+        </figure>
       </section>
       <form className="pvs-entrar-form vp-form" onSubmit={entrar}>
         <div><h2>Entrar</h2><p className="vp-hint">Use o código e o PIN que a loja enviou.</p></div>
@@ -89,7 +95,7 @@ type Ficha = {
   outros_pets: { id: number; nome: string; especie: string | null }[]
   receitas: (Receita & { medico_nome: string })[]
 }
-const TITULOS: Record<Pagina, string> = { inicio: 'Início', nova: 'Nova receita', receitas: 'Receitas', pacientes: 'Pacientes', estoque: 'Estoque da loja' }
+const TITULOS: Record<Pagina, string> = { inicio: 'Painel', nova: 'Nova receita', receitas: 'Receitas', pacientes: 'Pacientes', estoque: 'Estoque da loja' }
 const saudacao = () => { const h = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'America/Belem' })); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite' }
 const hojeLongo = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Belem' })
 const iniciais = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase()
@@ -132,8 +138,8 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   let conteudo: React.ReactNode
   if (ver) conteudo = <VerReceita r={ver} eu={eu} pedir={pedir} voltar={() => setVer(null)} repetir={repetir} />
   else if (fichaId) conteudo = <FichaPaciente id={fichaId} pedir={pedir} voltar={() => setFichaId(null)} abrir={setVer} novaPara={novaPara} repetir={repetir} medicoId={eu.medico.id} />
-  else if (pagina === 'inicio') conteudo = <Inicio eu={eu} pedir={pedir} ir={ir} abrir={setVer} rascunho={rasc.itens.length} />
-  else if (pagina === 'nova') conteudo = <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} pedir={pedir} adicionar={adicionar} naReceita={naReceita} irCatalogo={() => ir('estoque')} emitida={r => { setRasc(VAZIO); setVer(r) }} />
+  else if (pagina === 'inicio') conteudo = <Inicio eu={eu} pedir={pedir} ir={ir} abrir={setVer} rasc={rasc} />
+  else if (pagina === 'nova') conteudo = <MontarReceita rasc={rasc} setRasc={setRasc} config={eu.config} medico={eu.medico} pedir={pedir} adicionar={adicionar} naReceita={naReceita} irCatalogo={() => ir('estoque')} emitida={r => { setRasc(VAZIO); setVer(r) }} />
   else if (pagina === 'receitas') conteudo = <Emitidas pedir={pedir} abrir={setVer} repetir={repetir} />
   else if (pagina === 'pacientes') conteudo = <Pacientes pedir={pedir} abrir={setFichaId} busca={buscaPac} setBusca={setBuscaPac} />
   else conteudo = <Catalogo config={eu.config} pedir={pedir} naReceita={naReceita} adicionar={adicionar} irReceita={() => ir('nova')} soVer={soEstoque} sel={sel} setSel={setSel} />
@@ -181,28 +187,39 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   )
 }
 
-function Inicio({ eu, pedir, ir, abrir, rascunho }: { eu: { medico: MedicoPub; config: ConfigPub }; pedir: Pedir; ir: (p: Pagina) => void; abrir: (r: Receita) => void; rascunho: number }) {
+function Inicio({ eu, pedir, ir, abrir, rasc }: { eu: { medico: MedicoPub; config: ConfigPub }; pedir: Pedir; ir: (p: Pagina) => void; abrir: (r: Receita) => void; rasc: Rascunho }) {
   const [d, setD] = useState<{ hoje: number; mes: number; aguardando: number; retiradas_mes: number; ultimas: Receita[] } | null>(null), [erro, setErro] = useState<string | null>(null)
   useEffect(() => { pedir<NonNullable<typeof d>>('painel').then(setD).catch(e => setErro((e as Error).message)) }, [pedir])
+  const emAndamento = rasc.itens.length > 0 || !!rasc.paciente_nome
+  const numeros: [string, number | undefined, string][] = [
+    ['Receitas hoje', d?.hoje, 'emitidas por você'], ['Receitas no mês', d?.mes, 'sem as canceladas'],
+    ['Aguardando na loja', d?.aguardando, 'tutor ainda não retirou'], ['Retiradas no mês', d?.retiradas_mes, 'entregues no balcão'],
+  ]
   return (
     <div className="pvs-pilha">
-      <section className="pvs-boasvindas">
-        <div><h2>{saudacao()}, Dr(a). {eu.medico.nome.split(' ')[0]}</h2><p>{hojeLongo()}</p></div>
-        <div className="pvs-atalhos">
-          <button className="pvs-btn" onClick={() => ir('nova')}><FilePlus2 size={17} aria-hidden />{rascunho ? `Continuar receita (${rascunho})` : 'Nova receita'}</button>
-          <button className="pvs-btn sec" onClick={() => ir('estoque')}><Boxes size={17} aria-hidden />Consultar estoque</button>
-          <button className="pvs-btn sec" onClick={() => ir('pacientes')}><PawPrint size={17} aria-hidden />Pacientes</button>
+      <header className="pvs-ola">
+        <div>
+          <h2>{saudacao()}, Dr(a). {eu.medico.nome.split(' ')[0]}</h2>
+          <p>{hojeLongo()}</p>
         </div>
-      </section>
+        {emAndamento ? (
+          <button type="button" className="pvs-rascunho" onClick={() => ir('nova')}>
+            <span className="pvs-rascunho-txt"><b>Receita em andamento</b><span>{rasc.paciente_nome || 'Paciente sem nome'} · {rasc.itens.length} produto{rasc.itens.length === 1 ? '' : 's'}</span></span>
+            <span className="pvs-rascunho-ir">Continuar</span>
+          </button>
+        ) : <button type="button" className="pvs-btn grande" onClick={() => ir('nova')}><FilePlus2 size={18} aria-hidden />Nova receita</button>}
+      </header>
       {erro && <p className="vp-msg erro">{erro}</p>}
-      <div className="pvs-numeros">
-        {[['Receitas hoje', d?.hoje], ['Receitas no mês', d?.mes], ['Aguardando retirada', d?.aguardando], ['Retiradas no mês', d?.retiradas_mes]].map(([l, v]) => (
-          <div key={String(l)} className="pvs-num"><small>{l}</small><b>{v === undefined ? '…' : String(v)}</b></div>
+      <section className="pvs-faixa" aria-label="Seus números">
+        {numeros.map(([l, v, ajuda]) => (
+          <div key={l} className="pvs-faixa-item"><span>{l}</span><b>{v === undefined ? '–' : v}</b><small>{ajuda}</small></div>
         ))}
-      </div>
+      </section>
       <section className="pvs-painel">
         <div className="pvs-painel-cab"><h2>Últimas receitas</h2><button className="vp-link" onClick={() => ir('receitas')}>Ver todas</button></div>
-        {!d ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !d.ultimas.length ? <p className="vp-hint">Nenhuma receita emitida ainda.</p> : <TabelaReceitas rows={d.ultimas} abrir={abrir} />}
+        {!d ? <p className="vp-hint"><Girando size={14} /> Carregando…</p> : !d.ultimas.length ? (
+          <div className="pvs-vazio"><p>Você ainda não emitiu receitas por aqui.</p><button className="pvs-btn sec" onClick={() => ir('nova')}><FilePlus2 size={16} aria-hidden />Emitir a primeira</button></div>
+        ) : <TabelaReceitas rows={d.ultimas} abrir={abrir} />}
       </section>
     </div>
   )
@@ -216,7 +233,7 @@ function TabelaReceitas({ rows, abrir, repetir }: { rows: (Receita & { medico_no
         <tr key={r.id} onClick={() => abrir(r)}>
           <td data-label="Código"><b className="pvs-cod">{r.codigo}</b></td>
           <td data-label="Data">{dataHora(r.criado_em)}</td>
-          <td data-label="Paciente"><span><b>{r.paciente_nome}</b>{r.especie ? <small> · {r.especie}</small> : null}</span></td>
+          <td data-label="Paciente"><span className="pvs-pac-cel"><b>{r.paciente_nome}</b>{r.especie ? <small>{r.especie}</small> : null}</span></td>
           <td data-label="Tutor">{r.tutor_nome}</td>
           <td data-label="Produtos"><span className="pvs-trunc" title={r.itens.map(i => i.descricao).join(', ')}>{r.itens.map(i => i.descricao).join(', ')}</span></td>
           <td data-label="Situação"><span className={`pill ${STATUS_RECEITA[r.status].tom}`}>{STATUS_RECEITA[r.status].label}</span></td>
@@ -446,7 +463,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   )
 }
 
-function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irCatalogo, emitida }: { rasc: Rascunho; setRasc: React.Dispatch<React.SetStateAction<Rascunho>>; config: ConfigPub; pedir: Pedir; adicionar: (p: Prod) => void; naReceita: Set<number>; irCatalogo: () => void; emitida: (r: Receita) => void }) {
+function MontarReceita({ rasc, setRasc, config, medico, pedir, adicionar, naReceita, irCatalogo, emitida }: { rasc: Rascunho; setRasc: React.Dispatch<React.SetStateAction<Rascunho>>; config: ConfigPub; medico: MedicoPub; pedir: Pedir; adicionar: (p: Prod) => void; naReceita: Set<number>; irCatalogo: () => void; emitida: (r: Receita) => void }) {
   const [erro, setErro] = useState<string | null>(null), [ocupado, setOcupado] = useState(false)
   // Tutor que já é cliente: ao completar o telefone, traz nome, e-mail, autorização e os pets cadastrados.
   const [conhecido, setConhecido] = useState<{ telefone: string; tutor: { nome: string; email: string | null; aceita_ofertas: boolean } | null; pacientes: Pet[] } | null>(null)
@@ -472,9 +489,18 @@ function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irC
       emitida(r.receita)
     } catch (x) { setErro((x as Error).message) } finally { setOcupado(false) }
   }
+  // Prévia: a receita como vai sair, montada com o que já foi preenchido.
+  const previa: Receita = {
+    id: 0, codigo: 'PRÉVIA', medico_id: medico.id, tutor_nome: rasc.tutor_nome || 'Nome do tutor', tutor_telefone: rasc.tutor_telefone.replace(/\D/g, '') || null, tutor_email: rasc.tutor_email || null,
+    paciente_nome: rasc.paciente_nome || 'Nome do paciente', especie: rasc.especie || null, raca: rasc.raca || null, idade: rasc.idade || null, peso: rasc.peso || null, observacao: rasc.observacao || null,
+    itens: rasc.itens.map(i => ({ idmercadoriavariacao: i.idmercadoriavariacao, descricao: i.descricao, qtd: i.qtd, posologia: i.posologia || 'Indicação de uso a preencher', preco: i.preco, controlado: i.controlado, disponibilidade: i.disponibilidade })),
+    status: 'emitida', criado_em: new Date().toISOString(), separada_em: null, separada_por: null, retirada_em: null, retirada_por: null, cancelada_em: null, cancelada_por: null, motivo_cancelamento: null, impressoes: 0,
+  }
+  const faltaIndicacao = rasc.itens.filter(i => !i.posologia.trim()).length
   return (
-    <form className="pvs-painel vp-form pv-receita" onSubmit={emitir}>
-      <h2>Tutor</h2>
+    <div className="pvs-compor">
+    <form id="pv-form" className="pvs-painel vp-form pv-receita" onSubmit={emitir}>
+      <h2><span className="pvs-passo" aria-hidden>1</span>Tutor</h2>
       <div className="pv-grade">
         <label className="vp-campo pv-largo">Telefone / WhatsApp<input className="vp-input" inputMode="tel" value={rasc.tutor_telefone} onChange={e => setRasc(r => ({ ...r, tutor_telefone: mascaraTel(e.target.value) }))} placeholder="(91) 98888-7777" required /></label>
         {conhecido?.telefone === digitos && <p className="vp-hint pv-largo">{conhecido.tutor ? 'Cliente já cadastrado: dados preenchidos.' : 'Cliente novo: o cadastro é criado ao emitir a receita.'}</p>}
@@ -483,7 +509,7 @@ function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irC
         <label className="pv-check pv-largo pv-consente"><input type="checkbox" checked={rasc.aceita_ofertas} onChange={e => setRasc(r => ({ ...r, aceita_ofertas: e.target.checked }))} />
           <span>O tutor autoriza receber ofertas e novidades da loja por WhatsApp e e-mail <small>(pergunte ao tutor; ele pode cancelar quando quiser)</small></span></label>
       </div>
-      <h2>Paciente</h2>
+      <h2><span className="pvs-passo" aria-hidden>2</span>Paciente</h2>
       {pets.length > 0 && (
         <div className="pv-chips" role="group" aria-label="Pets já cadastrados">
           {pets.map(p => <button type="button" key={p.nome} aria-pressed={rasc.paciente_nome.trim().toLowerCase() === p.nome.trim().toLowerCase()}
@@ -498,7 +524,7 @@ function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irC
         <label className="vp-campo">Peso<input className="vp-input" {...campo('peso')} maxLength={20} placeholder="ex.: 12,5 kg" /></label>
       </div>
 
-      <h2>Produtos</h2>
+      <h2><span className="pvs-passo" aria-hidden>3</span>Produtos e indicação de uso</h2>
       <BuscaRapida pedir={pedir} config={config} adicionar={adicionar} naReceita={naReceita} />
       {!rasc.itens.length ? <p className="vp-hint">Nenhum produto ainda. Busque acima ou <button type="button" className="vp-link" onClick={irCatalogo}>veja o estoque completo</button>.</p> : (
         <ol className="pv-itens">
@@ -526,15 +552,24 @@ function MontarReceita({ rasc, setRasc, config, pedir, adicionar, naReceita, irC
           ))}
         </ol>
       )}
-      {config.mostrar_preco && total > 0 && <p className="pv-total">Valor estimado na loja: <b>{brl(total)}</b></p>}
-
-      <label className="vp-campo">Orientações gerais (opcional)
-        <textarea className="vp-input pv-texto" {...campo('observacao')} maxLength={1500} rows={3} />
+      <h2><span className="pvs-passo" aria-hidden>4</span>Orientações gerais</h2>
+      <label className="vp-campo"><span className="pvs-opcional">Opcional. Saem na receita, abaixo dos produtos.</span>
+        <textarea className="vp-input pv-texto" {...campo('observacao')} maxLength={1500} rows={3} placeholder="Ex.: retorno em 10 dias; manter em repouso." />
       </label>
-      {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-      <button className="vp-btn" disabled={ocupado || !rasc.itens.length}>{ocupado ? <Girando /> : 'Emitir receita'}</button>
-      {(rasc.itens.length > 0 || rasc.paciente_nome) && <button type="button" className="vp-link" onClick={() => { if (confirm('Limpar a receita em andamento?')) setRasc(VAZIO) }}>Limpar receita</button>}
     </form>
+    <aside className="pvs-previa" aria-label="Prévia da receita">
+      <div className="pvs-previa-cab"><b>Como a receita vai sair</b><span>Atualiza enquanto você preenche</span></div>
+      <div className="pvs-previa-folha" aria-hidden><ReceitaDoc r={previa} medico={medico} config={config} /></div>
+      <dl className="pvs-previa-resumo">
+        <div><dt>Produtos</dt><dd>{rasc.itens.length}</dd></div>
+        {config.mostrar_preco && <div><dt>Valor estimado na loja</dt><dd>{total > 0 ? brl(total) : '–'}</dd></div>}
+      </dl>
+      {faltaIndicacao > 0 && <p className="pvs-previa-aviso">Falta a indicação de uso em {faltaIndicacao} produto{faltaIndicacao === 1 ? '' : 's'}.</p>}
+      {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
+      <button type="submit" form="pv-form" className="pvs-btn grande pvs-emitir" disabled={ocupado || !rasc.itens.length}>{ocupado ? <Girando /> : 'Emitir receita'}</button>
+      {(rasc.itens.length > 0 || rasc.paciente_nome) && <button type="button" className="vp-link" onClick={() => { if (confirm('Limpar a receita em andamento?')) setRasc(VAZIO) }}>Limpar receita</button>}
+    </aside>
+    </div>
   )
 }
 
