@@ -2554,3 +2554,47 @@ body.danfe-aberta { overflow: hidden; }
 .est-bula:focus-visible { outline: 2px solid var(--acao, #0b7f89); outline-offset: 2px; }
 .est-analise-info { flex: 1; }
 .est-analise-info > span { flex-wrap: wrap; row-gap: 4px; }
+/* Painel: fichas de medicamentos */
+.vf-filtros { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; margin-top: 12px; }
+.vf-tabela td { vertical-align: top; }
+.vf-sub { display: block; font-size: 12px; margin-top: 2px; }
+.vf-esp { display: flex; flex-wrap: wrap; gap: 4px; }
+.vf-resumo { max-width: 360px; white-space: normal; font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vf-tabela tr.vf-aberta td { background: var(--turquoise-soft); }
+.vf-editor td { background: #fafbfb; padding: 16px !important; }
+.vf-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.vf-form label { display: grid; gap: 6px; font-weight: 600; font-size: 13px; }
+.vf-form textarea { font: inherit; font-weight: 400; resize: vertical; }
+.vf-especies { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.vf-especies legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; width: 100%; }
+.vf-chk { display: inline-flex !important; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 6px; font-weight: 500 !important; cursor: pointer; background: #fff; }
+.vf-chk:has(input:checked) { border-color: var(--turquoise-ink); background: var(--turquoise-soft); }
+.vf-acoes { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.vf-paginas { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 12px; }
+@media (max-width: 760px) { .vf-filtros, .vf-form { grid-template-columns: 1fr; } .vf-resumo { max-width: none; } }
+/* Portal: ficha do medicamento */
+.est-ficha-linha { display: flex; align-items: center; gap: 10px; margin-top: 4px; flex-wrap: wrap; }
+.est-esp { font-size: 12px; font-weight: 600; color: var(--tinta-2, #3d5458); }
+.est-ficha-linha .est-esp::before { content: 'Pode ser usado em: '; font-weight: 400; color: var(--nevoa, #6a7f82); }
+.est-ficha-linha .est-link { font-size: 12px; }
+.est-tabela tr.ficha-linha td { background: #fbfcfc; padding-top: 4px; padding-bottom: 14px; }
+.ficha { margin: 0; display: grid; gap: 10px; max-width: 72ch; font-size: 13.5px; line-height: 1.5; }
+.ficha > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; }
+.ficha dt { font-size: 12px; font-weight: 600; color: var(--nevoa, #6a7f82); padding-top: 1px; }
+.ficha dd { margin: 0; color: var(--tinta, #12292d); white-space: pre-line; }
+.ficha-esp { display: flex; flex-wrap: wrap; gap: 4px; }
+.ficha-esp span { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: #e6f3ea; color: #1f6b35; }
+.ficha-aviso dd { color: #8a3a00; }
+.ficha-fonte { margin: 0; font-size: 11.5px; color: var(--nevoa, #6a7f82); }
+.est-analise-info small { font-size: 12px; color: var(--tinta-2, #3d5458); }
+.est-analise-dose { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ficha-alerta { margin: 0; padding: 8px 12px; border-radius: 6px; background: #fdf3dc; border: 1px solid #efd9a6; color: #6b4300; font-size: 13px; font-weight: 600; }
+.ficha-detalhes { border: 1px solid var(--linha, #d3dedc); border-radius: 6px; background: #fff; }
+.ficha-detalhes summary { cursor: pointer; padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--acao, #0b7f89); }
+.ficha-detalhes .ficha { padding: 4px 12px 12px; }
+@media (max-width: 900px) {
+  .ficha > div { grid-template-columns: 1fr; gap: 2px; }
+  .est-tabela tr.ficha-linha { display: block; }
+  .est-tabela tr.ficha-linha td:first-child { display: none; }
+}
+@media (max-width: 760px) { .vf-editor td { display: block; } .vf-editor td::before { display: none; } .vf-form { text-align: left; } }

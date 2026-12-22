@@ -8,8 +8,9 @@ import { DURACOES, INDICACAO_VAZIA, INTERVALOS, montarPosologia, totalTratamento
 import { DISP, dataHora, telefone, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
 
 const CHAVE = 'yup.vet'
-type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
-type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; ind?: Indicacao; livre?: boolean; preco: number | null; controlado: string | null; disponibilidade: Disp; setor?: string | null; estoque: number | null }
+type FichaMed = { indicacoes: string | null; especies: string[]; dose: string | null; avisos: string | null }
+type Prod = { ficha?: FichaMed | null; idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
+type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; ind?: Indicacao; livre?: boolean; preco: number | null; controlado: string | null; disponibilidade: Disp; setor?: string | null; ficha?: FichaMed | null; estoque: number | null }
 type Pet = { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
 type Rascunho = { paciente_nome: string; especie: string; raca: string; idade: string; peso: string; tutor_nome: string; tutor_telefone: string; tutor_email: string; aceita_ofertas: boolean; observacao: string; itens: Linha[] }
 const VAZIO: Rascunho = { paciente_nome: '', especie: '', raca: '', idade: '', peso: '', tutor_nome: '', tutor_telefone: '', tutor_email: '', aceita_ofertas: false, observacao: '', itens: [] }
@@ -122,7 +123,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   const ir = (p: Pagina) => { setVer(null); setFichaId(null); setPagina(p); window.scrollTo(0, 0) }
 
   const adicionar = (p: Prod) => setRasc(r => r.itens.some(i => i.idmercadoriavariacao === p.idmercadoriavariacao) ? r
-    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, setor: p.setor, estoque: p.estoque }] })
+    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, setor: p.setor, ficha: p.ficha ?? null, estoque: p.estoque }] })
   const naReceita = new Set(rasc.itens.map(i => i.idmercadoriavariacao))
   const repetir = (r: Receita) => {
     setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
@@ -394,21 +395,37 @@ function Bula({ descricao }: { descricao: string }) {
   )
 }
 
+const ESPECIES_FICHA = ['Cão', 'Gato', 'Ave', 'Roedor', 'Réptil', 'Peixe', 'Equino', 'Bovino', 'Outro']
+/** Ficha do medicamento preenchida pela loja a partir da bula. */
+function FichaTexto({ f }: { f: FichaMed }) {
+  return (
+    <dl className="ficha">
+      {f.especies.length > 0 && <div><dt>Pode ser usado em</dt><dd className="ficha-esp">{f.especies.map(e => <span key={e}>{e}</span>)}</dd></div>}
+      {f.indicacoes && <div><dt>Para que serve</dt><dd>{f.indicacoes}</dd></div>}
+      {f.dose && <div><dt>Dose de referência</dt><dd>{f.dose}</dd></div>}
+      {f.avisos && <div className="ficha-aviso"><dt>Avisos</dt><dd>{f.avisos}</dd></div>}
+      <p className="ficha-fonte">Informações da bula registradas pela loja. Confira a bula antes de prescrever.</p>
+    </dl>
+  )
+}
+/** A espécie do paciente não está entre as da ficha. */
+const foraDaFicha = (f: FichaMed | null | undefined, especie: string) => !!(f && especie && f.especies.length && !f.especies.includes(especie))
+
 function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, setSel }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean; sel: Prod[]; setSel: React.Dispatch<React.SetStateAction<Prod[]>> }) {
-  const [busca, setBusca] = useState(''), [setor, setSetor] = useState(''), [soDisp, setSoDisp] = useState(false)
+  const [busca, setBusca] = useState(''), [setor, setSetor] = useState(''), [soDisp, setSoDisp] = useState(false), [especie, setEspecie] = useState(''), [fichaAberta, setFichaAberta] = useState<number | null>(null)
   const [rows, setRows] = useState<Prod[]>([]), [total, setTotal] = useState(0), [carregando, setCarregando] = useState(false), [erro, setErro] = useState<string | null>(null)
   const [alt, setAlt] = useState<{ id: number; grupo?: string | null; rows: Prod[] } | null>(null)
   const seq = useRef(0), [aberto, setAberto] = useState(false)
   const carregar = useCallback(async (offset: number) => {
     const n = ++seq.current
     setCarregando(true); setErro(null)
-    const qs = new URLSearchParams({ busca, offset: String(offset), limit: '40', ...(setor ? { setor } : {}), ...(soDisp ? { so: 'disponivel' } : {}) })
+    const qs = new URLSearchParams({ busca, offset: String(offset), limit: '40', ...(setor ? { setor } : {}), ...(soDisp ? { so: 'disponivel' } : {}), ...(especie ? { especie } : {}) })
     try {
       const r = await pedir<{ rows: Prod[]; total: number }>(`catalogo?${qs}`)
       if (n !== seq.current) return
       setRows(v => offset ? [...v, ...r.rows] : r.rows); setTotal(r.total)
     } catch (e) { if (n === seq.current) setErro((e as Error).message) } finally { if (n === seq.current) setCarregando(false) }
-  }, [busca, setor, soDisp, pedir])
+  }, [busca, setor, soDisp, especie, pedir])
   useEffect(() => { setCarregando(true); const t = setTimeout(() => void carregar(0), busca ? 140 : 0); return () => clearTimeout(t) }, [carregar, busca])
   const termo = busca.trim()
   const realce = (txt: string) => {
@@ -435,6 +452,12 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
         <td className="est-col-prod">
           <b>{sub ? p.descricao : realce(p.descricao)}</b>
           <small><span>{p.grupo || 'Sem grupo'}</span>{p.codigobarras && <span className="est-cod">{p.codigobarras}</span>}{p.controlado ? <span className="est-tag">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span> : null}{ehMedicamento(p) && <Bula descricao={p.descricao} />}</small>
+          {p.ficha && (
+            <span className="est-ficha-linha">
+              {p.ficha.especies.length > 0 && <span className="est-esp">{p.ficha.especies.join(', ')}</span>}
+              <button type="button" className="est-link" onClick={() => setFichaAberta(v => v === p.idmercadoriavariacao ? null : p.idmercadoriavariacao)} aria-expanded={fichaAberta === p.idmercadoriavariacao}>{fichaAberta === p.idmercadoriavariacao ? 'Fechar ficha' : 'Ver ficha'}</button>
+            </span>
+          )}
         </td>
         <td className="est-col-sit" data-label="Situação"><Disponibilidade p={p} config={config} /></td>
         {config.mostrar_preco && <td className="est-col-preco" data-label="Preço">{p.preco !== null ? brl(p.preco) : '–'}</td>}
@@ -457,13 +480,17 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
             <option value="">Todos os setores</option>
             {config.setores.map(x => <option key={x} value={x}>{x}</option>)}
           </select>
+          <select className="est-select" value={especie} onChange={e => setEspecie(e.target.value)} aria-label="Pode ser usado em">
+            <option value="">Qualquer espécie</option>
+            {ESPECIES_FICHA.map(x => <option key={x} value={x}>Pode ser usado em {x.toLowerCase()}</option>)}
+          </select>
           <label className="est-check"><input type="checkbox" checked={soDisp} onChange={e => setSoDisp(e.target.checked)} />Só com estoque</label>
         </div>
         <div className="est-resumo" aria-live="polite">
           {carregando && !rows.length ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} />
             : carregando ? <span>Buscando “{termo}”…</span>
-            : total ? <span><b>{total.toLocaleString('pt-BR')}</b> produto{total === 1 ? '' : 's'}{termo ? <> para “{termo}”</> : null}{setor ? <> em {setor}</> : null}</span>
-            : <span>{termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</span>}
+            : total ? <span><b>{total.toLocaleString('pt-BR')}</b> produto{total === 1 ? '' : 's'}{termo ? <> para “{termo}”</> : null}{setor ? <> em {setor}</> : null}{especie ? <> com ficha para {especie.toLowerCase()}</> : null}</span>
+            : <span>{especie ? `Nenhum produto com ficha indicando ${especie.toLowerCase()}${termo ? ` para “${termo}”` : ''}. A ficha de cada medicamento é preenchida pela loja.` : termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</span>}
         </div>
         {erro && <p className="vp-msg erro est-erro" role="alert">{erro}</p>}
         {rows.length > 0 && (
@@ -474,6 +501,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
                 {rows.map(p => (
                   <Fragment key={p.idmercadoriavariacao}>
                     <Linha p={p} />
+                    {fichaAberta === p.idmercadoriavariacao && p.ficha && <tr className="sub ficha-linha"><td /><td colSpan={colunas - 1}><FichaTexto f={p.ficha} /></td></tr>}
                     {alt?.id === p.idmercadoriavariacao && (alt.grupo === undefined && !alt.rows.length
                       ? <tr className="sub info"><td /><td colSpan={colunas - 1}><Girando size={14} /> Procurando alternativas…</td></tr>
                       : !alt.rows.length ? <tr className="sub info"><td /><td colSpan={colunas - 1}>Nenhuma alternativa do mesmo grupo em estoque agora.</td></tr>
@@ -507,6 +535,8 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
                     <div className="est-analise-info">
                       <b>{p.descricao}</b>
                       <span><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <em>{brl(p.preco)}</em>}{ehMedicamento(p) && <Bula descricao={p.descricao} />}</span>
+                      {p.ficha?.especies.length ? <small className="est-esp">Pode ser usado em: {p.ficha.especies.join(', ')}</small> : null}
+                      {p.ficha?.dose && <small className="est-analise-dose">Dose: {p.ficha.dose}</small>}
                     </div>
                     <div className="est-analise-acoes">
                       {!soVer && (na ? <span className="est-ok"><Check size={14} aria-hidden />Na receita</span>
@@ -609,6 +639,8 @@ function MontarReceita({ rasc, setRasc, config, medico, pedir, adicionar, naRece
                 {config.mostrar_preco && i.preco !== null && <span className="pv-preco">{brl(i.preco)} un.</span>}
                 {ehMedicamento(i) && <Bula descricao={i.descricao} />}
               </div>
+              {foraDaFicha(i.ficha, rasc.especie) && <p className="ficha-alerta" role="alert">A ficha deste medicamento não indica uso em {rasc.especie.toLowerCase()} (indica: {i.ficha!.especies.join(', ')}). Confira a bula.</p>}
+              {i.ficha && (i.ficha.indicacoes || i.ficha.dose || i.ficha.avisos) && <details className="ficha-detalhes"><summary>Ficha do medicamento</summary><FichaTexto f={i.ficha} /></details>}
               <div className="pv-item-campos">
                 <span className="pv-qtd-rot">Quantidade a retirar na loja</span>
                 <div className="vp-qtd pv-qtd" role="group" aria-label="Quantidade">

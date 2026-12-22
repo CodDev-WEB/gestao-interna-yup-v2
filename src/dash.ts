@@ -20,7 +20,7 @@ import { detalheRecebimento, listarRecebimentos, notaRecebimento } from './receb
 import { lerPedido, listarPedidos } from './pedidosSalvos'
 import { mapaLoja } from './mapaLoja'
 import { FaltaErro, relatorioFaltas } from './faltas'
-import { VetErro, vetConfigAdmin, vetMedicos, vetReceita, vetReceitas, vetTutores } from './veterinario'
+import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas, vetTutores } from './veterinario'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 
@@ -647,9 +647,9 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       return detalheRecebimento(db, q)
     case 'recebimento-nota':
       return notaRecebimento(db, q)
-    case 'vet-receitas': case 'vet-receita': case 'vet-medicos': case 'vet-config': case 'vet-tutores':
+    case 'vet-receitas': case 'vet-receita': case 'vet-medicos': case 'vet-config': case 'vet-tutores': case 'vet-fichas':
       try {
-        return await (path === 'vet-receitas' ? vetReceitas(db, q) : path === 'vet-receita' ? vetReceita(db, q) : path === 'vet-medicos' ? vetMedicos(db) : path === 'vet-tutores' ? vetTutores(db, q) : vetConfigAdmin(db))
+        return await (path === 'vet-receitas' ? vetReceitas(db, q) : path === 'vet-receita' ? vetReceita(db, q) : path === 'vet-medicos' ? vetMedicos(db) : path === 'vet-tutores' ? vetTutores(db, q) : path === 'vet-fichas' ? vetFichas(db, q) : vetConfigAdmin(db))
       } catch (e) { if (e instanceof VetErro) throw new DashError(e.message); throw e }
     case 'bonificacao-custo':
       return custoInfladoBonificacao(db, q, hojeBelem())

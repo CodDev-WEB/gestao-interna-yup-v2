@@ -42,6 +42,23 @@ async function decifrarPin(env: Env, s: string) {
   const [iv, ct] = s.split('.')
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64url(iv) }, await chavePin(env), deB64url(ct)))
 }
+const FALTA_FICHA = 'A ficha do medicamento ainda não foi instalada no banco (migração 20261228000000_vet_ficha.sql).'
+export const ESPECIES_FICHA = ['Cão', 'Gato', 'Ave', 'Roedor', 'Réptil', 'Peixe', 'Equino', 'Bovino', 'Outro']
+type Ficha = { idmercadoriavariacao: number; indicacoes: string | null; especies: string[] | null; dose: string | null; avisos: string | null; atualizado_em?: string; atualizado_por?: string | null }
+const semFicha = (e: unknown) => e instanceof SupabaseError && /vet_ficha|42P01|PGRST20[25]/.test(e.message)
+const fichaPublica = (f: Ficha | undefined) => f ? { indicacoes: f.indicacoes, especies: f.especies ?? [], dose: f.dose, avisos: f.avisos } : null
+async function fichasDe(db: Supabase, ids: number[]) {
+  const m = new Map<number, Ficha>()
+  if (!ids.length) return m
+  try { for (const f of await db.select<Ficha>('vet_ficha', `idmercadoriavariacao=in.(${ids.join(',')})&select=*`)) m.set(Number(f.idmercadoriavariacao), f) }
+  catch (e) { if (!semFicha(e)) throw e }
+  return m
+}
+/** Produtos cuja ficha indica a espécie (null quando a tabela ainda não existe). */
+async function idsDaEspecie(db: Supabase, especie: string) {
+  try { return (await db.selectAll<{ idmercadoriavariacao: number }>('vet_ficha', `especies=cs.${encodeURIComponent(`{"${especie}"}`)}&select=idmercadoriavariacao&order=idmercadoriavariacao.asc`)).map(r => Number(r.idmercadoriavariacao)) }
+  catch (e) { if (semFicha(e)) return null; throw e }
+}
 const FALTA_PIN = 'Para guardar o PIN e poder vê-lo depois, rode no Supabase a migração 20261227000000_vet_pin_cifrado.sql.'
 const semColunaPin = (e: unknown) => e instanceof SupabaseError && /pin_cifrado/.test(e.message)
 async function assinar(env: Env, s: Sessao) {
@@ -112,13 +129,13 @@ async function controladosDe(db: Supabase, ids: number[]) {
 /** Produto como o veterinário vê: sem custo, com disponibilidade; quantidade e preço só se a configuração permitir. */
 async function paraVet(db: Supabase, c: VetConfig, rows: Prod[]) {
   const ids = rows.map(r => Number(r.idmercadoriavariacao))
-  const [precos, ctrl] = await Promise.all([c.mostrar_preco ? precoDe(db, ids) : Promise.resolve(new Map<number, number>()), controladosDe(db, ids)])
+  const [precos, ctrl, fichas] = await Promise.all([c.mostrar_preco ? precoDe(db, ids) : Promise.resolve(new Map<number, number>()), controladosDe(db, ids), fichasDe(db, ids)])
   return rows.map(r => {
     const id = Number(r.idmercadoriavariacao), est = num(r.estoque_atual)
     return {
       idmercadoriavariacao: id, descricao: r.descricao ?? '', codigobarras: r.codigobarras, grupo: r.grupo, setor: r.setor_comercial,
       disponibilidade: disponibilidadeDe(est, c.limite_ultimas), estoque: c.mostrar_qtd ? Math.max(0, est) : null,
-      preco: c.mostrar_preco ? precos.get(id) ?? null : null, controlado: ctrl.get(id) ?? null,
+      preco: c.mostrar_preco ? precos.get(id) ?? null : null, controlado: ctrl.get(id) ?? null, ficha: fichaPublica(fichas.get(id)),
     }
   })
 }
@@ -293,7 +310,15 @@ export async function rotaVet(env: Env, db: Supabase, metodo: string, rota: stri
     const setor = q.get('setor') && c.setores.includes(q.get('setor')!) ? [q.get('setor')!] : c.setores
     const so = q.get('so') === 'disponivel' ? '&estoque_atual=gt.0' : '&or=(estoque_atual.gt.0,qtd_90d.gt.0)'
     const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 40)), offset = Math.max(0, Number(q.get('offset')) || 0)
-    const page = await db.selectPage<Prod>('vw_produto_lista', `select=${COLS}&setor_comercial=in.${lista(setor)}${so}${filtroBusca(q.get('busca') ?? '')}&order=qtd_90d.desc.nullslast,descricao.asc`, limit, offset)
+    // Filtro "pode ser usado em": só os produtos cuja ficha indica a espécie.
+    let porEspecie = ''
+    const especie = q.get('especie')
+    if (especie && ESPECIES_FICHA.includes(especie)) {
+      const ids = await idsDaEspecie(db, especie)
+      if (ids && !ids.length) return { rows: [], total: 0 }
+      if (ids) porEspecie = `&idmercadoriavariacao=in.(${ids.slice(0, 2000).join(',')})`
+    }
+    const page = await db.selectPage<Prod>('vw_produto_lista', `select=${COLS}&setor_comercial=in.${lista(setor)}${so}${porEspecie}${filtroBusca(q.get('busca') ?? '')}&order=qtd_90d.desc.nullslast,descricao.asc`, limit, offset)
     return { rows: await paraVet(db, c, page.rows), total: page.total }
   }
   if (metodo === 'GET' && rota === 'alternativas') {
@@ -527,6 +552,27 @@ export async function vetTutores(db: Supabase, q: URLSearchParams) {
   return { total, aceitam, com_email: tutores.filter(t => t.email).length, rows }
 }
 
+/** Painel: produtos do portal com a ficha do medicamento (busca, setor, com/sem ficha). */
+export async function vetFichas(db: Supabase, q: URLSearchParams) {
+  const c = await config(db)
+  if (!c.setores.length) return { rows: [], total: 0, com_ficha: 0, setores: [], especies: ESPECIES_FICHA }
+  const setor = q.get('setor') && c.setores.includes(q.get('setor')!) ? [q.get('setor')!] : c.setores
+  let todas: Ficha[]
+  try { todas = await db.selectAll<Ficha>('vet_ficha', 'select=*&order=idmercadoriavariacao.asc') }
+  catch (e) { if (semFicha(e)) throw new VetErro(FALTA_FICHA, 503); throw e }
+  const mapa = new Map(todas.map(f => [Number(f.idmercadoriavariacao), f]))
+  const situ = q.get('situacao')
+  let filtroIds = ''
+  if (situ === 'com') { if (!todas.length) return { rows: [], total: 0, com_ficha: 0, setores: c.setores, especies: ESPECIES_FICHA }; filtroIds = `&idmercadoriavariacao=in.(${todas.map(f => f.idmercadoriavariacao).join(',')})` }
+  if (situ === 'sem' && todas.length) filtroIds = `&idmercadoriavariacao=not.in.(${todas.map(f => f.idmercadoriavariacao).join(',')})`
+  const offset = Math.max(0, Number(q.get('offset')) || 0)
+  const page = await db.selectPage<Prod>('vw_produto_lista', `select=${COLS}&setor_comercial=in.${lista(setor)}&or=(estoque_atual.gt.0,qtd_90d.gt.0)${filtroIds}${filtroBusca(q.get('busca') ?? '')}&order=qtd_90d.desc.nullslast,descricao.asc`, 50, offset)
+  return {
+    total: page.total, com_ficha: todas.length, setores: c.setores, especies: ESPECIES_FICHA,
+    rows: page.rows.map(r => { const f = mapa.get(Number(r.idmercadoriavariacao)); return { idmercadoriavariacao: Number(r.idmercadoriavariacao), descricao: r.descricao ?? '', grupo: r.grupo, setor: r.setor_comercial, codigobarras: r.codigobarras, estoque: num(r.estoque_atual), ficha: f ? { ...fichaPublica(f)!, atualizado_em: f.atualizado_em ?? null, atualizado_por: f.atualizado_por ?? null } : null } }),
+  }
+}
+
 export async function vetConfigAdmin(db: Supabase) {
   const c = await config(db)
   const ctrl = await inst(db.select<{ idmercadoriavariacao: number; tipo: string; definido_por: string | null; definido_em: string }>('vet_controlado', 'select=*&order=definido_em.desc'))
@@ -588,6 +634,17 @@ export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string,
     if (!m.pin_cifrado) throw new VetErro('Este PIN foi criado antes de o sistema guardar PINs e não tem como ser recuperado. Gere um novo PIN uma vez: daí em diante ele fica visível aqui.', 404)
     try { return { ok: true, codigo: m.codigo, pin: await decifrarPin(env, m.pin_cifrado) } }
     catch { throw new VetErro('Não foi possível ler este PIN. Gere um novo PIN.', 500) }
+  }
+  if (acao === 'ficha') {
+    const id = Number(b.id); if (!Number.isSafeInteger(id) || id <= 0) throw new VetErro('Produto inválido.')
+    const longo = (k: string, n: number) => String(b[k] ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, n) || null
+    const especies = Array.isArray(b.especies) ? [...new Set((b.especies as unknown[]).map(String).filter(e => ESPECIES_FICHA.includes(e)))] : []
+    const f = { indicacoes: longo('indicacoes', 1500), dose: longo('dose', 1500), avisos: longo('avisos', 1500) }
+    try {
+      if (!f.indicacoes && !f.dose && !f.avisos && !especies.length) { await db.deleteWhere('vet_ficha', `idmercadoriavariacao=eq.${id}`); return { ok: true, removida: true } }
+      await db.upsert('vet_ficha', [{ idmercadoriavariacao: id, ...f, especies, atualizado_em: new Date().toISOString(), atualizado_por: quem }], 'idmercadoriavariacao')
+    } catch (e) { if (semFicha(e)) throw new VetErro(FALTA_FICHA, 503); throw e }
+    return { ok: true }
   }
   if (acao === 'medico-modo') {
     const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Veterinário inválido.')

@@ -8,7 +8,7 @@ import { brl, int } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 import { dataHora, imprimirReceita, ReceitaDoc, STATUS_RECEITA, telefone, type ConfigPub, type MedicoPub, type Receita } from './ReceitaVet'
 
-type Aba = 'receitas' | 'tutores' | 'medicos' | 'config'
+type Aba = 'receitas' | 'tutores' | 'medicos' | 'fichas' | 'config'
 type ReceitaLinha = Receita & { medico_nome: string; valor: number }
 type Relatorio = {
   total: number; por_status: Record<Receita['status'], number>; valor_receitado: number; valor_retirado: number; rows: ReceitaLinha[]
@@ -29,10 +29,94 @@ export default function VetAdmin() {
   return (
     <>
       <PageHead section="Vendas" title="Portal do veterinário"
-        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'tutores', label: 'Tutores' }, { id: 'medicos', label: 'Acessos' }, { id: 'config', label: 'Configuração' }]} />}>
+        tabs={<Tabs abas label="Seções" value={aba as Aba} onChange={setAba} options={[{ id: 'receitas', label: 'Receitas e balcão' }, { id: 'tutores', label: 'Tutores' }, { id: 'medicos', label: 'Acessos' }, { id: 'fichas', label: 'Fichas de medicamentos' }, { id: 'config', label: 'Configuração' }]} />}>
         A clínica consulta o estoque e emite a receita só com o que a loja tem. Endereço do portal: <b>{location.origin}/vet</b>
       </PageHead>
-      {aba === 'tutores' ? <Tutores /> : aba === 'medicos' ? <Medicos /> : aba === 'config' ? <Configuracao /> : <Receitas />}
+      {aba === 'tutores' ? <Tutores /> : aba === 'medicos' ? <Medicos /> : aba === 'fichas' ? <Fichas /> : aba === 'config' ? <Configuracao /> : <Receitas />}
+    </>
+  )
+}
+
+// ---------- Fichas de medicamentos ----------
+type FichaMed = { indicacoes: string | null; especies: string[]; dose: string | null; avisos: string | null; atualizado_em: string | null; atualizado_por: string | null }
+type FichaLinha = { idmercadoriavariacao: number; descricao: string; grupo: string | null; setor: string | null; codigobarras: string | null; estoque: number; ficha: FichaMed | null }
+type FichasResp = { rows: FichaLinha[]; total: number; com_ficha: number; setores: string[]; especies: string[] }
+
+function Fichas() {
+  const [busca, setBusca] = useState(''), [q, setQ] = useState(''), [setor, setSetor] = useState(''), [situacao, setSituacao] = useState('')
+  const [offset, setOffset] = useState(0), [aberta, setAberta] = useState<number | null>(null)
+  const qs = new URLSearchParams({ busca: q, offset: String(offset), ...(setor ? { setor } : {}), ...(situacao ? { situacao } : {}) })
+  const { data, error, loading, reload } = useApi<FichasResp>(`dash/vet-fichas?${qs}`)
+  return (
+    <>
+      <section className="panel" data-exportar="nao">
+        <div className="panel-head"><h2>Ficha do medicamento</h2></div>
+        <p className="muted">Preencha a partir da bula: para que serve, em quais espécies pode ser usado, a dose de referência e os avisos. O veterinário vê a ficha no portal, no estoque e na receita, e pode filtrar o estoque pela espécie do paciente.</p>
+        <form className="vf-filtros" onSubmit={e => { e.preventDefault(); setOffset(0); setQ(busca.trim()) }}>
+          <input className="input" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar produto por nome ou código de barras" aria-label="Buscar produto" />
+          <select className="input" value={setor} onChange={e => { setOffset(0); setSetor(e.target.value) }} aria-label="Setor"><option value="">Todos os setores do portal</option>{data?.setores.map(x => <option key={x}>{x}</option>)}</select>
+          <select className="input" value={situacao} onChange={e => { setOffset(0); setSituacao(e.target.value) }} aria-label="Situação da ficha"><option value="">Com e sem ficha</option><option value="sem">Sem ficha</option><option value="com">Com ficha</option></select>
+          <button className="btn"><Search size={16} aria-hidden />Buscar</button>
+        </form>
+      </section>
+      <section className="panel">
+        <div className="panel-head"><h2>Produtos {data ? <small className="muted">· {int(data.total)} encontrados · {int(data.com_ficha)} com ficha</small> : null}</h2></div>
+        {error ? <ErrorState message={error} onRetry={reload} /> : loading && !data ? <Loading /> : !data?.rows.length ? <Empty>Nenhum produto encontrado.</Empty> : (
+          <div className="table-wrap cards-sm"><table className="vf-tabela">
+            <thead><tr><th>Produto</th><th>Pode ser usado em</th><th>Para que serve</th><th className="right">Estoque</th><th /></tr></thead>
+            <tbody>{data.rows.map(r => (
+              <FichaRow key={`${r.idmercadoriavariacao}-${r.ficha?.atualizado_em ?? ""}`} r={r} especies={data.especies} aberta={aberta === r.idmercadoriavariacao} abrir={() => setAberta(a => a === r.idmercadoriavariacao ? null : r.idmercadoriavariacao)} salvo={() => { setAberta(null); reload() }} />
+            ))}</tbody>
+          </table></div>
+        )}
+        {data && data.total > 50 && (
+          <div className="vf-paginas">
+            <button className="btn secondary small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Anteriores</button>
+            <span className="muted">{int(offset + 1)}–{int(Math.min(offset + 50, data.total))} de {int(data.total)}</span>
+            <button className="btn secondary small" disabled={offset + 50 >= data.total} onClick={() => setOffset(offset + 50)}>Próximos</button>
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+
+function FichaRow({ r, especies, aberta, abrir, salvo }: { r: FichaLinha; especies: string[]; aberta: boolean; abrir: () => void; salvo: () => void }) {
+  const f = r.ficha
+  const [ind, setInd] = useState(f?.indicacoes ?? ''), [esp, setEsp] = useState<string[]>(f?.especies ?? []), [dose, setDose] = useState(f?.dose ?? ''), [av, setAv] = useState(f?.avisos ?? '')
+  const [msg, setMsg] = useState<string | null>(null), [ocupado, setOcupado] = useState(false)
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault(); setMsg(null); setOcupado(true)
+    try { await api('dash/vet/ficha', { method: 'POST', body: JSON.stringify({ id: r.idmercadoriavariacao, indicacoes: ind, especies: esp, dose, avisos: av }) }); salvo() }
+    catch (x) { setMsg((x as Error).message) } finally { setOcupado(false) }
+  }
+  return (
+    <>
+      <tr className={aberta ? 'vf-aberta' : undefined}>
+        <td data-label="Produto"><b>{r.descricao}</b><small className="muted vf-sub">{[r.grupo, r.codigobarras].filter(Boolean).join(' · ')}</small></td>
+        <td data-label="Pode ser usado em">{f?.especies.length ? <span className="vf-esp">{f.especies.map(x => <span key={x} className="pill neutral">{x}</span>)}</span> : <span className="muted">–</span>}</td>
+        <td data-label="Para que serve"><span className="vf-resumo">{f?.indicacoes ? f.indicacoes : <span className="muted">Sem ficha</span>}</span></td>
+        <td data-label="Estoque" className="right">{int(r.estoque)}</td>
+        <td className="right"><button className="btn secondary small" onClick={abrir} aria-expanded={aberta}>{aberta ? 'Fechar' : f ? 'Editar' : 'Preencher'}</button></td>
+      </tr>
+      {aberta && (
+        <tr className="vf-editor"><td colSpan={5} data-label="">
+          <form onSubmit={salvar} className="vf-form">
+            <fieldset className="vf-especies"><legend>Pode ser usado em</legend>
+              {especies.map(x => <label key={x} className="vf-chk"><input type="checkbox" checked={esp.includes(x)} onChange={e => setEsp(v => e.target.checked ? [...v, x] : v.filter(y => y !== x))} />{x}</label>)}
+            </fieldset>
+            <label>Para que serve (indicações)<textarea className="input" rows={3} maxLength={1500} value={ind} onChange={e => setInd(e.target.value)} placeholder="Como está na bula. Ex.: analgésico e antitérmico." /></label>
+            <label>Dose de referência<textarea className="input" rows={3} maxLength={1500} value={dose} onChange={e => setDose(e.target.value)} placeholder="Como está na bula, por espécie e peso." /></label>
+            <label>Avisos e contraindicações<textarea className="input" rows={2} maxLength={1500} value={av} onChange={e => setAv(e.target.value)} placeholder="Ex.: não usar em gestantes." /></label>
+            {msg && <p className="notice error">{msg}</p>}
+            <div className="vf-acoes">
+              <button className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Salvar ficha'}</button>
+              <button type="button" className="btn secondary" onClick={abrir}>Cancelar</button>
+              {f && <span className="muted">Atualizada {f.atualizado_em ? dataHora(f.atualizado_em) : ''}{f.atualizado_por ? ` por ${f.atualizado_por}` : ''}. Para apagar a ficha, esvazie os campos e salve.</span>}
+            </div>
+          </form>
+        </td></tr>
+      )}
     </>
   )
 }
