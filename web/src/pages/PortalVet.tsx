@@ -371,16 +371,8 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
       setRows(v => offset ? [...v, ...r.rows] : r.rows); setTotal(r.total)
     } catch (e) { if (n === seq.current) setErro((e as Error).message) } finally { if (n === seq.current) setCarregando(false) }
   }, [busca, setor, soDisp, pedir])
-  useEffect(() => { setCarregando(true); const t = setTimeout(() => void carregar(0), busca ? 220 : 0); return () => clearTimeout(t) }, [carregar, busca])
-  // Sugestões enquanto digita: os primeiros resultados embaixo do campo.
-  const [focado, setFocado] = useState(false), [escolhido, setEscolhido] = useState<number | null>(null)
+  useEffect(() => { setCarregando(true); const t = setTimeout(() => void carregar(0), busca ? 140 : 0); return () => clearTimeout(t) }, [carregar, busca])
   const termo = busca.trim()
-  const sugestoes = focado && termo.length >= 2 && !carregando ? rows.slice(0, 6) : []
-  const irPara = (p: Prod) => {
-    setFocado(false); setEscolhido(p.idmercadoriavariacao)
-    requestAnimationFrame(() => document.getElementById(`prod-${p.idmercadoriavariacao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
-    setTimeout(() => setEscolhido(null), 2200)
-  }
   const realce = (txt: string) => {
     const i = termo.length >= 2 ? txt.toLowerCase().indexOf(termo.toLowerCase()) : -1
     return i < 0 ? txt : <>{txt.slice(0, i)}<mark>{txt.slice(i, i + termo.length)}</mark>{txt.slice(i + termo.length)}</>
@@ -395,12 +387,12 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   const Cartao = ({ p, sub }: { p: Prod; sub?: boolean }) => {
     const marcado = selIds.has(p.idmercadoriavariacao)
     return (
-    <li id={sub ? undefined : `prod-${p.idmercadoriavariacao}`} className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}${escolhido === p.idmercadoriavariacao && !sub ? ' pvs-escolhido' : ''}`}>
+    <li className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}`}>
       <label className="pvs-sel" title={marcado ? 'Tirar da análise' : 'Selecionar para analisar'}>
         <input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} />
       </label>
       <div className="pv-prod-info">
-        <b>{p.descricao}</b>
+        <b>{sub ? p.descricao : realce(p.descricao)}</b>
         <small>{[p.grupo, p.codigobarras].filter(Boolean).join(' · ')}</small>
         <div className="pv-prod-tags">
           <Disponibilidade p={p} config={config} />
@@ -421,27 +413,10 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   return (
     <div className="pvs-estoque">
     <section className="pvs-painel pv-catalogo">
-      <div className="pvs-busca-estoque">
-        <div className="vp-input-icone pv-busca">
-          <Search size={18} aria-hidden />
-          <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} onFocus={() => setFocado(true)} onBlur={() => setTimeout(() => setFocado(false), 150)}
-            onKeyDown={e => { if (e.key === 'Escape') setFocado(false); if (e.key === 'Enter' && sugestoes[0]) { e.preventDefault(); irPara(sugestoes[0]) } }}
-            placeholder="Nome, princípio, marca ou código de barras" aria-label="Buscar produto" aria-autocomplete="list" aria-controls="pvs-sugestoes" autoComplete="off" />
-          {carregando && termo && <Patinhas peq />}
-        </div>
-        {sugestoes.length > 0 && (
-          <ul id="pvs-sugestoes" className="pvs-sugestoes" role="listbox" aria-label="Sugestões">
-            {sugestoes.map(p => (
-              <li key={p.idmercadoriavariacao} role="option" aria-selected={false}>
-                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => irPara(p)}>
-                  <span className="pvs-sug-nome"><b>{realce(p.descricao)}</b><small>{p.grupo}</small></span>
-                  <span className="pv-prod-tags"><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}</span>
-                </button>
-              </li>
-            ))}
-            {total > sugestoes.length && <li className="pvs-sug-mais">{total.toLocaleString('pt-BR')} produtos encontrados: a lista completa está logo abaixo</li>}
-          </ul>
-        )}
+      <div className="vp-input-icone pv-busca">
+        <Search size={18} aria-hidden />
+        <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Comece a digitar: nome, princípio, marca ou código de barras" aria-label="Buscar produto" autoComplete="off" autoFocus />
+        {carregando && termo && <Patinhas peq />}
       </div>
       <div className="pv-chips" role="group" aria-label="Setor">
         <button aria-pressed={!setor} onClick={() => setSetor('')}>Todos</button>
@@ -449,8 +424,8 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
       </div>
       <label className="pv-check"><input type="checkbox" checked={soDisp} onChange={e => setSoDisp(e.target.checked)} /> Só o que tem em estoque</label>
       {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-      {carregando ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} /> : <p className="vp-hint" aria-live="polite">{total ? `${total.toLocaleString('pt-BR')} produto${total === 1 ? '' : 's'}` : termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</p>}
-      <ul className={`pv-lista${carregando && rows.length ? ' pvs-esmaecida' : ''}`} aria-busy={carregando}>
+      {carregando && !rows.length ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} /> : <p className="vp-hint" aria-live="polite">{carregando ? `Buscando “${termo}”…` : total ? `${total.toLocaleString('pt-BR')} produto${total === 1 ? '' : 's'}${termo ? ` para “${termo}”` : ''}` : termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</p>}
+      <ul className="pv-lista" aria-busy={carregando}>
         {rows.map(p => (
           <Fragment key={p.idmercadoriavariacao}>
             <Cartao p={p} />
