@@ -42,6 +42,7 @@ const Coletor = lazy(() => import('./pages/Coletor'))
 const Faltas = lazy(() => import('./pages/Faltas'))
 const VendasPerdidas = lazy(() => import('./pages/VendasPerdidas'))
 const PortalVet = lazy(() => import('./pages/PortalVet'))
+const NotaFiscal = lazy(() => import('./pages/Danfe').then(m => ({ default: m.NotaFiscalPagina })))
 const VetAdmin = lazy(() => import('./pages/VetAdmin'))
 const VendasPrazo = lazy(() => import('./pages/VendasPrazo'))
 
@@ -203,6 +204,8 @@ function App() {
   if (pathname === '/vet' || pathname.startsWith('/vet/')) return <Suspense fallback={null}><PortalVet /></Suspense>
   if (!user) return <Login />
   // Coletor de prateleiras: tela cheia no celular, sem menu (instalável como app).
+  // Nota fiscal (DANFE) em aba própria, sem menu.
+  if (pathname === '/nota-fiscal') return <Suspense fallback={<Loading rows={4} />}><NotaFiscal /></Suspense>
   if (pathname.startsWith('/coletor')) return <Suspense fallback={<Loading rows={4} />}><Coletor /></Suspense>
   return (
     <div className={`shell${menuMin ? ' menu-min' : ''}`}>

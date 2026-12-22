@@ -3,12 +3,11 @@
 // (recebido, avariado, físico × sistema), custo correto com a bonificação, preço/markup, lotes e o lançamento no ERP.
 // O documento de auditoria sai pelos botões Excel/PDF do topo (lêem a tela inteira).
 
-import { Fragment, lazy, Suspense, useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Receipt, Save, Search, Settings, Tag, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, useParam } from '../ui'
-const DanfeModal = lazy(() => import('./Danfe'))
 
 type Lote = { lote: string; qtd: number | null; validade: string | null; nota: string; bonificacao: boolean }
 type Cont = { recebido: number | null; avariado: number | null; fisico: number | null; observacao: string; contado_por: string | null; contado_em: string }
@@ -222,7 +221,6 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
   const atual = (i: Item, e: Record<string, Edit>): Edit => e[i.chave] ?? { recebido: valor(i, 'recebido'), avariado: valor(i, 'avariado'), fisico: valor(i, 'fisico'), observacao: valor(i, 'observacao') }
   const mudar = (i: Item, k: keyof Edit, v: string) => setEdits(e => ({ ...e, [i.chave]: { ...atual(i, e), [k]: v } }))
   const pendentes = Object.keys(edits).length
-  const [verNota, setVerNota] = useState<number | null>(null)
   const acao = async (rota: string, corpo: unknown, ok?: string) => {
     setMsg(null)
     try { await api(`dash/recebimento/${rota}`, { method: 'POST', body: JSON.stringify(corpo) }); if (ok) setMsg({ tipo: 'ok', txt: ok }); reload(); return true }
@@ -287,7 +285,6 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
         <Metric icon={<Boxes size={18} />} tone={t.dif_estoque_falta > 0 ? 'red' : 'green'} label="Físico × sistema" value={brl(t.dif_estoque_valor)} detail={`${int(t.contados)} de ${int(t.produtos)} contados · falta ${brl(t.dif_estoque_falta)} · sobra ${brl(t.dif_estoque_sobra)}`} />
       </div>
 
-      {verNota !== null && <Suspense fallback={null}><DanfeModal notaId={verNota} fechar={() => setVerNota(null)} /></Suspense>}
       <section className="panel rec-sec">
         <h2>Notas fiscais</h2>
         <div className="table-wrap cards-sm"><table>
@@ -303,7 +300,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
               <td data-label="Total" className="r money">{brl(n.total.vnf)}{(n.total.vst > 0 || n.total.vipi > 0 || n.total.vdesc > 0) && <small>prod. {brl(n.total.vprod)}{n.total.vdesc ? ` − desc. ${brl(n.total.vdesc)}` : ''}{n.total.vst ? ` + ST ${brl(n.total.vst)}` : ''}{n.total.vipi ? ` + IPI ${brl(n.total.vipi)}` : ''}</small>}</td>
               <td data-label="SEFAZ">{n.autorizada ? <span className="pill good">Autorizada</span> : <span className="pill bad">Sem autorização</span>}</td>
               <td data-label="No ERP" className="wrap">{n.erp ? <>{dataHora(n.erp.data)}<small>{NATUREZA[n.erp.natureza ?? 0] ?? `natureza ${n.erp.natureza}`} · situação {n.erp.status ?? '—'}{n.erp.financeiro === 'P' ? ' · conta a pagar' : ''} · {n.erp.itens} linhas · {brl(n.erp.total)}</small></> : <span className="pill warn">Não lançada</span>}</td>
-              <td data-exportar="nao" className="rec-nota-acoes"><button type="button" className="btn secondary small" onClick={() => setVerNota(n.id)}><FileText size={15} aria-hidden />Ver nota</button>{!fechada && <button type="button" className="icon-btn" aria-label={`Tirar a NF ${n.numero} da conferência`} onClick={() => confirm(`Tirar a NF ${n.numero} desta conferência?`) && acao('excluir', { id, nota_id: n.id })}><Trash2 size={15} /></button>}</td>
+              <td data-exportar="nao" className="rec-nota-acoes"><a className="btn secondary small" href={`/nota-fiscal?id=${n.id}`} target="_blank" rel="noopener" title="Abre a nota numa nova aba"><FileText size={15} aria-hidden />Ver nota</a>{!fechada && <button type="button" className="icon-btn" aria-label={`Tirar a NF ${n.numero} da conferência`} onClick={() => confirm(`Tirar a NF ${n.numero} desta conferência?`) && acao('excluir', { id, nota_id: n.id })}><Trash2 size={15} /></button>}</td>
             </tr>))}</tbody>
         </table></div>
       </section>

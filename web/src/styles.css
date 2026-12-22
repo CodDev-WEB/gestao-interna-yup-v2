@@ -2156,3 +2156,9 @@ body.danfe-aberta { overflow: hidden; }
   body.imprimindo-danfe .nfe-campos dt { font-size: 7px; }
   body.imprimindo-danfe .nfe-campos dt small, body.imprimindo-danfe .nfe-grupo > summary small { font-size: 6.5px; }
 }
+.danfe-modal.danfe-pagina { position: static; min-height: 100vh; min-height: 100dvh; }
+.danfe-pagina .danfe-barra { position: sticky; top: 0; z-index: 2; }
+.danfe-pagina .danfe-folha { overflow: visible; }
+.danfe-pagina-erro { padding: 24px; }
+.danfe .danfe-itens td.danfe-desc small { display: block; line-height: 1.25; }
+.danfe .danfe-itens td.danfe-desc small br { display: none; }

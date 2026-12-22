@@ -261,16 +261,17 @@ function XmlCompleto({ doc }: { doc: Document }) {
 }
 
 /** Tela cheia com a DANFE e o botão de imprimir. */
-export default function DanfeModal({ notaId, fechar }: { notaId: number; fechar: () => void }) {
+export default function DanfeModal({ notaId, fechar, pagina }: { notaId: number; fechar: () => void; pagina?: boolean }) {
   const { data, error, loading, reload } = useApi<{ id: number; nota: Nota; completa: boolean; xml?: string | null; coluna_xml?: boolean }>(`dash/recebimento-nota?id=${notaId}`)
   const doc = useMemo(() => data?.xml ? abrirXml(data.xml) : null, [data?.xml])
   const nota: Nota | null = useMemo(() => { if (!data) return null; if (doc) { try { return notaDoXml(doc) as Nota } catch { return data.nota } } return data.nota }, [data, doc])
   const fecharRef = useRef(fechar); fecharRef.current = fechar
+  useEffect(() => { if (pagina && nota) document.title = `NF ${nota.numero}${nota.serie ? `-${nota.serie}` : ''} · ${nota.emit.nome ?? ''}` }, [pagina, nota])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') fecharRef.current() }
-    window.addEventListener('keydown', esc); document.body.classList.add('danfe-aberta')
+    if (!pagina) { window.addEventListener('keydown', esc); document.body.classList.add('danfe-aberta') }
     return () => { window.removeEventListener('keydown', esc); document.body.classList.remove('danfe-aberta', 'imprimindo-danfe', 'danfe-so') }
-  }, [])
+  }, [pagina])
   const imprimir = (tudo: boolean) => {
     document.body.classList.add('imprimindo-danfe'); document.body.classList.toggle('danfe-so', !tudo)
     const fim = () => { document.body.classList.remove('imprimindo-danfe', 'danfe-so'); window.removeEventListener('afterprint', fim) }
@@ -278,13 +279,13 @@ export default function DanfeModal({ notaId, fechar }: { notaId: number; fechar:
     window.print()
   }
   return createPortal(
-    <div className="danfe-modal" role="dialog" aria-modal="true" aria-label={nota ? `Nota fiscal ${nota.numero}` : 'Nota fiscal'}>
+    <div className={`danfe-modal${pagina ? ' danfe-pagina' : ''}`} role={pagina ? 'main' : 'dialog'} aria-modal={pagina ? undefined : true} aria-label={nota ? `Nota fiscal ${nota.numero}` : 'Nota fiscal'}>
       <div className="danfe-barra">
         <b>{nota ? `NF ${nota.numero}${nota.serie ? `-${nota.serie}` : ''} · ${nota.emit.nome ?? ''}` : 'Nota fiscal'}</b>
         <div>
           <button type="button" className="btn small" onClick={() => imprimir(false)} disabled={!nota}><Printer size={15} aria-hidden />Imprimir DANFE</button>
           {doc && <button type="button" className="btn secondary small" onClick={() => imprimir(true)}><Printer size={15} aria-hidden />Imprimir com todas as informações</button>}
-          <button type="button" className="btn secondary small" onClick={fechar}><X size={15} aria-hidden />Fechar</button>
+          <button type="button" className="btn secondary small" onClick={fechar}><X size={15} aria-hidden />{pagina ? 'Fechar aba' : 'Fechar'}</button>
         </div>
       </div>
       {data && !doc && <div className="notice danfe-aviso">{data.coluna_xml === false
@@ -296,4 +297,11 @@ export default function DanfeModal({ notaId, fechar }: { notaId: number; fechar:
     </div>,
     document.body,
   )
+}
+
+/** Página /nota-fiscal?id=N: a nota aberta numa aba própria do navegador. */
+export function NotaFiscalPagina() {
+  const id = Number(new URLSearchParams(window.location.search).get('id'))
+  if (!Number.isSafeInteger(id) || id <= 0) return <main className="danfe-pagina-erro"><ErrorState message="Nota não informada." /></main>
+  return <DanfeModal notaId={id} pagina fechar={() => { window.close(); if (!window.closed) window.location.href = '/recebimento' }} />
 }
