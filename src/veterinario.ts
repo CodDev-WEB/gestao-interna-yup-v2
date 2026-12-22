@@ -553,6 +553,15 @@ export async function acaoVetAdmin(db: Supabase, acao: string, b: Record<string,
     await db.patch('vet_medico', `id=eq.${id}`, { pin_hash: await hashPin(pin, salt), pin_salt: salt, sessao_v: num(m.sessao_v) + 1, tentativas: 0, bloqueado_ate: null })
     return { ok: true, codigo: m.codigo, pin }
   }
+  if (acao === 'medico-modo') {
+    const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Veterinário inválido.')
+    const modo = b.modo === 'estoque' ? 'estoque' : 'receita'
+    const [m] = await inst(db.select<Medico>('vet_medico', `id=eq.${id}&select=${MED_COLS}`))
+    if (!m) throw new VetErro('Veterinário não encontrado.', 404)
+    if (modo === 'receita' && !m.crmv) throw new VetErro('Para liberar o sistema com receita, informe antes o CRMV em Editar: ele sai impresso na receita.')
+    await inst(db.patch('vet_medico', `id=eq.${id}`, { modo }))
+    return { ok: true }
+  }
   if (acao === 'medico-ativo') {
     const id = Number(b.id); if (!Number.isSafeInteger(id)) throw new VetErro('Veterinário inválido.')
     const [m] = await inst(db.select<Medico>('vet_medico', `id=eq.${id}&select=${MED_COLS}`))

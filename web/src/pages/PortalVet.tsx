@@ -45,6 +45,11 @@ export default function PortalVet() {
   useEffect(() => {
     if (!token) return
     chamar<{ medico: MedicoPub; config: ConfigPub }>('eu', token).then(setEu).catch(e => { if (e instanceof Expirou) sair(e.message); else setAviso((e as Error).message) })
+    // Se a loja trocar a visualização deste acesso (com receita / só estoque), o portal se ajusta sozinho.
+    const atualizar = () => { if (document.visibilityState === 'visible') chamar<{ medico: MedicoPub; config: ConfigPub }>('eu', token).then(setEu).catch(e => { if (e instanceof Expirou) sair(e.message) }) }
+    const t = setInterval(atualizar, 60000)
+    document.addEventListener('visibilitychange', atualizar)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', atualizar) }
   }, [token, sair])
   if (!token) return <Entrar aviso={aviso} onEntrou={t => { gravarLocal(CHAVE, t); setAviso(null); setToken(t) }} />
   if (!eu) return <div className="pv-carregando">{aviso ? <p className="vp-msg erro">{aviso}</p> : <Girando size={28} />}</div>

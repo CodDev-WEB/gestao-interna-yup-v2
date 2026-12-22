@@ -2375,3 +2375,7 @@ body.danfe-aberta { overflow: hidden; }
 .pvs-patinhas:not(.peq) .pvs-patinhas-trilha { height: 36px; gap: 6px; }
 .pvs-patinhas:not(.peq) .pvs-patinhas-trilha svg { width: 22px; height: 22px; }
 .pvs .pv-prod-info b mark { background: var(--ambar-claro); color: inherit; border-radius: 3px; padding: 0 1px; box-shadow: inset 0 -2px 0 var(--ambar); }
+.vet-modo { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); gap: 2px; }
+.vet-modo button { border: 0; background: transparent; padding: 5px 10px; border-radius: 7px; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.vet-modo button:hover:not(:disabled) { color: var(--ink); background: #fff; }
+.vet-modo button[aria-pressed='true'] { background: #fff; color: var(--turquoise-ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); cursor: default; }

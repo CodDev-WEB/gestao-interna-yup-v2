@@ -320,7 +320,16 @@ function Medicos() {
             <tbody>{data.rows.map(m => (
               <tr key={m.id}>
                 <td data-label="Nome">{m.nome}{m.telefone ? <small className="muted"> · {telefone(m.telefone)}</small> : null}</td>
-                <td data-label="Acesso">{m.modo === 'estoque' ? <span className="pill neutral">Só estoque</span> : <span className="pill info">Com receita</span>}</td>
+                <td data-label="Acesso">
+                  <div className="vet-modo" role="group" aria-label={`Visualização de ${m.nome}`}>
+                    {(['receita', 'estoque'] as const).map(v => (
+                      <button key={v} type="button" aria-pressed={m.modo === v} disabled={m.modo === v}
+                        onClick={async () => { if (await enviar('medico-modo', { id: m.id, modo: v })) setMsg({ tipo: 'ok', txt: `${m.nome}: agora ${v === 'estoque' ? 'só vê o estoque' : 'usa o sistema com receita'}. O portal dele muda sozinho em até 1 minuto, sem sair.` }) }}>
+                        {v === 'estoque' ? 'Só estoque' : 'Com receita'}
+                      </button>
+                    ))}
+                  </div>
+                </td>
                 <td data-label="CRMV">{m.crmv ? `${m.uf} ${m.crmv}` : '—'}</td>
                 <td data-label="Código"><b>{m.codigo}</b></td>
                 <td data-label="Situação">{!m.ativo ? <span className="pill neutral">Desativado</span> : m.bloqueado ? <span className="pill bad">Bloqueado (PIN errado)</span> : <span className="pill good">Ativo</span>}</td>
