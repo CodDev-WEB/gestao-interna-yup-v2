@@ -2,14 +2,14 @@
 // Catálogo com a disponibilidade da loja (sem custo), receita montada só com o que há em estoque e
 // histórico das receitas emitidas (reimprimir, repetir ou cancelar enquanto a loja não separou).
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Boxes, Check, ClipboardList, FilePlus2, Home, LoaderCircle, LogOut, Minus, PawPrint, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, FileText, Boxes, Check, ClipboardList, FilePlus2, Home, LoaderCircle, LogOut, Minus, PawPrint, Plus, Printer, Repeat, Search, Trash2, X } from 'lucide-react'
 import logo from '../assets/logo-yup.png'
 import { DURACOES, INDICACAO_VAZIA, INTERVALOS, montarPosologia, totalTratamento, UNIDADES, VIAS, type Indicacao } from './posologia'
 import { DISP, dataHora, telefone, imprimirReceita, ReceitaDoc, STATUS_RECEITA, type ConfigPub, type Disp, type MedicoPub, type Receita } from './ReceitaVet'
 
 const CHAVE = 'yup.vet'
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; grupo: string | null; setor: string | null; disponibilidade: Disp; estoque: number | null; preco: number | null; controlado: string | null }
-type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; ind?: Indicacao; livre?: boolean; preco: number | null; controlado: string | null; disponibilidade: Disp; estoque: number | null }
+type Linha = { idmercadoriavariacao: number; descricao: string; qtd: number; posologia: string; ind?: Indicacao; livre?: boolean; preco: number | null; controlado: string | null; disponibilidade: Disp; setor?: string | null; estoque: number | null }
 type Pet = { nome: string; especie: string | null; raca: string | null; idade: string | null; peso: string | null }
 type Rascunho = { paciente_nome: string; especie: string; raca: string; idade: string; peso: string; tutor_nome: string; tutor_telefone: string; tutor_email: string; aceita_ofertas: boolean; observacao: string; itens: Linha[] }
 const VAZIO: Rascunho = { paciente_nome: '', especie: '', raca: '', idade: '', peso: '', tutor_nome: '', tutor_telefone: '', tutor_email: '', aceita_ofertas: false, observacao: '', itens: [] }
@@ -122,7 +122,7 @@ function Portal({ token, eu, sair }: { token: string; eu: { medico: MedicoPub; c
   const ir = (p: Pagina) => { setVer(null); setFichaId(null); setPagina(p); window.scrollTo(0, 0) }
 
   const adicionar = (p: Prod) => setRasc(r => r.itens.some(i => i.idmercadoriavariacao === p.idmercadoriavariacao) ? r
-    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, estoque: p.estoque }] })
+    : { ...r, itens: [...r.itens, { idmercadoriavariacao: p.idmercadoriavariacao, descricao: p.descricao, qtd: 1, posologia: '', ind: INDICACAO_VAZIA, livre: false, preco: p.preco, controlado: p.controlado, disponibilidade: p.disponibilidade, setor: p.setor, estoque: p.estoque }] })
   const naReceita = new Set(rasc.itens.map(i => i.idmercadoriavariacao))
   const repetir = (r: Receita) => {
     setRasc({ ...VAZIO, paciente_nome: r.paciente_nome, especie: r.especie ?? '', raca: r.raca ?? '', idade: r.idade ?? '', peso: r.peso ?? '', tutor_nome: r.tutor_nome, tutor_telefone: r.tutor_telefone ? mascaraTel(r.tutor_telefone) : '', tutor_email: r.tutor_email ?? '', observacao: r.observacao ?? '',
@@ -370,6 +370,22 @@ function Disponibilidade({ p, config }: { p: { disponibilidade: Disp; estoque: n
   return <span className={`pill ${d.tom}`}>{d.label}{config.mostrar_qtd && p.estoque !== null && p.disponibilidade !== 'falta' ? ` · ${p.estoque} un.` : ''}</span>
 }
 
+// Bulário Eletrônico da Anvisa: pesquisa pelo nome do medicamento (o texto antes da dose e da forma).
+const FORMAS = new Set(['GOTAS', 'GTS', 'COMP', 'COMPRIMIDO', 'COMPRIMIDOS', 'CP', 'CPS', 'CAPS', 'CAPSULA', 'CAPSULAS', 'CÁPSULAS', 'XAROPE', 'SUSP', 'SUSPENSAO', 'SUSPENSÃO', 'SOL', 'SOLUCAO', 'SOLUÇÃO', 'INJ', 'INJETAVEL', 'INJETÁVEL', 'POMADA', 'CREME', 'GEL', 'SPRAY', 'COLIRIO', 'COLÍRIO', 'ORAL', 'TOPICO', 'TÓPICO', 'FR', 'FRASCO', 'AMP', 'AMPOLA', 'ENV', 'BLISTER', 'C/', 'COM', 'UN', 'UND', 'VET', 'PET'])
+export function nomeParaBula(descricao: string) {
+  const out: string[] = []
+  for (const w of descricao.toUpperCase().replace(/[()+,]/g, ' ').split(/\s+/).filter(Boolean)) {
+    if (/\d/.test(w) || FORMAS.has(w)) break
+    out.push(w)
+  }
+  return out.slice(0, 3).join(' ') || descricao.split(/\s+/)[0]
+}
+const linkBula = (descricao: string) => `https://consultas.anvisa.gov.br/#/bulario/q/?nomeProduto=${encodeURIComponent(nomeParaBula(descricao))}`
+const ehMedicamento = (p: { setor?: string | null }) => /farm|medic/i.test(p.setor ?? '')
+function Bula({ descricao }: { descricao: string }) {
+  return <a className="est-bula" href={linkBula(descricao)} target="_blank" rel="noopener noreferrer" title={`Abrir o Bulário Eletrônico da Anvisa para ${nomeParaBula(descricao)}`}><FileText size={13} aria-hidden />Bula</a>
+}
+
 function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, setSel }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean; sel: Prod[]; setSel: React.Dispatch<React.SetStateAction<Prod[]>> }) {
   const [busca, setBusca] = useState(''), [setor, setSetor] = useState(''), [soDisp, setSoDisp] = useState(false)
   const [rows, setRows] = useState<Prod[]>([]), [total, setTotal] = useState(0), [carregando, setCarregando] = useState(false), [erro, setErro] = useState<string | null>(null)
@@ -410,7 +426,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
         <td className="est-col-sel"><input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} /></td>
         <td className="est-col-prod">
           <b>{sub ? p.descricao : realce(p.descricao)}</b>
-          <small><span>{p.grupo || 'Sem grupo'}</span>{p.codigobarras && <span className="est-cod">{p.codigobarras}</span>}{p.controlado ? <span className="est-tag">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span> : null}</small>
+          <small><span>{p.grupo || 'Sem grupo'}</span>{p.codigobarras && <span className="est-cod">{p.codigobarras}</span>}{p.controlado ? <span className="est-tag">{p.controlado === 'antimicrobiano' ? 'Antimicrobiano' : 'Controlado'}</span> : null}{ehMedicamento(p) && <Bula descricao={p.descricao} />}</small>
         </td>
         <td className="est-col-sit" data-label="Situação"><Disponibilidade p={p} config={config} /></td>
         {config.mostrar_preco && <td className="est-col-preco" data-label="Preço">{p.preco !== null ? brl(p.preco) : '–'}</td>}
@@ -482,7 +498,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
                   <li key={p.idmercadoriavariacao}>
                     <div className="est-analise-info">
                       <b>{p.descricao}</b>
-                      <span><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <em>{brl(p.preco)}</em>}</span>
+                      <span><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <em>{brl(p.preco)}</em>}{ehMedicamento(p) && <Bula descricao={p.descricao} />}</span>
                     </div>
                     <div className="est-analise-acoes">
                       {!soVer && (na ? <span className="est-ok"><Check size={14} aria-hidden />Na receita</span>
@@ -583,6 +599,7 @@ function MontarReceita({ rasc, setRasc, config, medico, pedir, adicionar, naRece
                 <Disponibilidade p={i} config={config} />
                 {i.controlado && <span className="pill neutral">{i.controlado === 'antimicrobiano' ? 'Antimicrobiano: exige receituário próprio' : 'Controlado: exige receituário próprio'}</span>}
                 {config.mostrar_preco && i.preco !== null && <span className="pv-preco">{brl(i.preco)} un.</span>}
+                {ehMedicamento(i) && <Bula descricao={i.descricao} />}
               </div>
               <div className="pv-item-campos">
                 <span className="pv-qtd-rot">Quantidade a retirar na loja</span>

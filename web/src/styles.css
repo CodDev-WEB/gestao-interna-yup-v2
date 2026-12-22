@@ -2549,3 +2549,8 @@ body.danfe-aberta { overflow: hidden; }
   .est-tabela .est-col-sel { align-self: start; padding-top: 2px; }
   .est-tabela tr { padding-left: 14px; }
 }
+.est-bula { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; color: var(--acao, #0b7f89); text-decoration: none; padding: 1px 6px; border: 1px solid var(--linha, #d3dedc); border-radius: 4px; background: #fff; white-space: nowrap; }
+.est-bula:hover { border-color: var(--acao, #0b7f89); background: var(--hortela, #dcefec); }
+.est-bula:focus-visible { outline: 2px solid var(--acao, #0b7f89); outline-offset: 2px; }
+.est-analise-info { flex: 1; }
+.est-analise-info > span { flex-wrap: wrap; row-gap: 4px; }
