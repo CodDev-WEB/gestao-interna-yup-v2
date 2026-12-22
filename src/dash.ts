@@ -23,6 +23,7 @@ import { FaltaErro, relatorioFaltas } from './faltas'
 import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas, vetTutores } from './veterinario'
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
+import { SimplesErro, simplesNacional } from './simples'
 
 export class DashError extends Error {}
 
@@ -569,6 +570,13 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
       const ano = int(q.get('ano'), Number(hojeBelem().slice(0, 4)), 2020, 2100)
       return relatorioExato(db, { fonte: 'vendas', de: `${ano}-01-01`, ate: `${ano}-12-31`, grupos: ['item'], metricas: ['liquido', 'qtd', 'documentos'], filtros: { setor_comercial: 'Sem setor' }, ordem: 'liquido', limite: 500 })
         .catch(e => { throw faltaSetores(e) })
+    }
+
+    // Simples Nacional: notas emitidas por mês e ano, RBT12 e alíquota efetiva estimada (Anexo I).
+    case 'simples': {
+      const hoje = hojeBelem(), anoQ = Number(q.get('ano'))
+      const ano = Number.isInteger(anoQ) && anoQ >= 2000 && anoQ <= Number(hoje.slice(0, 4)) ? anoQ : Number(hoje.slice(0, 4))
+      try { return await simplesNacional(db, ano, hoje) } catch (e) { if (e instanceof SimplesErro) throw new DashError(e.message); throw e }
     }
 
     // Tributação de ICMS: perfil de cada produto vendido no período (Tributada, Isenta, Substituída) e as regras do PA.

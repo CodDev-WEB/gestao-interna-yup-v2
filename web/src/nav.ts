@@ -1,5 +1,5 @@
 // Menu do sistema agrupado por assunto (usado no menu lateral, no celular e no título das páginas).
-import { ClipboardList, PackageCheck, BadgeCheck, Gift, HandCoins, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Stethoscope, Store, Truck, Users } from 'lucide-react'
+import { Calculator, ClipboardList, PackageCheck, BadgeCheck, Gift, HandCoins, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Stethoscope, Store, Truck, Users } from 'lucide-react'
 
 export const SUBABAS_SETORES = [
   { to: '/setores', label: 'Comparativo', end: true },
@@ -37,7 +37,7 @@ export const GRUPOS: Grupo[] = [
     { to: '/log', label: 'Log de movimentações', icon: History },
     { to: '/setores', label: 'Setores', icon: Shapes, filhos: SUBABAS_SETORES },
   ] },
-  { titulo: 'Análises', itens: [{ to: '/mix', label: 'Mix e demanda', icon: ChartColumn }, { to: '/tributacao', label: 'Tributação (ICMS)', icon: Landmark }, { to: '/relatorios', label: 'Relatórios', icon: FileBarChart }] },
+  { titulo: 'Análises', itens: [{ to: '/mix', label: 'Mix e demanda', icon: ChartColumn }, { to: '/tributacao', label: 'Tributação (ICMS)', icon: Landmark }, { to: '/simples', label: 'Simples Nacional', icon: Calculator }, { to: '/relatorios', label: 'Relatórios', icon: FileBarChart }] },
   { titulo: 'Controle dos dados', itens: [
     { to: '/auditoria', label: 'Auditoria de valores', icon: BadgeCheck },
     { to: '/perdas', label: 'Prevenção de perdas', icon: ScanBarcode },

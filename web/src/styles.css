@@ -2598,3 +2598,15 @@ body.danfe-aberta { overflow: hidden; }
   .est-tabela tr.ficha-linha td:first-child { display: none; }
 }
 @media (max-width: 760px) { .vf-editor td { display: block; } .vf-editor td::before { display: none; } .vf-form { text-align: left; } }
+/* Simples Nacional */
+.simples-card { margin: 4px 0 18px; }
+.simples-card h3 { margin: 0 0 6px; }
+.simples-sub { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.simples-aviso { color: var(--warning); font-weight: 600; }
+.simples-tabela td, .simples-tabela th { white-space: nowrap; }
+.simples-tabela tfoot td { font-weight: 600; border-top: 2px solid var(--line, #dfe5ea); background: #f7f9fa; }
+.simples-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
+.simples-grade .simples-card { margin: 0 0 18px; }
+.simples-atual td { background: var(--turquoise-soft); font-weight: 600; }
+.simples-nota { display: flex; gap: 6px; align-items: center; margin: 10px 0 0; }
+@media (max-width: 760px) { .simples-tabela td, .simples-tabela th { white-space: normal; } }

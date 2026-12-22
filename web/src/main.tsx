@@ -34,6 +34,7 @@ import Relatorios from './pages/Relatorios'
 import LogMovimentacoes from './pages/LogMovimentacoes'
 import Mix from './pages/Mix'
 import Tributacao from './pages/Tributacao'
+import Simples from './pages/Simples'
 import Perdas from './pages/Perdas'
 
 import { GRUPOS, dentroDe, paginaAtual, type ItemNav } from './nav'
@@ -237,6 +238,7 @@ function App() {
           <Route path="/log" element={<LogMovimentacoes />} />
           <Route path="/mix" element={<Mix />} />
           <Route path="/tributacao" element={<Tributacao />} />
+          <Route path="/simples" element={<Simples />} />
           <Route path="/produtos" element={<Produtos />} />
           <Route path="/validades" element={<Validades />} />
           <Route path="/loja" element={<Suspense fallback={<Loading rows={6} />}><MapaLoja /></Suspense>} />

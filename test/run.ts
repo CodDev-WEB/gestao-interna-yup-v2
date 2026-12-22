@@ -18,6 +18,7 @@ import type { Aviso, TypedRow } from '../src/sync/convert'
 import { mirrorSql } from '../scripts/mirror-sql'
 import { auditar, comparar, texto, unidades } from '../src/auditoria'
 import { perfilEfetivo } from '../src/tributacao'
+import { aliquotaEfetiva } from '../src/simples'
 
 let passed = 0
 async function test(name: string, fn: () => unknown | Promise<unknown>) {
@@ -739,6 +740,16 @@ await test('móveis do mapa: criar, trocar para ganchos e misto, tirar módulo e
     await sb.exec(`delete from map_prateleira where letra in ('Z', 'Y', 'X')`)
     await sb.exec(`delete from map_movel_historico where codigo in ('Z', 'Y', 'X3'); delete from map_movel where codigo in ('Z', 'Y', 'X3')`)
   }
+})
+
+await test('Simples Nacional: faixa e alíquota efetiva do Anexo I', () => {
+  assert.deepEqual(aliquotaEfetiva(150_000), { faixa: 1, nominal: 4, deduzir: 0, efetiva: 4 })
+  assert.equal(aliquotaEfetiva(200_000).efetiva, 4.33)
+  assert.equal(aliquotaEfetiva(1_000_000).efetiva, 8.45)
+  assert.equal(aliquotaEfetiva(1_000_000).faixa, 4)
+  assert.equal(aliquotaEfetiva(3_600_000).faixa, 5)
+  assert.equal(aliquotaEfetiva(4_800_000).efetiva, 11.125)
+  assert.equal(aliquotaEfetiva(5_000_000).faixa, null)
 })
 
 console.log(`\n${passed} testes passaram.`)
