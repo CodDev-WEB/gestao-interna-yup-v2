@@ -370,7 +370,8 @@ function Disponibilidade({ p, config }: { p: { disponibilidade: Disp; estoque: n
   return <span className={`pill ${d.tom}`}>{d.label}{config.mostrar_qtd && p.estoque !== null && p.disponibilidade !== 'falta' ? ` · ${p.estoque} un.` : ''}</span>
 }
 
-// Bulário Eletrônico da Anvisa: pesquisa pelo nome do medicamento (o texto antes da dose e da forma).
+// Bula: consulta oficial de produtos veterinários do Ministério da Agricultura e Pecuária (MAPA).
+// O nome do medicamento (o texto antes da dose e da forma) é copiado para colar na busca de lá.
 const FORMAS = new Set(['GOTAS', 'GTS', 'COMP', 'COMPRIMIDO', 'COMPRIMIDOS', 'CP', 'CPS', 'CAPS', 'CAPSULA', 'CAPSULAS', 'CÁPSULAS', 'XAROPE', 'SUSP', 'SUSPENSAO', 'SUSPENSÃO', 'SOL', 'SOLUCAO', 'SOLUÇÃO', 'INJ', 'INJETAVEL', 'INJETÁVEL', 'POMADA', 'CREME', 'GEL', 'SPRAY', 'COLIRIO', 'COLÍRIO', 'ORAL', 'TOPICO', 'TÓPICO', 'FR', 'FRASCO', 'AMP', 'AMPOLA', 'ENV', 'BLISTER', 'C/', 'COM', 'UN', 'UND', 'VET', 'PET'])
 export function nomeParaBula(descricao: string) {
   const out: string[] = []
@@ -380,10 +381,17 @@ export function nomeParaBula(descricao: string) {
   }
   return out.slice(0, 3).join(' ') || descricao.split(/\s+/)[0]
 }
-const linkBula = (descricao: string) => `https://consultas.anvisa.gov.br/#/bulario/q/?nomeProduto=${encodeURIComponent(nomeParaBula(descricao))}`
+const MAPA_PRODUTOS_VET = 'https://www.gov.br/agricultura/pt-br/assuntos/insumos-agropecuarios/insumos-pecuarios/produtos-veterinarios'
 const ehMedicamento = (p: { setor?: string | null }) => /farm|medic/i.test(p.setor ?? '')
 function Bula({ descricao }: { descricao: string }) {
-  return <a className="est-bula" href={linkBula(descricao)} target="_blank" rel="noopener noreferrer" title={`Abrir o Bulário Eletrônico da Anvisa para ${nomeParaBula(descricao)}`}><FileText size={13} aria-hidden />Bula</a>
+  const [copiado, setCopiado] = useState(false)
+  const nome = nomeParaBula(descricao)
+  return (
+    <a className="est-bula" href={MAPA_PRODUTOS_VET} target="_blank" rel="noopener noreferrer" title={`Abre a consulta de produtos veterinários do Ministério da Agricultura e copia "${nome}" para colar na busca`}
+      onClick={() => { void navigator.clipboard?.writeText(nome).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 2500) }).catch(() => undefined) }}>
+      <FileText size={13} aria-hidden />{copiado ? `“${nome}” copiado` : 'Bula'}
+    </a>
+  )
 }
 
 function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, setSel }: { config: ConfigPub; pedir: Pedir; naReceita: Set<number>; adicionar: (p: Prod) => void; irReceita: () => void; soVer?: boolean; sel: Prod[]; setSel: React.Dispatch<React.SetStateAction<Prod[]>> }) {
