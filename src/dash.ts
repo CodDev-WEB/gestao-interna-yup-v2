@@ -24,7 +24,7 @@ import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 import { SimplesErro, simplesNacional } from './simples'
-import { CfErro, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
+import { CfErro, cfBipe, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
 
 export class DashError extends Error {}
 
@@ -574,8 +574,9 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     }
 
     // Conferência física: só lê o espelho do ERP; grava apenas nas tabelas cf_* (ações em index.ts).
-    case 'cf-opcoes': case 'cf-lista': case 'cf-conferencia': case 'cf-movimentos': case 'cf-relatorio': {
+    case 'cf-bipe': case 'cf-opcoes': case 'cf-lista': case 'cf-conferencia': case 'cf-movimentos': case 'cf-relatorio': {
       try {
+        if (path === 'cf-bipe') return await cfBipe(db, q.get('codigo') ?? '')
         if (path === 'cf-opcoes') return await cfOpcoes(db, hojeBelem())
         if (path === 'cf-lista') return await cfLista(db, q)
         if (path === 'cf-relatorio') return await cfRelatorio(db, q)

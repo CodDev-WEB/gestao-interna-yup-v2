@@ -59,11 +59,31 @@ export default function ConferenciaFisica() {
   return id ? <Detalhe id={Number(id)} /> : <Lista />
 }
 
+type Bipe = { codigo: string; produtos: (ProdBusca & { codigobarras: string | null })[]; conferencias: { id: number; titulo: string; status: Status; idmercadoriavariacao: number; contado: boolean }[] }
+
 function Lista() {
   const [status, setStatus] = useParam('status')
   const [nova, setNova] = useState(false)
+  const [prodsNova, setProdsNova] = useState<ProdBusca[]>([])
+  const [bip, setBip] = useState<Bipe | null>(null), [bipErro, setBipErro] = useState<string | null>(null), [buscando, setBuscando] = useState(false)
   const set = useParamsSet()
   const { data: r, error, reload } = useApi<{ rows: Conf[] }>(`dash/cf-lista${status ? `?status=${status}` : ''}`)
+  const novaRef = useRef(nova); novaRef.current = nova
+
+  // Bipe na lista: com a nova conferência aberta, o produto entra nela; senão, mostra o produto e as conferências abertas que o têm.
+  useLeitorUsb(async codigo => {
+    setBuscando(true); setBipErro(null)
+    try {
+      const x = await api<Omit<Bipe, 'codigo'>>(`dash/cf-bipe?codigo=${encodeURIComponent(codigo)}`)
+      if (!x.produtos.length) { bipe(false); setBip(null); setBipErro(`O código ${codigo} não está cadastrado no ERP.`); return }
+      bipe(true)
+      if (novaRef.current) { setProdsNova(ps => [...ps, ...x.produtos.filter(p => !ps.some(q => q.idmercadoriavariacao === p.idmercadoriavariacao))]); setBip(null); return }
+      setBip({ codigo, ...x })
+    } catch (e) { bipe(false); setBipErro(e instanceof Error ? e.message : String(e)) }
+    finally { setBuscando(false) }
+  })
+  function novaCom(ps: ProdBusca[]) { setProdsNova(ps); setNova(true); setBip(null) }
+
   return (
     <>
       <PageHead section="Estoque" title="Conferência física" tabs={<SubAbas />}
@@ -72,7 +92,34 @@ function Lista() {
         entradas, de uma categoria ou de uma lista de produtos. A quantidade esperada é o saldo do ERP no momento em que cada produto foi contado, com todas as
         vendas, compras, devoluções e ajustes já aplicados pelo ERP. Este módulo só consulta o ERP: nada do estoque, das notas ou das movimentações é alterado.
       </PageHead>
-      {nova && <NovaConferencia onCriada={id => set({ id: String(id) })} onCancelar={() => setNova(false)} />}
+      <div className="cf-leitor" data-exportar="nao">
+        <span className="cf-leitor-tit"><Usb size={16} aria-hidden /> Leitor USB pronto</span>
+        <span className="cf-sub">{nova ? 'Cada produto bipado entra na lista da nova conferência.' : 'Bipe um produto para abrir a conferência dele ou começar uma nova.'}{buscando ? ' Procurando…' : ''}</span>
+      </div>
+      {bipErro && <p className="cf-erro" role="alert">{bipErro}</p>}
+      {bip && (
+        <section className="aud-card cf-bip" aria-label="Produto bipado">
+          {bip.produtos.map(p => {
+            const confs = bip.conferencias.filter(c => c.idmercadoriavariacao === p.idmercadoriavariacao)
+            return (
+              <div key={p.idmercadoriavariacao} className="cf-bip-prod">
+                <div><strong>{p.descricao ?? '—'}</strong>
+                  <small className="cf-sub">Cód. {p.idmercadoriavariacao} · EAN {p.codigobarras ?? '—'} · saldo no ERP {p.estoque_atual === null || p.estoque_atual === undefined ? '—' : dec(p.estoque_atual)}</small></div>
+                {confs.length ? (
+                  <div className="cf-bip-confs">{confs.map(c => (
+                    <button key={c.id} type="button" className="btn" onClick={() => set({ id: String(c.id), codigo: bip.codigo })}>Contar em “{c.titulo}”{c.contado ? ' (já contado)' : ''}</button>))}</div>
+                ) : <span className="cf-sub">Não está em nenhuma conferência aberta.</span>}
+              </div>
+            )
+          })}
+          <div className="cf-botoes">
+            <button type="button" className={bip.conferencias.length ? 'btn secondary' : 'btn'} onClick={() => novaCom(bip.produtos)}><Plus size={16} aria-hidden /> Nova conferência com {bip.produtos.length > 1 ? 'estes produtos' : 'este produto'}</button>
+            <button type="button" className="btn secondary" onClick={() => setBip(null)}>Fechar</button>
+          </div>
+          <p className="hint">Na nova conferência, continue bipando: cada produto bipado entra na lista.</p>
+        </section>
+      )}
+      {nova && <NovaConferencia onCriada={id => set({ id: String(id) })} onCancelar={() => { setNova(false); setProdsNova([]) }} prods={prodsNova} setProds={setProdsNova} />}
       <div className="toolbar">
         <Tabs label="Situação da conferência" value={status} onChange={setStatus}
           options={[{ id: '', label: 'Todas' }, { id: 'nao_iniciada', label: 'Não iniciadas' }, { id: 'em_andamento', label: 'Em andamento' }, { id: 'finalizada', label: 'Finalizadas' }, { id: 'finalizada_divergencias', label: 'Com divergências' }]} />
@@ -111,13 +158,14 @@ type Opcoes = { notas: { id: number; numero: string | null; datahora: string; fo
 type Origem = 'nota' | 'fornecedor' | 'periodo' | 'categoria' | 'produtos'
 type ProdBusca = { idmercadoriavariacao: number; descricao: string | null; codigobarras?: string | null; estoque_atual?: number | null }
 
-function NovaConferencia({ onCriada, onCancelar }: { onCriada: (id: number) => void; onCancelar: () => void }) {
+function NovaConferencia({ onCriada, onCancelar, prods, setProds }: { onCriada: (id: number) => void; onCancelar: () => void; prods: ProdBusca[]; setProds: (p: ProdBusca[]) => void }) {
   const { data: op, error } = useApi<Opcoes>('dash/cf-opcoes')
-  const [origem, setOrigem] = useState<Origem>('nota')
+  const [origem, setOrigem] = useState<Origem>(prods.length ? 'produtos' : 'nota')
+  useEffect(() => { if (prods.length) setOrigem('produtos') }, [prods.length])
   const [titulo, setTitulo] = useState(''), [nota, setNota] = useState(''), [buscaNota, setBuscaNota] = useState('')
   const [forn, setForn] = useState(''), [de, setDe] = useState(somaDias(hoje(), -30)), [ate, setAte] = useState(hoje())
   const [grupo, setGrupo] = useState(''), [setor, setSetor] = useState(''), [soSaldo, setSoSaldo] = useState(true)
-  const [prods, setProds] = useState<ProdBusca[]>([]), [codigos, setCodigos] = useState('')
+  const [codigos, setCodigos] = useState('')
   const [enviando, setEnviando] = useState(false), [msg, setMsg] = useState<string | null>(null)
 
   const notas = useMemo(() => {
@@ -240,6 +288,7 @@ function EscolherProdutos({ prods, setProds, codigos, setCodigos }: { prods: Pro
 type Detalhe = { conferencia: Conf; itens: Item[]; alteracoes: Alteracao[]; estoque_lido_em: string | null }
 
 function Detalhe({ id }: { id: number }) {
+  const [codigoInicial] = useParam('codigo')
   const set = useParamsSet()
   const { data: r, error, reload } = useApi<Detalhe>(`dash/cf-conferencia?id=${id}`)
   const [aba, setAba] = useState<'contagem' | 'painel' | 'historico'>('contagem')
@@ -287,7 +336,7 @@ function Detalhe({ id }: { id: number }) {
       <div className="toolbar" data-exportar="nao">
         <Tabs label="Parte da conferência" value={aba} onChange={v => setAba(v as typeof aba)} options={[{ id: 'contagem', label: 'Contagem' }, { id: 'painel', label: 'Painel' }, { id: 'historico', label: `Histórico (${r.alteracoes.length})` }]} />
       </div>
-      {aba === 'contagem' && <Contagem itens={r.itens} fechada={fechada} recarregar={reload} />}
+      {aba === 'contagem' && <Contagem itens={r.itens} fechada={fechada} recarregar={reload} codigoInicial={codigoInicial} />}
       {aba === 'painel' && <Painel itens={r.itens} />}
       {aba === 'historico' && <Historico alt={r.alteracoes} itens={r.itens} />}
     </>
@@ -324,7 +373,9 @@ function Indicadores({ itens }: { itens: Item[] }) {
 
 type FiltroSit = '' | 'pendente' | 'divergencia' | 'conforme' | 'falta' | 'sobra'
 
-function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: boolean; recarregar: () => void }) {
+const semZeros = (c: string) => c.trim().replace(/^0+/, '')
+
+function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]; fechada: boolean; recarregar: () => void; codigoInicial?: string }) {
   const [busca, setBusca] = useState(''), [sit, setSit] = useState<FiltroSit>(fechada ? '' : 'pendente')
   const [forn, setForn] = useState(''), [nota, setNota] = useState(''), [grupo, setGrupo] = useState('')
   const [camera, setCamera] = useState(false), [aviso, setAviso] = useState<string | null>(null)
@@ -353,14 +404,17 @@ function Contagem({ itens, fechada, recarregar }: { itens: Item[]; fechada: bool
   // Leitor de código (teclado/pistola ou câmera): acha o produto e leva o cursor para a quantidade física dele.
   function irPara(codigo: string) {
     const c = codigo.trim()
-    const it = itens.find(i => i.codigobarras === c) ?? itens.find(i => String(i.idmercadoriavariacao) === c)
+    const it = achar(c)
     if (!it) { setAviso(`O código ${c} não está nesta conferência.`); return }
     setAviso(null); setSit(''); setBusca(''); setForn(''); setNota(''); setGrupo('')
     setTimeout(() => { const el = refs.current.get(it.id); el?.scrollIntoView({ block: 'center' }); el?.focus(); el?.select() }, 60)
   }
   function achar(c: string) {
-    return itens.find(i => i.codigobarras === c) ?? itens.find(i => String(i.idmercadoriavariacao) === c)
+    const z = semZeros(c)
+    return itens.find(i => !!i.codigobarras && semZeros(i.codigobarras) === z) ?? itens.find(i => String(i.idmercadoriavariacao) === c.trim())
   }
+  const abriu = useRef(false)
+  useEffect(() => { if (codigoInicial && !abriu.current && itens.length) { abriu.current = true; irPara(codigoInicial) } }) // eslint-disable-line react-hooks/exhaustive-deps
   function somar(it: Item, delta: number) {
     const base = somados.current.get(it.id) ?? it.qtd_fisica ?? 0
     const total = Math.max(0, Math.round((base + delta) * 1000) / 1000)

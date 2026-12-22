@@ -2720,3 +2720,8 @@ th button.cf-th { white-space: nowrap; }
 .cf-lido-num { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); min-width: 64px; text-align: right; }
 .cf-tabela tbody tr.cf-tr-lido td { background: var(--turquoise-soft); }
 @media (max-width: 760px) { .cf-leitor .tabs { margin-left: 0; } }
+.cf-bip { margin-bottom: 16px; border: 2px solid var(--turquoise); }
+.cf-bip-prod { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 4px 0 12px; }
+.cf-bip-prod + .cf-bip-prod { border-top: 1px solid var(--line); padding-top: 12px; }
+.cf-bip-prod strong { font-size: 17px; }
+.cf-bip-confs { display: flex; flex-wrap: wrap; gap: 8px; }

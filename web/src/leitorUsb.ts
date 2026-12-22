@@ -7,7 +7,7 @@
 import { useEffect, useRef } from 'react'
 
 const INTERVALO_MAX = 45 // ms entre teclas para contar como leitor
-const MIN_CARACTERES = 6
+const MIN_CARACTERES = 4
 const SILENCIO_SEM_ENTER = 120 // leitor configurado sem Enter: fecha a leitura após este silêncio
 
 type Estado = { texto: string; ultimo: number; rapidas: number; campo: HTMLInputElement | HTMLTextAreaElement | null; valorAntes: string }

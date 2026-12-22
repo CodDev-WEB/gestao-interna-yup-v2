@@ -162,6 +162,35 @@ export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
   }
 }
 
+/** Variações do mesmo código de barras: com e sem zeros à esquerda (EAN-13 lido como 13 ou gravado como GTIN-14). */
+export function variantesCodigo(codigo: string) {
+  const base = codigo.replace(/^0+/, '')
+  const v = new Set<string>([codigo])
+  if (base) for (let n = base.length; n <= 14; n++) v.add(base.padStart(n, '0'))
+  return [...v]
+}
+
+/** Bipe fora de uma conferência: acha o produto no espelho do ERP e as conferências abertas que já o têm. */
+export async function cfBipe(db: Supabase, codigo: string) {
+  const c = codigo.trim()
+  if (!/^\d{1,14}$/.test(c)) throw new CfErro('Código inválido.')
+  const filtro = `or=(codigobarras.in.(${variantesCodigo(c).join(',')})${c.length <= 9 ? `,_idmercadoriavariacao.eq.${c}` : ''})`
+  const vars = await db.select<{ _idmercadoriavariacao: number; descricao: string | null; codigobarras: string | null }>('erp_mercadoria_variacao',
+    `select=_idmercadoriavariacao,descricao,codigobarras&sync_deleted_at=is.null&${filtro}&limit=10`)
+  if (!vars.length) return { produtos: [], conferencias: [] }
+  const ids = vars.map(v => Number(v._idmercadoriavariacao))
+  const [saldos, abertas] = await Promise.all([
+    db.select<{ _idmercadoriavariacao: number; qtdsaldo: number }>('erp_mercadoria_estoque', `select=_idmercadoriavariacao,qtdsaldo&_idempresa=eq.1&_idlocalestoque=eq.1&sync_deleted_at=is.null&_idmercadoriavariacao=in.(${ids.join(',')})`),
+    db_(db.select<{ conferencia_id: number; titulo: string; status: string; idmercadoriavariacao: number; qtd_fisica: number | null }>('cf_item_v',
+      `select=conferencia_id,titulo,status,idmercadoriavariacao,qtd_fisica&status=in.(nao_iniciada,em_andamento)&idmercadoriavariacao=in.(${ids.join(',')})&order=conferencia_id.desc&limit=20`)),
+  ])
+  const saldo = new Map(saldos.map(x => [Number(x._idmercadoriavariacao), num(x.qtdsaldo)]))
+  return {
+    produtos: vars.map(v => ({ idmercadoriavariacao: Number(v._idmercadoriavariacao), descricao: v.descricao, codigobarras: v.codigobarras, estoque_atual: saldo.get(Number(v._idmercadoriavariacao)) ?? null })),
+    conferencias: abertas.map(a => ({ id: Number(a.conferencia_id), titulo: a.titulo, status: a.status, idmercadoriavariacao: Number(a.idmercadoriavariacao), contado: a.qtd_fisica !== null })),
+  }
+}
+
 /** Ações (POST /api/dash/cf/{acao}). Todas gravam só nas tabelas cf_*. */
 export async function cfAcao(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null) {
   const por = (quem ?? 'desconhecido').slice(0, 120)
