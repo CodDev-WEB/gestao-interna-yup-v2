@@ -333,6 +333,24 @@ function FichaPaciente({ id, pedir, voltar, abrir, novaPara, repetir, medicoId }
 
 type Pedir = <T>(rota: string, corpo?: object) => Promise<T>
 
+/** Carregando do portal: pegadas de pata aparecendo e sumindo, como um bicho andando. */
+function Patinhas({ texto = 'Procurando na loja…', peq }: { texto?: string; peq?: boolean }) {
+  return (
+    <span className={`pvs-patinhas${peq ? ' peq' : ''}`} role="status">
+      <span className="pvs-patinhas-trilha" aria-hidden>
+        {[0, 1, 2, 3, 4].map(i => (
+          <svg key={i} viewBox="0 0 24 24" style={{ animationDelay: `${i * 0.22}s` }}>
+            <ellipse cx="12" cy="15.5" rx="5" ry="4.2" /><ellipse cx="5.6" cy="9.6" rx="2" ry="2.5" /><ellipse cx="9.6" cy="6" rx="2" ry="2.6" />
+            <ellipse cx="14.4" cy="6" rx="2" ry="2.6" /><ellipse cx="18.4" cy="9.6" rx="2" ry="2.5" />
+          </svg>
+        ))}
+      </span>
+      {!peq && <span>{texto}</span>}
+      {peq && <span className="sr-only">{texto}</span>}
+    </span>
+  )
+}
+
 function Disponibilidade({ p, config }: { p: { disponibilidade: Disp; estoque: number | null }; config: ConfigPub }) {
   const d = DISP[p.disponibilidade]
   return <span className={`pill ${d.tom}`}>{d.label}{config.mostrar_qtd && p.estoque !== null && p.disponibilidade !== 'falta' ? ` · ${p.estoque} un.` : ''}</span>
@@ -353,7 +371,20 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
       setRows(v => offset ? [...v, ...r.rows] : r.rows); setTotal(r.total)
     } catch (e) { if (n === seq.current) setErro((e as Error).message) } finally { if (n === seq.current) setCarregando(false) }
   }, [busca, setor, soDisp, pedir])
-  useEffect(() => { const t = setTimeout(() => void carregar(0), busca ? 350 : 0); return () => clearTimeout(t) }, [carregar, busca])
+  useEffect(() => { setCarregando(true); const t = setTimeout(() => void carregar(0), busca ? 220 : 0); return () => clearTimeout(t) }, [carregar, busca])
+  // Sugestões enquanto digita: os primeiros resultados embaixo do campo.
+  const [focado, setFocado] = useState(false), [escolhido, setEscolhido] = useState<number | null>(null)
+  const termo = busca.trim()
+  const sugestoes = focado && termo.length >= 2 && !carregando ? rows.slice(0, 6) : []
+  const irPara = (p: Prod) => {
+    setFocado(false); setEscolhido(p.idmercadoriavariacao)
+    requestAnimationFrame(() => document.getElementById(`prod-${p.idmercadoriavariacao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+    setTimeout(() => setEscolhido(null), 2200)
+  }
+  const realce = (txt: string) => {
+    const i = termo.length >= 2 ? txt.toLowerCase().indexOf(termo.toLowerCase()) : -1
+    return i < 0 ? txt : <>{txt.slice(0, i)}<mark>{txt.slice(i, i + termo.length)}</mark>{txt.slice(i + termo.length)}</>
+  }
   async function alternativas(p: Prod) {
     if (alt?.id === p.idmercadoriavariacao) { setAlt(null); return }
     setAlt({ id: p.idmercadoriavariacao, rows: [] })
@@ -364,7 +395,7 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   const Cartao = ({ p, sub }: { p: Prod; sub?: boolean }) => {
     const marcado = selIds.has(p.idmercadoriavariacao)
     return (
-    <li className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}`}>
+    <li id={sub ? undefined : `prod-${p.idmercadoriavariacao}`} className={`${sub ? 'pv-prod pv-alt' : 'pv-prod'}${marcado ? ' pvs-marcado' : ''}${escolhido === p.idmercadoriavariacao && !sub ? ' pvs-escolhido' : ''}`}>
       <label className="pvs-sel" title={marcado ? 'Tirar da análise' : 'Selecionar para analisar'}>
         <input type="checkbox" checked={marcado} onChange={() => alternar(p)} aria-label={`Selecionar ${p.descricao}`} />
       </label>
@@ -390,9 +421,27 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
   return (
     <div className="pvs-estoque">
     <section className="pvs-painel pv-catalogo">
-      <div className="vp-input-icone pv-busca">
-        <Search size={18} aria-hidden />
-        <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nome, princípio, marca ou código de barras" aria-label="Buscar produto" />
+      <div className="pvs-busca-estoque">
+        <div className="vp-input-icone pv-busca">
+          <Search size={18} aria-hidden />
+          <input className="vp-input" type="search" value={busca} onChange={e => setBusca(e.target.value)} onFocus={() => setFocado(true)} onBlur={() => setTimeout(() => setFocado(false), 150)}
+            onKeyDown={e => { if (e.key === 'Escape') setFocado(false); if (e.key === 'Enter' && sugestoes[0]) { e.preventDefault(); irPara(sugestoes[0]) } }}
+            placeholder="Nome, princípio, marca ou código de barras" aria-label="Buscar produto" aria-autocomplete="list" aria-controls="pvs-sugestoes" autoComplete="off" />
+          {carregando && termo && <Patinhas peq />}
+        </div>
+        {sugestoes.length > 0 && (
+          <ul id="pvs-sugestoes" className="pvs-sugestoes" role="listbox" aria-label="Sugestões">
+            {sugestoes.map(p => (
+              <li key={p.idmercadoriavariacao} role="option" aria-selected={false}>
+                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => irPara(p)}>
+                  <span className="pvs-sug-nome"><b>{realce(p.descricao)}</b><small>{p.grupo}</small></span>
+                  <span className="pv-prod-tags"><Disponibilidade p={p} config={config} />{config.mostrar_preco && p.preco !== null && <span className="pv-preco">{brl(p.preco)}</span>}</span>
+                </button>
+              </li>
+            ))}
+            {total > sugestoes.length && <li className="pvs-sug-mais">{total.toLocaleString('pt-BR')} produtos encontrados: a lista completa está logo abaixo</li>}
+          </ul>
+        )}
       </div>
       <div className="pv-chips" role="group" aria-label="Setor">
         <button aria-pressed={!setor} onClick={() => setSetor('')}>Todos</button>
@@ -400,8 +449,8 @@ function Catalogo({ config, pedir, naReceita, adicionar, irReceita, soVer, sel, 
       </div>
       <label className="pv-check"><input type="checkbox" checked={soDisp} onChange={e => setSoDisp(e.target.checked)} /> Só o que tem em estoque</label>
       {erro && <p className="vp-msg erro" role="alert">{erro}</p>}
-      <p className="vp-hint" aria-live="polite">{carregando && !rows.length ? 'Buscando…' : `${total.toLocaleString('pt-BR')} produto${total === 1 ? '' : 's'}`}</p>
-      <ul className="pv-lista">
+      {carregando ? <Patinhas texto={termo ? `Procurando “${termo}” na loja…` : 'Carregando o estoque…'} /> : <p className="vp-hint" aria-live="polite">{total ? `${total.toLocaleString('pt-BR')} produto${total === 1 ? '' : 's'}` : termo ? `Nada encontrado para “${termo}”. Tente o princípio ativo, a marca ou o código de barras.` : 'Nenhum produto.'}</p>}
+      <ul className={`pv-lista${carregando && rows.length ? ' pvs-esmaecida' : ''}`} aria-busy={carregando}>
         {rows.map(p => (
           <Fragment key={p.idmercadoriavariacao}>
             <Cartao p={p} />
@@ -672,7 +721,7 @@ function BuscaRapida({ pedir, config, adicionar, naReceita }: { pedir: Pedir; co
   }, [q, pedir])
   return (
     <div className="pvs-rapida">
-      <div className="pvs-busca larga"><Search size={16} aria-hidden /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar produto: nome, marca ou código de barras" aria-label="Adicionar produto à receita" />{buscando && <Girando size={14} />}</div>
+      <div className="pvs-busca larga"><Search size={16} aria-hidden /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Adicionar produto: nome, marca ou código de barras" aria-label="Adicionar produto à receita" />{buscando && <Patinhas peq />}</div>
       {rows.length > 0 && (
         <ul className="pvs-rapida-lista">
           {rows.map(p => {

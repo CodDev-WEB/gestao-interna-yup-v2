@@ -1735,7 +1735,7 @@ small.rec-motivo { display: block; max-width: 420px; white-space: normal; color:
 .pv-badge { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--turquoise-ink); color: #fff; font-size: 12px; display: inline-grid; place-items: center; }
 .pv-catalogo, .pv-emitidas { display: grid; gap: 10px; }
 .pv-busca { position: relative; }
-.pv-busca svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.pv-busca > svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .pv-busca .vp-input { padding-left: 42px; }
 .pv-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
 .pv-chips button { flex: none; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 18px; background: #fff; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
@@ -2342,3 +2342,35 @@ body.danfe-aberta { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .pvs-folha-ex { transform: none; } }
 .pvs-ficha-tutor small { text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--nevoa); }
 .pvs-ficha-tutor b { font-family: var(--titulo); font-size: 17px; font-weight: 650; }
+/* Carregando com pegadas */
+.pvs-patinhas { display: inline-flex; align-items: center; gap: 12px; color: var(--nevoa, #6a7f82); font-size: 14px; padding: 6px 0; }
+.pvs-patinhas-trilha { display: inline-flex; align-items: center; gap: 4px; height: 30px; }
+.pvs-patinhas-trilha svg { width: 18px; height: 18px; fill: var(--acao, #0b7f89); opacity: 0; transform: rotate(90deg); animation: pvs-pegada 1.6s ease-in-out infinite; }
+.pvs-patinhas-trilha svg:nth-child(odd) { margin-top: -12px; }
+.pvs-patinhas-trilha svg:nth-child(even) { margin-top: 12px; }
+@keyframes pvs-pegada { 0% { opacity: 0; transform: rotate(90deg) scale(.7); } 14% { opacity: 1; transform: rotate(90deg) scale(1); } 46% { opacity: 1; } 78%, 100% { opacity: 0; transform: rotate(90deg) scale(1); } }
+.pvs-patinhas.peq { padding: 0; flex: none; }
+.pvs-patinhas.peq .pvs-patinhas-trilha { height: 22px; gap: 1px; }
+.pvs-patinhas.peq svg { width: 12px; height: 12px; }
+.pvs-patinhas.peq svg:nth-child(odd) { margin-top: -7px; }
+.pvs-patinhas.peq svg:nth-child(even) { margin-top: 7px; }
+.pv-busca .pvs-patinhas.peq { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); }
+.pv-busca { position: relative; }
+@media (prefers-reduced-motion: reduce) { .pvs-patinhas-trilha svg { animation: none; opacity: .7; } }
+/* Sugestões enquanto digita */
+.pvs-busca-estoque { position: relative; }
+.pvs-sugestoes { position: absolute; z-index: 6; left: 0; right: 0; top: calc(100% + 6px); list-style: none; margin: 0; padding: 6px; background: #fff; border: 1px solid var(--borda, #dbe4e2); border-radius: 12px; box-shadow: 0 16px 40px rgba(18,41,45,.16); display: grid; gap: 2px; }
+.pvs-sugestoes button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; font: inherit; text-align: left; cursor: pointer; color: var(--tinta, #12292d); }
+.pvs-sugestoes button:hover, .pvs-sugestoes button:focus-visible { background: var(--hortela, #dcefec); outline: none; }
+.pvs-sug-nome { display: grid; min-width: 0; }
+.pvs-sug-nome b { font-weight: 600; font-size: 14px; }
+.pvs-sug-nome small { color: var(--nevoa, #6a7f82); font-size: 12px; }
+.pvs-sugestoes mark { background: var(--ambar-claro, #fdf3dc); color: inherit; border-radius: 3px; padding: 0 1px; box-shadow: inset 0 -2px 0 var(--ambar, #e9a92b); }
+.pvs-sug-mais { padding: 8px 12px 4px; font-size: 12.5px; color: var(--nevoa, #6a7f82); border-top: 1px solid var(--borda, #dbe4e2); margin-top: 4px; }
+.pv-lista.pvs-esmaecida { opacity: .45; transition: opacity .2s; }
+.pv-prod.pvs-escolhido { border-color: var(--ambar, #e9a92b); box-shadow: 0 0 0 3px rgba(233,169,43,.3); }
+@media (max-width: 560px) { .pvs-sugestoes button { flex-direction: column; align-items: flex-start; gap: 4px; } }
+.pv-busca .pvs-patinhas.peq { right: 44px; width: auto; }
+.pv-busca .pvs-patinhas-trilha svg { position: static; transform: rotate(90deg); }
+.pvs-patinhas:not(.peq) .pvs-patinhas-trilha { height: 36px; gap: 6px; }
+.pvs-patinhas:not(.peq) .pvs-patinhas-trilha svg { width: 22px; height: 22px; }
