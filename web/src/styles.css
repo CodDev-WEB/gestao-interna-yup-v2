@@ -2728,3 +2728,12 @@ th button.cf-th { white-space: nowrap; }
 
 .cf-painel > .cf-largo { grid-column: 1 / -1; }
 .cf-analise td, .cf-analise th { padding-left: 8px; padding-right: 8px; }
+.cf-obs { min-width: 170px; max-width: 260px; }
+.cf-obs-txt { all: unset; cursor: pointer; display: block; font-size: 13px; line-height: 1.35; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.cf-obs-txt:hover, .cf-obs-txt:focus-visible { color: var(--turquoise-ink); text-decoration: underline; }
+.cf-obs-add, .cf-obs-btn { font-size: 12px; font-weight: 500; }
+.cf-obs-edit { display: flex; flex-direction: column; gap: 4px; }
+.cf-obs-input { width: 100%; min-width: 160px; font-size: 13px; resize: vertical; padding: 6px 8px; text-align: left; }
+.cf-obs-fisico { width: 190px; margin-top: 4px; }
+@media (max-width: 760px) { .cf-obs { max-width: none; } .cf-obs-fisico { width: 100%; } }
+.cf-excluir:hover, .cf-excluir:focus-visible { color: var(--critical); }

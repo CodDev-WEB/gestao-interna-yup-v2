@@ -196,6 +196,23 @@ async function comAnalise(db: Supabase, itens: Record<string, unknown>[]) {
   }
 }
 
+/** Observação (justificativa) do colaborador em cada item: a última registrada em cf_alteracao (campo observacao_item).
+ *  Cada mudança fica no histórico com quem escreveu e quando; texto vazio apaga a observação. */
+async function comObservacoes(db: Supabase, itens: Record<string, unknown>[]) {
+  const ids = itens.map(i => Number(i.id)).filter(n => n > 0)
+  if (!ids.length) return itens
+  type O = { item_id: number; novo: string | null; por: string | null; em: string }
+  const obs: O[] = []
+  for (let k = 0; k < ids.length; k += 200) obs.push(...await db.selectAll<O>('cf_alteracao',
+    `select=item_id,novo,por,em&campo=eq.observacao_item&item_id=in.(${ids.slice(k, k + 200).join(',')})&order=em.desc,id.desc`).catch(() => [] as O[]))
+  const ultima = new Map<number, O>()
+  for (const o of obs) if (!ultima.has(Number(o.item_id))) ultima.set(Number(o.item_id), o)
+  return itens.map(i => {
+    const o = ultima.get(Number(i.id))
+    return o && o.novo ? { ...i, observacao: o.novo, observacao_por: o.por, observacao_em: o.em } : { ...i, observacao: null, observacao_por: null, observacao_em: null }
+  })
+}
+
 export async function cfDetalhe(db: Supabase, id: number) {
   await db_(db.rpc('cf_recalcular', { p_conf: id }))
   const [[conf], itens, alteracoes, sync] = await Promise.all([
@@ -205,7 +222,7 @@ export async function cfDetalhe(db: Supabase, id: number) {
     db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
   ])
   if (!conf) throw new CfErro('Conferência não encontrada.')
-  const cv = await comAnalise(db, await completarNomes(db, itens))
+  const cv = await comAnalise(db, await comObservacoes(db, await completarNomes(db, itens)))
   return { conferencia: conf, itens: cv.itens.map(normaliza), alteracoes, estoque_lido_em: sync[0]?.last_synced_at ?? null, vendas_ate: cv.vendas_ate }
 }
 
@@ -245,9 +262,9 @@ export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&contado_em=gte.${encodeURIComponent(ini)}&contado_em=lt.${encodeURIComponent(fim)}${extra}&order=contado_em.desc`)),
     db_(db.selectAll<Record<string, unknown>>('cf_item_v', `select=*&qtd_fisica=is.null&conferencia_criada_em=gte.${encodeURIComponent(ini)}&conferencia_criada_em=lt.${encodeURIComponent(fim)}${extra}`)),
   ])
-  const cvRel = await comAnalise(db, await completarNomes(db, contados))
+  const cvRel = await comAnalise(db, await comObservacoes(db, await completarNomes(db, contados)))
   let itens = cvRel.itens.map(normaliza)
-  const pend = (await completarNomes(db, pendentes)).map(normaliza)
+  const pend = (await comObservacoes(db, await completarNomes(db, pendentes))).map(normaliza)
   const sit = q.get('situacao')
   const total = novoGrupo('total'); itens.forEach(i => soma(total, i))
   const porDia = new Map<string, Grupo>(), porForn = new Map<string, Grupo>(), porGrupo = new Map<string, Grupo>(), porResp = new Map<string, Grupo>()
@@ -269,6 +286,7 @@ export async function cfRelatorio(db: Supabase, q: URLSearchParams) {
   }
   if (sit && (SITUACOES as readonly string[]).includes(sit)) itens = sit === 'pendente' ? pend : itens.filter(i => i.situacao === sit)
   else if (sit === 'divergencia') itens = itens.filter(i => i.situacao === 'falta' || i.situacao === 'sobra')
+  else if (sit === 'observacao') itens = itens.filter(i => !!(i as Item & { observacao?: string | null }).observacao)
   const ordena = (m: Map<string, Grupo>) => [...m.values()].map(fecha).sort((a, b) => (b.faltas + b.sobras) - (a.faltas + a.sobras) || a.chave.localeCompare(b.chave))
   const responsaveis = [...new Set(contados.map(c => String(c.contado_por ?? '')).filter(Boolean))].sort()
   return {
@@ -347,6 +365,17 @@ export async function cfAcao(db: Supabase, acao: string, b: Record<string, unkno
       const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
       return db_(db.rpc('cf_finalizar', { p_conf: id, p_quem: por }))
     }
+    case 'observacao-item': {
+      // Justificativa do colaborador para o produto. Vale também depois de finalizada: não muda quantidades, e fica no histórico.
+      const item = idOk(b.item); if (!item) throw new CfErro('Item inválido.')
+      const texto = typeof b.texto === 'string' ? b.texto.trim().slice(0, 500) : ''
+      const [it] = await db_(db.select<{ conferencia_id: number }>('cf_item', `select=conferencia_id&id=eq.${item}`))
+      if (!it) throw new CfErro('Item não encontrado.')
+      const [ant] = await db_(db.select<{ novo: string | null }>('cf_alteracao', `select=novo&campo=eq.observacao_item&item_id=eq.${item}&order=em.desc,id.desc&limit=1`))
+      if ((ant?.novo ?? '') === texto) return { ok: true, sem_mudanca: true }
+      await db_(db.insert('cf_alteracao', { conferencia_id: Number(it.conferencia_id), item_id: item, campo: 'observacao_item', anterior: ant?.novo ?? null, novo: texto || null, por }))
+      return { ok: true }
+    }
     case 'observacao': {
       const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
       const obs = typeof b.observacao === 'string' ? b.observacao.trim().slice(0, 1000) : ''
@@ -357,12 +386,15 @@ export async function cfAcao(db: Supabase, acao: string, b: Record<string, unkno
       return { ok: true }
     }
     case 'excluir': {
-      // Só conferência ainda não iniciada (nenhum produto contado): o que já tem contagem fica para o histórico.
+      // Exclui a conferência com os itens e o histórico dela (só tabelas cf_*; nada no ERP).
+      // Com produtos já contados, exige a confirmação digitada "EXCLUIR". As contagens de conferências finalizadas que já
+      // foram para a Conciliação continuam lá.
       const id = idOk(b.id); if (!id) throw new CfErro('Conferência inválida.')
       const [c] = await db_(db.select<{ status: string }>('cf_conferencia', `select=status&id=eq.${id}`))
       if (!c) throw new CfErro('Conferência não encontrada.')
-      if (c.status !== 'nao_iniciada') throw new CfErro('Só dá para excluir conferência não iniciada. As que já têm contagem ficam no histórico.')
-      await db_(db.deleteWhere('cf_conferencia', `id=eq.${id}&status=eq.nao_iniciada`))
+      const contados = await db_(db.select<{ id: number }>('cf_item', `select=id&conferencia_id=eq.${id}&qtd_fisica=not.is.null&limit=1`))
+      if (contados.length && String(b.confirmacao ?? '').trim().toUpperCase() !== 'EXCLUIR') throw new CfErro('Esta conferência já tem produtos contados. Para excluir, digite EXCLUIR na confirmação.')
+      await db_(db.deleteWhere('cf_conferencia', `id=eq.${id}`))
       return { ok: true }
     }
     default: throw new CfErro('Ação desconhecida.')

@@ -30,6 +30,7 @@ type Item = {
   vendido_qtd?: number | null; vendido_valor?: number | null; devolvido_qtd?: number | null; vendas_qtd_docs?: number | null
   saldo_antes_entrada?: number | null; deveria_ter?: number | null; outras_mov?: number | null; entrada_anterior_em?: string | null; entrada_anterior_qtd?: number | null
   saldo_antes_anterior?: number | null; vendido_entre_entradas?: number | null; entradas_12m?: number | null; qtd_entrada_12m?: number | null
+  observacao?: string | null; observacao_por?: string | null; observacao_em?: string | null
 }
 type Conf = {
   id: number; titulo: string; origem: Record<string, unknown>; status: Status; criado_por: string | null; criado_em: string; iniciado_em: string | null
@@ -66,8 +67,49 @@ function Vendido({ i }: { i: Item }) {
   )
 }
 
+/** Justificativa do colaborador para o produto: clica, escreve e sai do campo (ou Enter) para salvar. Fica no histórico. */
+function Observacao({ i, onSalvo }: { i: Item; onSalvo: () => void }) {
+  const [editando, setEditando] = useState(false), [v, setV] = useState(i.observacao ?? ''), [estado, setEstado] = useState<'' | 'salvando' | 'erro'>('')
+  useEffect(() => { if (!editando) setV(i.observacao ?? '') }, [i.observacao, editando])
+  async function salvar() {
+    const t = v.trim()
+    if (t === (i.observacao ?? '')) { setEditando(false); return }
+    setEstado('salvando')
+    try { await api('dash/cf/observacao-item', { method: 'POST', body: JSON.stringify({ item: i.id, texto: t }) }); setEstado(''); setEditando(false); onSalvo() }
+    catch { setEstado('erro') }
+  }
+  if (editando) return (
+    <span className="cf-obs-edit">
+      <textarea className="input cf-obs-input" autoFocus rows={2} maxLength={500} value={v} placeholder="Ex.: 2 avariadas separadas; caixa aberta no depósito"
+        aria-label={`Observação de ${i.descricao ?? i.idmercadoriavariacao}`} onChange={e => setV(e.target.value)} onBlur={salvar}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); salvar() } if (e.key === 'Escape') { setV(i.observacao ?? ''); setEditando(false) } }} />
+      {estado === 'salvando' && <small className="cf-sub">salvando…</small>}
+      {estado === 'erro' && <small className="cf-sub cf-txt-falta" role="alert">Não salvou. Tente de novo.</small>}
+    </span>
+  )
+  return i.observacao ? (
+    <button type="button" className="cf-obs-txt" onClick={() => setEditando(true)} title={`${i.observacao_por ?? ''}${i.observacao_em ? ` em ${dataHora(i.observacao_em)}` : ''} · clique para editar`}>
+      {i.observacao}<small className="cf-sub">{i.observacao_por ?? ''}</small>
+    </button>
+  ) : <button type="button" className="link cf-obs-add" onClick={() => setEditando(true)}>+ Observação</button>
+}
+
 function Situ({ s }: { s: Situacao }) {
   return <span className={`cf-sit cf-sit-${s}`}>{NOME_SIT[s]}</span>
+}
+
+/** Exclui uma conferência. Com produtos contados, pede para digitar EXCLUIR. Devolve true se excluiu. */
+async function excluirConferencia(c: { id: number; titulo: string; contados: number; status: Status }) {
+  const fechada = c.status === 'finalizada' || c.status === 'finalizada_divergencias'
+  let confirmacao = ''
+  if (c.contados > 0) {
+    const t = prompt(`Excluir “${c.titulo}”?\n\nEla tem ${c.contados} produto(s) contado(s)${fechada ? ' e já foi finalizada' : ''}. A conferência, as contagens e o histórico dela serão apagados de vez${fechada ? ' (o que já foi para a Conciliação continua lá)' : ''}. O ERP não é alterado.\n\nDigite EXCLUIR para confirmar:`)
+    if (t === null) return false
+    if (t.trim().toUpperCase() !== 'EXCLUIR') { alert('Não excluída: a confirmação precisa ser a palavra EXCLUIR.'); return false }
+    confirmacao = 'EXCLUIR'
+  } else if (!confirm(`Excluir “${c.titulo}”? Nenhum produto foi contado nela.`)) return false
+  try { await api('dash/cf/excluir', { method: 'POST', body: JSON.stringify({ id: c.id, confirmacao }) }); return true }
+  catch (e) { alert(e instanceof Error ? e.message : String(e)); return false }
 }
 
 // ───────────────────────────── Página principal: lista ou uma conferência ─────────────────────────────
@@ -146,7 +188,7 @@ function Lista() {
         <Empty>Nenhuma conferência{status ? ' nesta situação' : ''}. Use “Nova conferência” para começar.</Empty>
       ) : (
         <div className="table-wrap cards-sm"><table>
-          <thead><tr><th>Conferência</th><th>Situação</th><th className="r">Produtos</th><th className="r">Contados</th><th className="r">Conformidade</th><th className="r">Faltas</th><th className="r">Sobras</th><th className="r">Valor das diferenças</th><th>Criada</th><th>Finalizada</th></tr></thead>
+          <thead><tr><th>Conferência</th><th>Situação</th><th className="r">Produtos</th><th className="r">Contados</th><th className="r">Conformidade</th><th className="r">Faltas</th><th className="r">Sobras</th><th className="r">Valor das diferenças</th><th>Criada</th><th>Finalizada</th><th><span className="sr-only">Ações</span></th></tr></thead>
           <tbody>{r.rows.map(c => {
             const conf = c.contados ? c.conformes / c.contados * 100 : null
             return (
@@ -161,6 +203,8 @@ function Lista() {
                 <td data-label="Valor das diferenças" className="r">{brl(c.valor_diferenca)}</td>
                 <td data-label="Criada">{dataHora(c.criado_em)}<small className="cf-sub">{c.criado_por ?? ''}</small></td>
                 <td data-label="Finalizada">{c.finalizado_em ? <>{dataHora(c.finalizado_em)}<small className="cf-sub">{c.finalizado_por ?? ''}</small></> : '—'}</td>
+                <td data-label="" className="cf-nw"><button type="button" className="icon-btn cf-excluir" aria-label={`Excluir ${c.titulo}`} title="Excluir conferência"
+                  onClick={async e => { e.stopPropagation(); if (await excluirConferencia(c)) reload() }}><Trash2 size={16} aria-hidden /></button></td>
               </tr>
             )
           })}</tbody>
@@ -325,18 +369,14 @@ function Detalhe({ id }: { id: number }) {
     catch (e) { setMsg({ tipo: 'erro', texto: e instanceof Error ? e.message : String(e) }) }
     finally { setFinalizando(false) }
   }
-  async function excluir() {
-    if (!confirm(`Excluir “${c.titulo}”? Só conferências sem nenhuma contagem podem ser excluídas.`)) return
-    try { await api('dash/cf/excluir', { method: 'POST', body: JSON.stringify({ id: c.id }) }); set({ id: null }) }
-    catch (e) { setMsg({ tipo: 'erro', texto: e instanceof Error ? e.message : String(e) }) }
-  }
+  async function excluir() { if (await excluirConferencia(c)) set({ id: null }) }
 
   return (
     <>
       <PageHead section="Estoque" title={c.titulo} tabs={<SubAbas />}
         actions={<div className="cf-acoes" data-exportar="nao">
           <button type="button" className="btn secondary" onClick={() => set({ id: null })}><ArrowLeft size={16} aria-hidden /> Conferências</button>
-          {c.status === 'nao_iniciada' && <button type="button" className="btn secondary" onClick={excluir}><Trash2 size={16} aria-hidden /> Excluir</button>}
+          <button type="button" className="btn secondary cf-excluir" onClick={excluir}><Trash2 size={16} aria-hidden /> Excluir</button>
           {!fechada && <button type="button" className="btn" onClick={finalizar} disabled={finalizando || c.pendentes > 0}
             title={c.pendentes > 0 ? `Faltam ${c.pendentes} produtos para contar` : undefined}><Lock size={16} aria-hidden /> {finalizando ? 'Finalizando…' : 'Finalizar'}</button>}
         </div>}>
@@ -393,7 +433,7 @@ function Indicadores({ itens }: { itens: Item[] }) {
   )
 }
 
-type FiltroSit = '' | 'pendente' | 'divergencia' | 'conforme' | 'falta' | 'sobra'
+type FiltroSit = '' | 'pendente' | 'divergencia' | 'conforme' | 'falta' | 'sobra' | 'observacao'
 
 const semZeros = (c: string) => c.trim().replace(/^0+/, '')
 
@@ -420,7 +460,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
     return itens.filter(i =>
       (!t || (i.descricao ?? '').toLowerCase().includes(t) || String(i.idmercadoriavariacao) === t || (i.codigobarras ?? '') === t || (i.codigobarras ?? '').includes(t))
       && (!forn || i.fornecedor === forn) && (!nota || i.nota === nota) && (!grupo || i.grupo === grupo)
-      && (!sit || (sit === 'divergencia' ? i.situacao === 'falta' || i.situacao === 'sobra' : i.situacao === sit)))
+      && (!sit || (sit === 'divergencia' ? i.situacao === 'falta' || i.situacao === 'sobra' : sit === 'observacao' ? !!i.observacao : i.situacao === sit)))
   }, [itens, busca, sit, forn, nota, grupo])
 
   // Leitor de código (teclado/pistola ou câmera): acha o produto e leva o cursor para a quantidade física dele.
@@ -502,7 +542,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
       )}
       <div className="cf-filtros" data-exportar="nao">
         <Tabs label="Situação do produto" value={sit} onChange={v => setSit(v as FiltroSit)}
-          options={[{ id: '', label: 'Todos' }, { id: 'pendente', label: 'Pendentes' }, { id: 'divergencia', label: 'Divergências' }, { id: 'falta', label: 'Faltas' }, { id: 'sobra', label: 'Sobras' }, { id: 'conforme', label: 'Conformes' }]} />
+          options={[{ id: '', label: 'Todos' }, { id: 'pendente', label: 'Pendentes' }, { id: 'divergencia', label: 'Divergências' }, { id: 'falta', label: 'Faltas' }, { id: 'sobra', label: 'Sobras' }, { id: 'conforme', label: 'Conformes' }, { id: 'observacao', label: 'Com observação' }]} />
         {opcoes.forn.length > 1 && <select className="input cf-sel" value={forn} onChange={e => setForn(e.target.value)} aria-label="Fornecedor"><option value="">Todos os fornecedores</option>{opcoes.forn.map(x => <option key={x}>{x}</option>)}</select>}
         {opcoes.nota.length > 1 && <select className="input cf-sel" value={nota} onChange={e => setNota(e.target.value)} aria-label="Nota fiscal"><option value="">Todas as notas</option>{opcoes.nota.map(x => <option key={x} value={x}>NF {x}</option>)}</select>}
         {opcoes.grupo.length > 1 && <select className="input cf-sel" value={grupo} onChange={e => setGrupo(e.target.value)} aria-label="Grupo"><option value="">Todos os grupos</option>{opcoes.grupo.map(x => <option key={x}>{x}</option>)}</select>}
@@ -514,7 +554,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
         <div className="table-wrap cards-sm cf-tabela-wrap"><table className="cf-tabela">
           <thead><tr>
             <th>Código / EAN</th><th>Produto</th><th>Fornecedor</th><th>Nota e entrada</th><th className="r">Recebida</th><th className="r" title="Vendido (menos devoluções de clientes) entre a entrada e a contagem">Vendido no período</th>
-            <th className="r">Física</th><th className="r">Esperada</th><th className="r">Diferença</th><th>Situação</th>
+            <th className="r">Física</th><th className="r">Esperada</th><th className="r">Diferença</th><th>Observação</th><th>Situação</th>
           </tr></thead>
           <tbody>{visiveis.map(i => (
             <tr key={i.id} id={`cf-linha-${i.id}`} className={`cf-tr-${i.situacao}${lido?.id === i.id && modo === 'somar' ? ' cf-tr-lido' : ''}`}>
@@ -524,7 +564,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
               <td data-label="Nota e entrada" className="cf-nw">{i.nota ? `NF ${i.nota}` : '—'}<small className="cf-sub">{data(i.data_entrada)}</small></td>
               <td data-label="Recebida" className="r">{qtdTxt(i.qtd_recebida)}{i.saldo_antes_entrada !== null && i.saldo_antes_entrada !== undefined && <small className="cf-sub" title="Saldo que restava das entradas anteriores quando esta nota entrou">+ {dec(i.saldo_antes_entrada)} de antes</small>}</td>
               <td data-label="Vendido no período" className="r"><Vendido i={i} /></td>
-              <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={() => { somados.current.delete(i.id); recarregar(); proximo(i.id) }} /></td>
+              <td data-label="Física" className="r"><CampoFisico item={i} fechada={fechada} refFn={el => { if (el) refs.current.set(i.id, el); else refs.current.delete(i.id) }} onSalvo={prox => { somados.current.delete(i.id); recarregar(); if (prox) proximo(i.id) }} /></td>
               <td data-label="Esperada" className="r">
                 {i.qtd_fisica === null ? <span className="cf-sub">após contar</span> : (
                   <button type="button" className="link" onClick={() => setMovs(i)} title="Ver como foi calculada">{qtdTxt(i.qtd_esperada)}</button>)}
@@ -532,6 +572,7 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
                 {i.qtd_esperada !== null && i.qtd_esperada < 0 && <small className="cf-sub cf-txt-falta">saldo negativo no ERP</small>}
               </td>
               <td data-label="Diferença" className={`r cf-dif ${i.situacao === 'falta' ? 'cf-txt-falta' : i.situacao === 'sobra' ? 'cf-txt-sobra' : ''}`}>{difTxt(i.diferenca)}</td>
+              <td data-label="Observação" className="cf-obs"><Observacao i={i} onSalvo={recarregar} /></td>
               <td data-label="Situação" className="cf-nw" title={i.contado_em ? `Contado em ${dataHora(i.contado_em)} por ${i.contado_por ?? '—'}` : undefined}><Situ s={i.situacao} />{i.contado_em && <small className="cf-sub">{dataHora(i.contado_em)}</small>}</td>
             </tr>
           ))}</tbody>
@@ -542,18 +583,32 @@ function Contagem({ itens, fechada, recarregar, codigoInicial }: { itens: Item[]
   )
 }
 
-function CampoFisico({ item, fechada, refFn, onSalvo }: { item: Item; fechada: boolean; refFn: (el: HTMLInputElement | null) => void; onSalvo: () => void }) {
+function CampoFisico({ item, fechada, refFn, onSalvo }: { item: Item; fechada: boolean; refFn: (el: HTMLInputElement | null) => void; onSalvo: (proximo: boolean) => void }) {
   const inicial = item.qtd_fisica === null ? '' : String(item.qtd_fisica).replace('.', ',')
   const [v, setV] = useState(inicial), [estado, setEstado] = useState<'' | 'salvando' | 'erro'>(''), [erro, setErro] = useState('')
+  // Observação escrita junto com a quantidade (a mesma da coluna Observação).
+  const [obsAberta, setObsAberta] = useState(false), [obs, setObs] = useState(item.observacao ?? '')
   const enviado = useRef<{ qtd: number | null } | null>(null)
   useEffect(() => { setV(inicial); enviado.current = null }, [inicial])
+  useEffect(() => { if (!obsAberta) setObs(item.observacao ?? '') }, [item.observacao, obsAberta])
+  async function salvarObs() {
+    const t = obs.trim()
+    if (t === (item.observacao ?? '')) return false
+    await api('dash/cf/observacao-item', { method: 'POST', body: JSON.stringify({ item: item.id, texto: t }) })
+    return true
+  }
   async function salvar(proximo: boolean) {
     const n = lerNumero(v)
     if (n !== null && (Number.isNaN(n) || n < 0)) { setEstado('erro'); setErro('Use um número igual ou maior que zero.'); return }
-    if ((n ?? null) === item.qtd_fisica || (enviado.current && enviado.current.qtd === n)) { if (proximo) onSalvo(); return }
-    setEstado('salvando'); setErro(''); enviado.current = { qtd: n }
-    try { await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: item.id, qtd: n }) }); setEstado(''); onSalvo() }
-    catch (e) { enviado.current = null; setEstado('erro'); setErro(e instanceof Error ? e.message : String(e)) }
+    const mudouQtd = !((n ?? null) === item.qtd_fisica || (enviado.current && enviado.current.qtd === n))
+    setEstado('salvando'); setErro('')
+    try {
+      if (mudouQtd) { enviado.current = { qtd: n }; await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: item.id, qtd: n }) }) }
+      const mudouObs = obsAberta ? await salvarObs() : false
+      setEstado('')
+      if (proximo) setObsAberta(false)
+      if (mudouQtd || mudouObs || proximo) onSalvo(proximo)
+    } catch (e) { enviado.current = null; setEstado('erro'); setErro(e instanceof Error ? e.message : String(e)) }
   }
   async function corrigir() {
     const novo = prompt(`Corrigir a quantidade física de ${item.descricao ?? item.idmercadoriavariacao} (atual: ${qtdTxt(item.qtd_fisica)}):`, inicial)
@@ -562,7 +617,7 @@ function CampoFisico({ item, fechada, refFn, onSalvo }: { item: Item; fechada: b
     if (n === null || Number.isNaN(n) || n < 0) { alert('Use um número igual ou maior que zero.'); return }
     const motivo = prompt('Motivo da correção (fica registrado no histórico):')
     if (!motivo || !motivo.trim()) { alert('A correção precisa de motivo.'); return }
-    try { await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: item.id, qtd: n, motivo }) }); onSalvo() }
+    try { await api('dash/cf/contar', { method: 'POST', body: JSON.stringify({ item: item.id, qtd: n, motivo }) }); onSalvo(false) }
     catch (e) { alert(e instanceof Error ? e.message : String(e)) }
   }
   if (fechada) return <span className="cf-fisico-fixo">{qtdTxt(item.qtd_fisica)} <button type="button" className="link cf-corrigir" onClick={corrigir}>Corrigir</button></span>
@@ -571,7 +626,17 @@ function CampoFisico({ item, fechada, refFn, onSalvo }: { item: Item; fechada: b
       <input ref={refFn} className={`input cf-input ${estado === 'erro' ? 'cf-input-erro' : ''}`} inputMode="decimal" value={v} aria-label={`Quantidade física de ${item.descricao ?? item.idmercadoriavariacao}`}
         onChange={e => { setV(e.target.value.replace(/[^\d,.]/g, '')); setEstado('') }}
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); salvar(true) } }}
-        onBlur={() => { if (v !== inicial) salvar(false) }} disabled={estado === 'salvando'} placeholder="—" />
+        onBlur={e => { if (e.relatedTarget instanceof HTMLElement && e.relatedTarget.dataset.obsDe === String(item.id)) return; if (v !== inicial) salvar(false) }}
+        disabled={estado === 'salvando'} placeholder="—" />
+      {obsAberta ? (
+        <textarea className="input cf-obs-input cf-obs-fisico" data-obs-de={item.id} autoFocus rows={2} maxLength={500} value={obs}
+          placeholder="Observação (opcional): ex.: 2 avariadas separadas" aria-label={`Observação de ${item.descricao ?? item.idmercadoriavariacao}`}
+          onChange={e => setObs(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); salvar(true) } if (e.key === 'Escape') { setObs(item.observacao ?? ''); setObsAberta(false) } }}
+          onBlur={e => { if (e.relatedTarget instanceof HTMLElement && e.relatedTarget === e.currentTarget.previousElementSibling) return; salvar(false) }} />
+      ) : (
+        <button type="button" className="link cf-obs-btn" data-obs-de={item.id} onClick={() => setObsAberta(true)}>{item.observacao ? 'editar observação' : '+ observação'}</button>
+      )}
       {estado === 'salvando' && <small className="cf-sub">salvando…</small>}
       {estado === 'erro' && <small className="cf-sub cf-txt-falta" role="alert">{erro}</small>}
     </span>
@@ -691,7 +756,7 @@ function TopLista({ titulo, itens, nome, cor }: { titulo: string; itens: Item[];
   )
 }
 
-const NOME_CAMPO: Record<string, string> = { qtd_fisica: 'Quantidade física', criacao: 'Conferência criada', finalizacao: 'Conferência finalizada', observacao: 'Observação' }
+const NOME_CAMPO: Record<string, string> = { qtd_fisica: 'Quantidade física', criacao: 'Conferência criada', finalizacao: 'Conferência finalizada', observacao: 'Observação da conferência', observacao_item: 'Observação do produto' }
 
 function Historico({ alt, itens }: { alt: Alteracao[]; itens: Item[] }) {
   const nome = new Map(itens.map(i => [i.id, i.descricao ?? String(i.idmercadoriavariacao)]))
@@ -811,7 +876,7 @@ export function RelatorioConferencia() {
         <select className="input cf-sel" value={grupo} onChange={e => setGrupo(e.target.value)} aria-label="Categoria"><option value="">Todas as categorias</option>{op?.grupos.map(g => <option key={g.id} value={g.nome}>{g.nome}</option>)}</select>
         <select className="input cf-sel" value={resp} onChange={e => setResp(e.target.value)} aria-label="Responsável"><option value="">Todos os responsáveis</option>{r?.responsaveis.map(x => <option key={x}>{x}</option>)}</select>
         <select className="input cf-sel" value={sit} onChange={e => setSit(e.target.value)} aria-label="Situação do produto">
-          <option value="">Todas as situações</option><option value="divergencia">Só divergências</option><option value="falta">Falta</option><option value="sobra">Sobra</option><option value="conforme">Conforme</option><option value="pendente">Pendente</option>
+          <option value="">Todas as situações</option><option value="divergencia">Só divergências</option><option value="falta">Falta</option><option value="sobra">Sobra</option><option value="conforme">Conforme</option><option value="pendente">Pendente</option><option value="observacao">Com observação</option>
         </select>
         <select className="input cf-sel" value={status} onChange={e => setStatus(e.target.value)} aria-label="Situação da conferência">
           <option value="">Conferências em qualquer situação</option>{(Object.keys(NOME_STATUS) as Status[]).map(s => <option key={s} value={s}>{NOME_STATUS[s]}</option>)}
@@ -884,7 +949,7 @@ export function RelatorioConferencia() {
               <div className="table-wrap cards-sm"><table className="cf-tabela">
                 <thead><tr>
                   {th('contado_em', 'Data e responsável')}{th('descricao', 'Produto')}{th('fornecedor', 'Fornecedor')}{th('nota', 'Nota fiscal')}
-                  {th('vendido_qtd', 'Vendido', 'r')}{th('qtd_esperada', 'Esperada', 'r')}{th('qtd_fisica', 'Física', 'r')}{th('diferenca', 'Diferença', 'r')}{th('valor_diferenca', 'Valor', 'r')}{th('situacao', 'Situação')}
+                  {th('vendido_qtd', 'Vendido', 'r')}{th('qtd_esperada', 'Esperada', 'r')}{th('qtd_fisica', 'Física', 'r')}{th('diferenca', 'Diferença', 'r')}{th('valor_diferenca', 'Valor', 'r')}{th('observacao', 'Observação')}{th('situacao', 'Situação')}
                 </tr></thead>
                 <tbody>{linhas.map(i => (
                   <tr key={i.id} className={`cf-tr-${i.situacao}`}>
@@ -895,6 +960,7 @@ export function RelatorioConferencia() {
                     <td data-label="Qtd. esperada" className="r">{qtdTxt(i.qtd_esperada)}</td><td data-label="Qtd. física" className="r">{qtdTxt(i.qtd_fisica)}</td>
                     <td data-label="Diferença" className={`r ${i.situacao === 'falta' ? 'cf-txt-falta' : i.situacao === 'sobra' ? 'cf-txt-sobra' : ''}`}>{difTxt(i.diferenca)}</td>
                     <td data-label="Valor" className="r cf-nw">{i.valor_diferenca === null ? '—' : brl(i.valor_diferenca)}</td>
+                    <td data-label="Observação" className="cf-obs">{i.observacao ? <>{i.observacao}<small className="cf-sub">{i.observacao_por ?? ''}</small></> : '—'}</td>
                     <td data-label="Situação"><Situ s={i.situacao} /></td>
                   </tr>))}</tbody>
                 <tfoot><tr>
@@ -903,7 +969,7 @@ export function RelatorioConferencia() {
                   <td data-label="Qtd. esperada" className="r">{dec(linhas.reduce((s, i) => s + (i.qtd_esperada ?? 0), 0))}</td>
                   <td data-label="Qtd. física" className="r">{dec(linhas.reduce((s, i) => s + (i.qtd_fisica ?? 0), 0))}</td>
                   <td data-label="Diferença" className="r">{difTxt(linhas.reduce((s, i) => s + (i.diferenca ?? 0), 0))}</td>
-                  <td data-label="Valor" className="r">{brl(linhas.reduce((s, i) => s + (i.valor_diferenca ?? 0), 0))}</td><td data-label="" />
+                  <td data-label="Valor" className="r">{brl(linhas.reduce((s, i) => s + (i.valor_diferenca ?? 0), 0))}</td><td data-label="">{int(linhas.filter(i => i.observacao).length)} com observação</td><td data-label="" />
                 </tr></tfoot>
               </table></div>
             )}
