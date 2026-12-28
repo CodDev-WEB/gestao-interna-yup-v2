@@ -128,48 +128,52 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Resp
   })
   y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 9
   fonte('normal', 6.8, COR.cinza); pdf.text(`Fonte: notas fiscais de entrada e registro de avarias da loja (${gerado.slice(0, 10)}).`, ML, y)
-  y += 32
+  y += 16
 
-  // Assinaturas: quem entregou, quem levou e quem recebeu no fornecedor.
-  if (y + 30 > H - rodape) { pdf.addPage(); y = topoPaginas + 50 }
-  const gap = 24, wa = (util - 2 * gap) / 3
-  const ass: [string, string][] = [['Estoquista', d.estoquista], ['Motorista', d.motorista], ['Recebido pelo fornecedor', '']]
-  ass.forEach(([rot, nome], k) => {
-    const x = ML + k * (wa + gap)
-    if (nome) { fonte('normal', 9, COR.tinta); pdf.text(limpo(nome), x, y - 5) }
-    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(x, y, x + wa, y)
-    fonte('normal', 8, COR.cinza); pdf.text(`${rot} · nome, data e assinatura`, x, y + 11)
-  })
-
-  // Termo de compensação da avaria (bonificação ou boleto): como o fornecedor compensa o valor e quem responde por cada forma.
-  y += 18
-  const hTermo = 64
-  if (y + hTermo > H - rodape) { pdf.addPage(); y = topoPaginas + 4 }
-  pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.6); pdf.roundedRect(ML, y, util, hTermo, 3, 3, 'S')
-  let yt = y + 14
+  // Assinaturas e termo de compensação da avaria, numa grade só de 3 colunas alinhadas.
+  // Cada assinatura: espaço para assinar, linha, nome (negrito) e função embaixo. Sem nome, a linha fica para preencher à mão.
   const vTot = itens.reduce((a, i) => a + (i.custo_unitario ?? 0) * i.quantidade, 0)
-  fonte('bold', 9.5, COR.tinta); pdf.text('Termo de compensação da avaria', ML + 10, yt)
-  fonte('normal', 7.5, COR.cinza)
-  pdf.text(limpo(`O fornecedor compensa ${vTot > 0 ? `R$ ${dinheiro(vTot)} ` : 'o valor '}desta devolução na forma marcada: bonificação (em mercadoria) ou boleto (abatimento ou ressarcimento).`), ML + 10 + pdf.getTextWidth('Termo de compensação da avaria') * 9.5 / 7.5 + 14, yt, { maxWidth: util - 200 })
-  yt += 22
   const e2 = o.empresa
-  const opcoes: [string, 'bonificacao' | 'boleto', string, string][] = [
+  const gapA = 24, wa = (util - 2 * gapA) / 3
+  const assinatura = (x: number, yl: number, nome: string, funcao: string) => {
+    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(x, yl, x + wa, yl)
+    if (nome) { fonte('bold', 8, COR.tinta); pdf.text(limpo(nome), x + wa / 2, yl + 10, { align: 'center', maxWidth: wa }) }
+    fonte('normal', 7, COR.cinza); pdf.text(limpo(funcao), x + wa / 2, yl + 19, { align: 'center', maxWidth: wa })
+  }
+  const caixa = (x: number, yc: number, marcada: boolean) => {
+    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.8); pdf.rect(x, yc - 8, 9, 9)
+    if (marcada) { pdf.setLineWidth(1.1); pdf.line(x + 1.8, yc - 6.2, x + 7.2, yc - 0.8); pdf.line(x + 7.2, yc - 6.2, x + 1.8, yc - 0.8) }
+  }
+  const hBloco = 150
+  if (y + hBloco > H - rodape) { pdf.addPage(); y = topoPaginas + 4 }
+
+  // 1) Entrega da mercadoria.
+  fonte('bold', 8.5, COR.tinta); pdf.text('Entrega da mercadoria', ML, y)
+  const yl1 = y + 30
+  const entrega: [string, string][] = [[d.estoquista, 'Estoquista · data e assinatura'], [d.motorista, 'Motorista · data e assinatura'], ['', 'Recebido pelo fornecedor · data e assinatura']]
+  entrega.forEach(([nome, f], k) => assinatura(ML + k * (wa + gapA), yl1, nome, f))
+  y = yl1 + 38
+
+  // 2) Termo de compensação da avaria.
+  pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.5); pdf.line(ML, y - 10, W - MR, y - 10)
+  fonte('bold', 8.5, COR.tinta); pdf.text('Termo de compensação da avaria', ML, y + 4)
+  fonte('normal', 7.5, COR.cinza)
+  pdf.text(limpo(`O fornecedor compensa ${vTot > 0 ? `R$ ${dinheiro(vTot)} ` : 'o valor '}desta devolução na forma marcada abaixo. Bonificação: reposição em mercadoria. Boleto: abatimento ou ressarcimento do valor.`), ML, y + 15, { maxWidth: util })
+  const yc = y + 31
+  const formas: [string, 'bonificacao' | 'boleto', string, string][] = [
     ['Bonificação', 'bonificacao', e2.resp_bonificacao_setor || 'Compras', e2.resp_bonificacao_nome || ''],
     ['Boleto', 'boleto', e2.resp_boleto_setor || 'Financeiro', e2.resp_boleto_nome || ''],
   ]
-  const wo = (util - 20 - 30) / 2
-  opcoes.forEach(([rot, chave, setor, nome], k) => {
-    const x = ML + 10 + k * (wo + 30)
-    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.8); pdf.rect(x, yt - 8, 10, 10)
-    if (d.forma_credito === chave) { pdf.setLineWidth(1.2); pdf.line(x + 2, yt - 6, x + 8, yt); pdf.line(x + 8, yt - 6, x + 2, yt) }
-    fonte('bold', 9, COR.tinta); pdf.text(rot, x + 16, yt)
-    const xl = x + 16 + 62
-    fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`Responsável: ${setor}`), xl, yt - 1)
-    // Linha de assinatura com o nome da responsável pela avaria embaixo.
-    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(xl, yt + 14, x + wo, yt + 14)
-    fonte('bold', 7.5, COR.tinta); pdf.text(limpo(nome || '________________________'), xl, yt + 23)
-    fonte('normal', 7, COR.cinza); pdf.text(limpo(`${setor} · responsável pela avaria · data e assinatura`), x + wo, yt + 23, { align: 'right' })
+  const yl2 = yc + 32
+  formas.forEach(([rot, chave, setor, nome], k) => {
+    const x = ML + k * (wa + gapA)
+    caixa(x, yc, d.forma_credito === chave)
+    fonte('bold', 8.5, COR.tinta); pdf.text(rot, x + 14, yc); const wr = pdf.getTextWidth(rot)
+    fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`(${setor})`), x + 14 + wr + 4, yc)
+    assinatura(x, yl2, nome, `Responsável pela avaria · ${setor} · data e assinatura`)
   })
+  // Terceira coluna: quem do fornecedor confirma a compensação.
+  assinatura(ML + 2 * (wa + gapA), yl2, '', 'Fornecedor · confirma a compensação')
 
   const total = pdf.getNumberOfPages()
   for (let p = 1; p <= total; p++) {
