@@ -29,6 +29,8 @@ const idOk = (v: unknown) => { const n = Number(v); return Number.isSafeInteger(
 const txt = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : typeof v === 'number' ? String(v).slice(0, max) : '')
 const r2 = (n: number) => Math.round(n * 100) / 100
 const r3 = (n: number) => Math.round(n * 1000) / 1000
+/** Quantidade como a contagem grava (aceita zero). */
+const qtdOuZero = (v: unknown) => { if (v === undefined || v === null || v === '') return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? r3(n) : null }
 const qtdOuNull = (v: unknown) => { if (v === undefined || v === null || v === '') return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n > 0 ? r3(n) : null }
 /** Número da NF sem zeros à esquerda (o XML e o ERP às vezes diferem). */
 const nNota = (s: unknown) => { const t = String(s ?? '').trim(); return /^\d+$/.test(t) ? String(Number(t)) : t }
@@ -289,6 +291,7 @@ async function gravarAvariadoRec(db: Supabase, alvo: AlvoRec, qtd: number | null
   const chave = alvo.ref.slice(String(alvo.auditoria_id).length + 1)
   if (alvo.existe) await db.patch('rec_contagem', `auditoria_id=eq.${alvo.auditoria_id}&chave_item=eq.${encodeURIComponent(chave)}`, { avariado: qtd })
   else await db.insert('rec_contagem', { auditoria_id: alvo.auditoria_id, chave_item: chave, idmercadoriavariacao: alvo.item.idmercadoriavariacao, avariado: qtd, observacao: '', contado_por: por })
+  await db.insert('rec_contagem_historico', { auditoria_id: alvo.auditoria_id, chave_item: chave, campo: 'avariado', de: alvo.avariado === null ? null : String(alvo.avariado), para: qtd === null ? null : String(qtd), por: `${por} (Controle de avaria)` }).catch(() => undefined)
   alvo.avariado = qtd; alvo.existe = true
   await db.patch('rec_auditoria', `id=eq.${alvo.auditoria_id}`, { atualizado_em: new Date().toISOString() })
 }
@@ -356,7 +359,9 @@ export async function salvarContagemComAvaria(db: Supabase, b: Record<string, un
   const id = idOk(b.auditoria_id)
   const linhas = Array.isArray(b.itens) ? (b.itens as Record<string, unknown>[]) : []
   if (!id) return salvarContagemRecebimento(db, b, quem)
-  const antes = new Map((await db.select<{ chave_item: string; avariado: number | null }>('rec_contagem', `auditoria_id=eq.${id}&select=chave_item,avariado`).catch(() => [])).map(r => [r.chave_item, num(r.avariado)]))
+  const anteriores = await db.select<{ chave_item: string; recebido: number | null; avariado: number | null; fisico: number | null; observacao: string | null }>('rec_contagem', `auditoria_id=eq.${id}&select=chave_item,recebido,avariado,fisico,observacao`).catch(() => [])
+  const antes = new Map(anteriores.map(r => [r.chave_item, num(r.avariado)]))
+  const antesTudo = new Map(anteriores.map(r => [r.chave_item, r]))
   const mudou = linhas.map(x => ({ chave: String(x?.chave_item ?? ''), novo: qtdOuNull(x?.avariado) })).filter(m => m.chave && (m.novo ?? 0) !== (antes.get(m.chave) ?? 0))
   // Antes de gravar: avaria já enviada ao fornecedor não muda por aqui.
   let instalado = true
@@ -367,6 +372,20 @@ export async function salvarContagemComAvaria(db: Supabase, b: Record<string, un
     } catch (e) { if (e instanceof AvErro && e.message === AV_FALTA) { instalado = false; break } throw e }
   }
   const r = await salvarContagemRecebimento(db, b, quem)
+  // Histórico: o que mudou em cada produto (de → para), quem e quando. A correção substitui o valor; o erro fica registrado aqui.
+  const fmt = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v))
+  const hist: Record<string, unknown>[] = []
+  for (const x of linhas) {
+    const chave = String(x?.chave_item ?? ''); if (!chave) continue
+    const a = antesTudo.get(chave)
+    for (const campo of ['recebido', 'avariado', 'fisico', 'observacao'] as const) {
+      if (!(campo in (x ?? {}))) continue
+      const novo = campo === 'observacao' ? fmt(txt(x[campo], 500)) : fmt(qtdOuZero(x[campo]))
+      const velho = campo === 'observacao' ? fmt(a?.observacao?.trim()) : fmt(a?.[campo] === null || a?.[campo] === undefined ? null : r3(Number(a[campo])))
+      if (novo !== velho) hist.push({ auditoria_id: id, chave_item: chave, campo, de: velho, para: novo, por })
+    }
+  }
+  if (hist.length) await db.insert('rec_contagem_historico', hist).catch(() => undefined)
   if (!instalado || !mudou.length) return r
   const det = await carregarRec(db, id)
   const feito = { incluidas: 0, alteradas: 0, retiradas: 0, devolucoes: new Set<number>() }

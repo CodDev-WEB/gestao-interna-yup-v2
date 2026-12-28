@@ -3,7 +3,7 @@
 // (recebido, avariado, físico × sistema), custo correto com a bonificação, preço/markup, lotes e o lançamento no ERP.
 // O documento de auditoria sai pelos botões Excel/PDF do topo (lêem a tela inteira).
 
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Printer, EyeOff, Receipt, Save, Search, Settings, Tag, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
@@ -58,7 +58,8 @@ type Total = {
   falta_fornecedor: number; dif_estoque_valor: number; dif_estoque_falta: number; dif_estoque_sobra: number
   precos?: { certos: number; a_corrigir: number; aguardando: number; avaliados: number }
 }
-type Detalhe = { erp_lido?: { historico_ate: string | null; vendas_ate: string | null }; auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
+type Hist = { id: number; chave_item: string; campo: string; de: string | null; para: string | null; por: string | null; em: string }
+type Detalhe = { historico_contagem?: Hist[]; erp_lido?: { historico_ate: string | null; vendas_ate: string | null }; auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
 type SetorMk = { setor: string; itens: number; praticado: number | null; p25: number | null; p75: number | null; alvo: number | null; usado: number; origem: 'definido' | 'praticado' | 'padrao' }
 type Config = { cnpj_loja: string[]; markup_padrao: number; setores: SetorMk[] }
 type Lista = { config: Config; auditorias: (Auditoria & { notas: { id: number; numero: string; emit_nome: string | null; valor_total: number; bonificacao: boolean }[]; valor_total: number; contados: number })[] }
@@ -204,6 +205,22 @@ function ConfigPainel({ config, pronto }: { config: Config; pronto: () => void }
   )
 }
 
+const CAMPO: Record<string, string> = { recebido: 'Recebido', avariado: 'Avariado', fisico: 'Físico na loja', observacao: 'Observação' }
+/** Quem mudou o quê na contagem: a correção substitui o valor, o histórico guarda o valor anterior. */
+function HistoricoItem({ linhas, nome }: { linhas: Hist[]; nome?: (chave: string) => string }) {
+  const v = (x: string | null) => (x === null || x === '' ? 'vazio' : x.replace('.', ','))
+  return (
+    <div className="table-wrap"><table className="rec-hist-tab">
+      <thead><tr><th>Quando</th>{nome && <th>Produto</th>}<th>Campo</th><th>De</th><th>Para</th><th>Quem</th></tr></thead>
+      <tbody>{linhas.map(h => <tr key={h.id}>
+        <td>{new Date(h.em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'medium' })}</td>
+        {nome && <td>{nome(h.chave_item)}</td>}
+        <td>{CAMPO[h.campo] ?? h.campo}</td><td className="rec-hist-de">{v(h.de)}</td><td><b>{v(h.para)}</b></td><td>{(h.por ?? '—').split('@')[0]}</td>
+      </tr>)}</tbody>
+    </table></div>
+  )
+}
+
 type Edit = { recebido: string; avariado: string; fisico: string; observacao: string }
 const paraTexto = (v: number | null | undefined) => v === null || v === undefined ? '' : String(v).replace('.', ',')
 
@@ -215,6 +232,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
   const [vincular, setVincular] = useState<string | null>(null)
   const [gerandoFolha, setGerandoFolha] = useState(false)
   const [obs, setObs] = useState<string | null>(null)
+  const [histDe, setHistDe] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const fechada = d?.auditoria.status === 'fechada'
   const itemDe = useMemo(() => new Map((d?.itens ?? []).map(i => [i.chave, i])), [d])
@@ -223,7 +241,8 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
   const valor = (i: Item, k: keyof Edit) => edits[i.chave]?.[k] ?? (k === 'observacao' ? i.contagem?.observacao ?? '' : paraTexto(i.contagem?.[k] as number | null | undefined))
   const atual = (i: Item, e: Record<string, Edit>): Edit => e[i.chave] ?? { recebido: valor(i, 'recebido'), avariado: valor(i, 'avariado'), fisico: valor(i, 'fisico'), observacao: valor(i, 'observacao') }
   const mudar = (i: Item, k: keyof Edit, v: string) => setEdits(e => ({ ...e, [i.chave]: { ...atual(i, e), [k]: v } }))
-  const pendentes = Object.keys(edits).length
+  const enviados = useRef<Record<string, string>>({})
+  const pendentes = Object.keys(edits).filter(k => enviados.current[k] !== JSON.stringify(edits[k])).length
   const acao = async (rota: string, corpo: unknown, ok?: string) => {
     setMsg(null)
     try {
@@ -234,12 +253,40 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
     }
     catch (e) { setMsg({ tipo: 'erro', txt: e instanceof Error ? e.message : String(e) }); return false }
   }
+  // Salvamento automático: cada produto digitado é gravado ~1 s depois da última tecla, sem clicar em salvar.
+  const [autoSt, setAutoSt] = useState<{ tipo: 'salvando' | 'ok' | 'erro'; txt: string } | null>(null)
+  const emAndamento = useRef(false)
   const salvar = async () => {
-    setSalvando(true)
-    const itens = Object.entries(edits).map(([chave_item, e]) => ({ chave_item, recebido: e.recebido.replace(',', '.'), avariado: e.avariado.replace(',', '.'), fisico: e.fisico.replace(',', '.'), observacao: e.observacao }))
-    if (await acao('contagem', { auditoria_id: id, itens }, `Contagem de ${itens.length} produto(s) salva.`)) setEdits({})
-    setSalvando(false)
+    if (emAndamento.current) return
+    const novos = Object.entries(edits).filter(([k, e]) => enviados.current[k] !== JSON.stringify(e))
+    if (!novos.length) return
+    emAndamento.current = true; setSalvando(true); setAutoSt({ tipo: 'salvando', txt: `Salvando ${novos.length} produto(s)…` })
+    try {
+      const itens = novos.map(([chave_item, e]) => ({ chave_item, recebido: e.recebido.replace(',', '.'), avariado: e.avariado.replace(',', '.'), fisico: e.fisico.replace(',', '.'), observacao: e.observacao }))
+      const r = await api<{ avarias?: { incluidas: number; alteradas: number; retiradas: number; devolucoes: number[] } }>('dash/recebimento/contagem', { method: 'POST', body: JSON.stringify({ auditoria_id: id, itens }) })
+      for (const [k, e] of novos) enviados.current[k] = JSON.stringify(e)
+      const av = r?.avarias, partes = av ? [av.incluidas && `${av.incluidas} incluída(s)`, av.alteradas && `${av.alteradas} alterada(s)`, av.retiradas && `${av.retiradas} retirada(s)`].filter(Boolean) : []
+      setAutoSt({ tipo: 'ok', txt: `Salvo automaticamente às ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Belem', hour: '2-digit', minute: '2-digit', second: '2-digit' })}${partes.length ? ` · avarias no Controle de avaria: ${partes.join(', ')}${av!.devolucoes.length ? ` (devolução ${av!.devolucoes.map(x => `#${x}`).join(', ')})` : ''}` : ''}` })
+      reload()
+    } catch (e) { setAutoSt({ tipo: 'erro', txt: `Não salvou: ${e instanceof Error ? e.message : String(e)}. Corrija e digite de novo, ou clique em "Salvar agora".` }) }
+    finally { emAndamento.current = false; setSalvando(false) }
   }
+  useEffect(() => {
+    if (fechada || !Object.keys(edits).some(k => enviados.current[k] !== JSON.stringify(edits[k]))) return
+    const t = setTimeout(() => { void salvar() }, 1100)
+    return () => clearTimeout(t)
+  }, [edits, salvando, fechada]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Dados novos do servidor: descarta as edições que já foram gravadas e não mudaram desde então.
+  useEffect(() => {
+    setEdits(e => { const out: Record<string, Edit> = {}; for (const [k, v] of Object.entries(e)) if (enviados.current[k] !== JSON.stringify(v)) out[k] = v; return Object.keys(out).length === Object.keys(e).length ? e : out })
+  }, [d])
+  // Ao sair da página com algo ainda não gravado, avisa.
+  useEffect(() => {
+    const falta = Object.keys(edits).some(k => enviados.current[k] !== JSON.stringify(edits[k]))
+    if (!falta) return
+    const f = (ev: BeforeUnloadEvent) => { ev.preventDefault(); ev.returnValue = '' }
+    window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f)
+  }, [edits])
   const preencherNota = () => d && setEdits(e => {
     const out = { ...e }
     for (const i of d.itens) if (!valor(i, 'recebido')) out[i.chave] = { ...atual(i, e), recebido: paraTexto(i.qtd_total) }
@@ -356,10 +403,11 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
               }}>{cega ? <><EyeOff size={15} aria-hidden />Folha às cegas</> : <><Printer size={15} aria-hidden />{gerandoFolha ? 'Gerando…' : 'Folha para conferir (PDF)'}</>}</button>))}
           {!fechada && <>
             <button type="button" className="btn secondary small" onClick={preencherNota} title="Preenche o recebido com a quantidade da nota nos itens ainda sem contagem">Recebido = nota</button>
-            <button type="button" className="btn small" onClick={salvar} disabled={!pendentes || salvando}><Save size={15} aria-hidden />{salvando ? 'Salvando…' : `Salvar contagem${pendentes ? ` (${pendentes})` : ''}`}</button>
+            <button type="button" className="btn secondary small" onClick={salvar} disabled={!pendentes || salvando} title="A contagem já salva sozinha enquanto você digita; use para gravar na hora."><Save size={15} aria-hidden />{salvando ? 'Salvando…' : `Salvar agora${pendentes ? ` (${pendentes})` : ''}`}</button>
           </>}
           </div>
         </div>
+        {!fechada && <p className={`rec-autosave ${autoSt?.tipo === 'erro' ? 'erro' : 'muted'}`} role="status" data-exportar="nao">{autoSt ? autoSt.txt : 'A contagem salva sozinha enquanto você digita. Se digitar errado, é só corrigir: a correção substitui o valor e a mudança fica no histórico.'}{pendentes > 0 && autoSt?.tipo !== 'salvando' ? ` · ${pendentes} produto(s) aguardando salvar` : ''}</p>}
         {d.erp_lido && (() => {
           const hora = (x: string | null) => x ? new Date(x).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : '—'
           const pendente = d.itens.some(i => i.contagem && i.contagem.fisico !== null && !i.sistema_conferido_hist)
@@ -393,11 +441,15 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
                 <td data-label="Fornecedor" className="r"><span className={i.dif_fornecedor ? 'bon-ruim' : ''}>{sinal(i.dif_fornecedor)}</span></td>
                 <td data-label="Físico × sistema" className="r"><div className="log-cel"><span className={i.dif_estoque ? 'bon-ruim' : ''}>{sinal(i.dif_estoque)}</span>{i.valor_dif_estoque ? <small>{brl(i.valor_dif_estoque)}</small> : null}</div></td>
                 <td data-label="Ajuste no ERP" className="r"><div className="log-cel"><b className={i.ajuste ? 'bon-ruim' : ''}>{sinal(i.ajuste)}</b>{i.ajuste_avaria ? <small>avaria {sinal(i.ajuste_avaria)} (volta ao fornecedor) · físico {sinal(i.ajuste_fisico ?? 0)}</small> : null}{i.esperado_depois !== null && <small>loja {dec(i.esperado_depois)} · sistema {i.sistema_depois === null ? '—' : dec(i.sistema_depois)}</small>}</div></td>
-                <td data-label="Obs."><input className="rec-obs" aria-label={`Observação de ${nomeDe(i)}`} value={valor(i, 'observacao')} onChange={e => mudar(i, 'observacao', e.target.value)} disabled={fechada} maxLength={500} /></td>
+                <td data-label="Obs."><input className="rec-obs" aria-label={`Observação de ${nomeDe(i)}`} value={valor(i, 'observacao')} onChange={e => mudar(i, 'observacao', e.target.value)} disabled={fechada} maxLength={500} />
+                  {(() => { const n = (d.historico_contagem ?? []).filter(h => h.chave_item === i.chave).length; return n > 1 ? <button type="button" className="link rec-hist-link" data-exportar="nao" onClick={() => setHistDe(h => h === i.chave ? null : i.chave)}>{n} alterações</button> : null })()}</td>
               </tr>
+              {histDe === i.chave && <tr className="rec-vinc-linha" data-exportar="nao"><td colSpan={10}><HistoricoItem linhas={(d.historico_contagem ?? []).filter(h => h.chave_item === i.chave)} /></td></tr>}
               {vincular === i.chave && <tr className="rec-vinc-linha" data-exportar="nao"><td colSpan={10}><Vincular item={i} fechar={() => setVincular(null)} salvar={c => acao('vincular', c, 'Vínculo salvo.').then(ok => { if (ok) setVincular(null) })} /></td></tr>}
             </Fragment>))}</tbody>
         </table></div>
+        {(d.historico_contagem?.length ?? 0) > 0 && <details className="rec-hist" data-exportar="nao"><summary>Histórico de alterações da contagem ({d.historico_contagem!.length})</summary>
+          <HistoricoItem linhas={d.historico_contagem!} nome={k => { const it = itemDe.get(k); return it ? nomeDe(it) : k }} /></details>}
         {comAjuste.length > 0 && <div className="notice info rec-ajustes"><ClipboardCheck size={18} aria-hidden /><div><b>Ajustes a fazer no ERP depois do lançamento</b>
           <ul>{comAjuste.map(i => <li key={i.chave}>{nomeDe(i)}: {i.ajuste! > 0 ? 'entrada' : 'saída'} de {dec(Math.abs(i.ajuste!))} un. (sistema {dec(i.sistema_depois ?? 0)} → {dec(i.esperado_depois ?? 0)}{i.ajuste_avaria ? `: ${dec(-i.ajuste_avaria)} da avaria que volta ao fornecedor${i.ajuste_fisico ? ` e ${sinal(i.ajuste_fisico)} de diferença no físico` : ''}` : ''}){i.dif_fornecedor && i.dif_fornecedor < 0 ? ` · inclui ${dec(-i.dif_fornecedor)} que o fornecedor não entregou (cobrar)` : ''}</li>)}</ul></div></div>}
       </section>

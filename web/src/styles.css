@@ -2800,3 +2800,10 @@ tr.av-mudou td { background: var(--gold-soft); }
 .rec-sync { margin: 0 0 12px; font-size: 13px; }
 .rec-ok { color: var(--green-ink, #1d7a4c); }
 .rec-aviso { color: var(--gold-ink, #8a6100); }
+.rec-hist-link { display: block; font-size: 11.5px; margin-top: 3px; }
+.rec-hist { margin: 12px 0; font-size: 13px; }
+.rec-hist summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.rec-hist-tab { font-size: 12.5px; }
+.rec-hist-de { color: var(--muted, #6b7280); text-decoration: line-through; }
+.rec-autosave { font-size: 12.5px; margin: 0 0 10px; }
+.rec-autosave.erro { color: var(--red-ink, #b42318); }

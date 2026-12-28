@@ -842,6 +842,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   return {
     auditoria: { ...aud, titulo: tituloDe(aud.titulo, notasRow) },
     erp_lido: { historico_ate: histAte, vendas_ate: vendasAte },
+    historico_contagem: await db.select<{ id: number; chave_item: string; campo: string; de: string | null; para: string | null; por: string | null; em: string }>('rec_contagem_historico', `auditoria_id=eq.${id}&select=id,chave_item,campo,de,para,por,em&order=em.desc,id.desc&limit=1000`).catch(() => []),
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     notas: notasRow.map((row, k) => {
       const nt = notas[k], d = docsPorNota.get(nt.chave)

@@ -96,3 +96,18 @@ alter table public.av_config enable row level security;
 alter table public.av_devolucao enable row level security;
 alter table public.av_item enable row level security;
 alter table public.av_historico enable row level security;
+
+-- Histórico da contagem da conferência de recebimento: cada alteração (recebido, avariado, físico, observação),
+-- de quanto para quanto, quem e quando. A correção substitui o valor, o histórico guarda o que foi trocado.
+create table if not exists public.rec_contagem_historico (
+  id            bigint generated always as identity primary key,
+  auditoria_id  bigint not null references public.rec_auditoria(id) on delete cascade,
+  chave_item    text not null,
+  campo         text not null check (campo in ('recebido', 'avariado', 'fisico', 'observacao')),
+  de            text,
+  para          text,
+  por           text,
+  em            timestamptz not null default now()
+);
+create index if not exists rec_contagem_historico_aud_idx on public.rec_contagem_historico (auditoria_id, em desc);
+alter table public.rec_contagem_historico enable row level security;
