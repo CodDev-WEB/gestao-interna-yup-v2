@@ -471,6 +471,7 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
       <section className="panel av-sec">
         <h2>Produtos devolvidos</h2>
         <p>As mesmas colunas do formulário de devolução. Valor = quantidade × custo da nota de entrada.</p>
+        <EstoquistaCampo v={v} salvar={nome => acao('dados', { id: v.id, estoquista: nome }, nome ? `Estoquista: ${nome}. Vale para todos os produtos desta devolução e sai no formulário.` : 'Estoquista apagado: o formulário sai com o campo em branco.')} />
         {!d.itens.length ? <Empty>Nenhum produto. Use "Incluir produto".</Empty> : (
           <div className="table-wrap cards-sm"><table>
             <caption className="sr-only">Produtos devolvidos</caption>
@@ -501,6 +502,22 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
         {!d.historico.length ? <Empty>Sem registros.</Empty> : <ul className="av-hist">{d.historico.map(h => <li key={h.id}><b>{h.acao}</b>{h.detalhe && <> · {h.detalhe}</>}<small>{h.por ?? '—'} · {dataHora(h.em)}</small></li>)}</ul>}
       </section>
     </>
+  )
+}
+
+/** Estoquista (quem conferiu): digitado uma vez, vale para todas as linhas do formulário. */
+function EstoquistaCampo({ v, salvar }: { v: Dev; salvar: (nome: string) => Promise<boolean> }) {
+  const [nome, setNome] = useState(v.estoquista)
+  useEffect(() => setNome(v.estoquista), [v.estoquista])
+  const [salvando, setSalvando] = useState(false)
+  const mudou = nome.trim() !== v.estoquista
+  return (
+    <form className="av-est" onSubmit={async e => { e.preventDefault(); setSalvando(true); await salvar(nome.trim()); setSalvando(false) }}>
+      <label htmlFor="av-est-nome">Estoquista (quem conferiu)</label>
+      <input id="av-est-nome" className="input" value={nome} onChange={e => setNome(e.target.value)} maxLength={120} placeholder="Nome de quem conferiu a mercadoria" />
+      <button type="submit" className="btn small" disabled={!mudou || salvando}>{salvando ? 'Salvando…' : 'Aplicar a todos'}</button>
+      {!v.estoquista && <small className="muted">Sem nome, a coluna Estoquista sai em branco no formulário, para preencher à mão.</small>}
+    </form>
   )
 }
 

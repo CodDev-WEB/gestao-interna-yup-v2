@@ -2791,3 +2791,7 @@ th button.cf-th { white-space: nowrap; }
 .av-sel-mini { height: 34px; font-size: 13px; padding: 0 8px; }
 tr.av-mudou td { background: var(--gold-soft); }
 .av-rec-tag { display: inline-block; margin-left: 8px; font-size: 11.5px; color: var(--turquoise-ink); white-space: nowrap; }
+.av-est { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 4px 0 14px; }
+.av-est label { font-weight: 600; font-size: 13px; }
+.av-est .input { flex: 1 1 240px; max-width: 360px; }
+.av-est small { flex-basis: 100%; }
