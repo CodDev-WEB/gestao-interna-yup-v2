@@ -2797,3 +2797,6 @@ tr.av-mudou td { background: var(--gold-soft); }
 .av-est small { flex-basis: 100%; }
 .av-est-rot { font-weight: 600; font-size: 13px; }
 .av-sub-tit { font-size: 13px; margin: 8px 0 0; }
+.rec-sync { margin: 0 0 12px; font-size: 13px; }
+.rec-ok { color: var(--green-ink, #1d7a4c); }
+.rec-aviso { color: var(--gold-ink, #8a6100); }

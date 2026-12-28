@@ -41,7 +41,7 @@ type Item = {
   reajuste?: Reajuste | null
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
   avaria?: { devolucao_id: number; status: string | null; quantidade: number; motivo: string } | null
-  contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; ajuste_avaria?: number | null; ajuste_fisico?: number | null; esperado_depois: number | null; sistema_depois: number | null
+  contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; sistema_gravado?: number | null; sistema_conferido_hist?: boolean; vendas_antes_contagem?: number | null; vendas_depois_contagem?: number | null; ajuste_avaria?: number | null; ajuste_fisico?: number | null; esperado_depois: number | null; sistema_depois: number | null
   nivel: 'erro' | 'atencao' | 'ok'
 }
 type Achado = { nivel: 'erro' | 'atencao' | 'info'; codigo: string; texto: string; item?: string; impacto?: number; acao?: string }
@@ -58,7 +58,7 @@ type Total = {
   falta_fornecedor: number; dif_estoque_valor: number; dif_estoque_falta: number; dif_estoque_sobra: number
   precos?: { certos: number; a_corrigir: number; aguardando: number; avaliados: number }
 }
-type Detalhe = { auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
+type Detalhe = { erp_lido?: { historico_ate: string | null; vendas_ate: string | null }; auditoria: Auditoria; config: Config; notas: Nota[]; itens: Item[]; achados: Achado[]; etapas: { id: string; nome: string; ok: boolean; detalhe: string }[]; total: Total }
 type SetorMk = { setor: string; itens: number; praticado: number | null; p25: number | null; p75: number | null; alvo: number | null; usado: number; origem: 'definido' | 'praticado' | 'padrao' }
 type Config = { cnpj_loja: string[]; markup_padrao: number; setores: SetorMk[] }
 type Lista = { config: Config; auditorias: (Auditoria & { notas: { id: number; numero: string; emit_nome: string | null; valor_total: number; bonificacao: boolean }[]; valor_total: number; contados: number })[] }
@@ -360,6 +360,15 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
           </>}
           </div>
         </div>
+        {d.erp_lido && (() => {
+          const hora = (x: string | null) => x ? new Date(x).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : '—'
+          const pendente = d.itens.some(i => i.contagem && i.contagem.fisico !== null && !i.sistema_conferido_hist)
+          return <div className="notice info rec-sync" data-exportar="nao"><span>
+            <b>O sistema do ERP não é em tempo real.</b> Estoque do ERP lido até <b>{hora(d.erp_lido.historico_ate)}</b>; vendas registradas até <b>{hora(d.erp_lido.vendas_ate)}</b>.
+            {' '}Vendas e compras feitas durante a contagem podem ainda não estar no saldo gravado ao salvar. Quando o ERP alcança a hora da contagem, o sistema troca sozinho pelo saldo exato daquele instante (marcado "saldo conferido no ERP").
+            {pendente ? ' Há produtos contados depois da última leitura do ERP: confira o resultado de novo mais tarde antes de fazer o ajuste.' : ''}
+          </span></div>
+        })()}
         <div className="table-wrap cards-sm"><table className="rec-tabela">
           <caption className="sr-only">Conferência física</caption>
           <thead><tr><th>Produto</th><th className="r">Nota (un.)</th><th className="r">Recebido</th><th className="r">Avariado</th><th className="r">Físico na loja</th><th className="r">Sistema na contagem</th><th className="r">Fornecedor</th><th className="r">Físico × sistema</th><th className="r">Ajuste no ERP</th><th>Obs.</th></tr></thead>
@@ -377,7 +386,10 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
                     {av && <a className="rec-av-link" href={`/avaria?id=${av.devolucao_id}`} data-exportar="nao">devolução #{av.devolucao_id}{travada ? ' (enviada)' : ''}</a>}</div>
                 })()}</td>
                 <td data-label="Físico na loja" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Físico na loja de ${nomeDe(i)}`} value={valor(i, 'fisico')} onChange={e => mudar(i, 'fisico', e.target.value)} disabled={fechada} /></td>
-                <td data-label="Sistema na contagem" className="r"><div className="log-cel">{i.sistema_contagem !== null ? <>{dec(i.sistema_contagem)}<small>{i.contagem_apos_lancamento ? 'com esta nota' : 'sem esta nota'} · {i.contagem ? new Date(i.contagem.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : ''}</small></> : i.estoque_sistema === null ? '—' : <>{dec(i.estoque_sistema)}<small>agora{i.lancado ? ' · nota já lançada: conte com a mercadoria nova' : ' · conte sem a mercadoria nova'}</small></>}</div></td>
+                <td data-label="Sistema na contagem" className="r"><div className="log-cel">{i.sistema_contagem !== null ? <>{dec(i.sistema_contagem)}<small>{i.contagem_apos_lancamento ? 'com esta nota' : 'sem esta nota'} · {i.contagem ? new Date(i.contagem.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : ''}</small>
+                  {i.sistema_conferido_hist ? <small className="rec-ok">saldo conferido no ERP{i.sistema_gravado !== null && i.sistema_gravado !== undefined && Math.abs(i.sistema_gravado - i.sistema_contagem) > 0.001 ? ` (ao salvar estava ${dec(i.sistema_gravado)})` : ''}</small> : <small className="rec-aviso">aguardando o ERP alcançar a hora da contagem</small>}
+                  {!!i.vendas_antes_contagem && <small className="rec-aviso">vendeu {dec(i.vendas_antes_contagem)} nas 2 h antes da contagem</small>}
+                  {!!i.vendas_depois_contagem && <small>vendeu {dec(i.vendas_depois_contagem)} depois da contagem (não afeta)</small>}</> : i.estoque_sistema === null ? '—' : <>{dec(i.estoque_sistema)}<small>agora{i.lancado ? ' · nota já lançada: conte com a mercadoria nova' : ' · conte sem a mercadoria nova'}</small></>}</div></td>
                 <td data-label="Fornecedor" className="r"><span className={i.dif_fornecedor ? 'bon-ruim' : ''}>{sinal(i.dif_fornecedor)}</span></td>
                 <td data-label="Físico × sistema" className="r"><div className="log-cel"><span className={i.dif_estoque ? 'bon-ruim' : ''}>{sinal(i.dif_estoque)}</span>{i.valor_dif_estoque ? <small>{brl(i.valor_dif_estoque)}</small> : null}</div></td>
                 <td data-label="Ajuste no ERP" className="r"><div className="log-cel"><b className={i.ajuste ? 'bon-ruim' : ''}>{sinal(i.ajuste)}</b>{i.ajuste_avaria ? <small>avaria {sinal(i.ajuste_avaria)} (volta ao fornecedor) · físico {sinal(i.ajuste_fisico ?? 0)}</small> : null}{i.esperado_depois !== null && <small>loja {dec(i.esperado_depois)} · sistema {i.sistema_depois === null ? '—' : dec(i.sistema_depois)}</small>}</div></td>

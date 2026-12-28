@@ -418,6 +418,7 @@ function montarItem(chave: string, ls: Linha[]) {
     contagem: null as null | { recebido: number | null; avariado: number | null; fisico: number | null; observacao: string; contado_por: string | null; contado_em: string },
     dif_fornecedor: null as number | null, dif_estoque: null as number | null, valor_dif_estoque: null as number | null, ajuste: null as number | null, ajuste_avaria: null as number | null, ajuste_fisico: null as number | null,
     esperado_depois: null as number | null, sistema_depois: null as number | null, sistema_contagem: null as number | null, contagem_apos_lancamento: false,
+    sistema_gravado: null as number | null, sistema_conferido_hist: false, vendas_antes_contagem: null as number | null, vendas_depois_contagem: null as number | null,
     nivel: 'ok' as 'erro' | 'atencao' | 'ok',
   }
 }
@@ -524,6 +525,30 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   const dataNota = diaDe(maisVelha)
   const classe = new Map(abc.map(a => [Number(a.idmercadoriavariacao), a.classe]))
   const cont = new Map(conts.map(c => [c.chave_item, c]))
+  // O espelho do ERP não é em tempo real: o saldo gravado ao salvar pode não ter as vendas/compras dos últimos minutos.
+  // Quando o histórico de estoque já alcançou a hora da contagem, usa o saldo do ERP exatamente naquele instante.
+  const [syncHist, syncVendas] = await Promise.all([
+    db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
+    db.select<{ datahora: string }>('vw_venda_item', 'select=datahora&order=datahora.desc&limit=1').catch(() => []),
+  ])
+  const histAte = syncHist[0]?.last_synced_at ?? null, vendasAte = syncVendas[0]?.datahora ?? null
+  const contFis = conts.filter(c => c.idmercadoriavariacao && c.fisico !== null)
+  const saldoNaHora = new Map<string, number>()
+  for (let k = 0; k < contFis.length; k += 10) {
+    await Promise.all(contFis.slice(k, k + 10).map(async c => {
+      if (!histAte || histAte < c.contado_em) return
+      const [h] = await db.select<{ qtdnovosaldo: Num }>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=eq.${c.idmercadoriavariacao}&_idlocalestoque=eq.1&datahora=lte.${encodeURIComponent(c.contado_em)}&sync_deleted_at=is.null&select=qtdnovosaldo&order=datahora.desc,_idhistorico.desc&limit=1`).catch(() => [])
+      if (h && h.qtdnovosaldo !== null) saldoNaHora.set(c.chave_item, n(h.qtdnovosaldo))
+    }))
+  }
+  // Vendas perto da contagem (2 h antes até agora): mostram o que pode ter saído enquanto se contava.
+  type Vd = { idmercadoriavariacao: number; datahora: string; qtd: Num }
+  const desdeV = contFis.length ? new Date(Math.min(...contFis.map(c => Date.parse(c.contado_em))) - 2 * 3600_000).toISOString() : null
+  const idsV = [...new Set(contFis.map(c => Number(c.idmercadoriavariacao)))]
+  const vendasPerto = desdeV && idsV.length ? (await Promise.all(blocos(idsV).map(b => Promise.all([
+    db.selectAll<Vd>('vw_venda_item', `idmercadoriavariacao=in.(${b.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).catch(() => [] as Vd[]),
+    db.selectAll<Vd>('vw_devolucao_item', `idmercadoriavariacao=in.(${b.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).then(x => x.map(d => ({ ...d, qtd: -n(d.qtd) }))).catch(() => [] as Vd[]),
+  ]).then(([v, d]) => [...v, ...d])))).flat() : []
 
   // ----- Achados da nota (cabeçalho)
   const lojaCnpjs = cfg.cnpj_loja
@@ -746,7 +771,14 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       }
       if (ava > 0) add({ nivel: 'erro', codigo: 'avaria_recebimento', texto: `${nome}: ${q(ava)} un. chegou(aram) avariada(s)/vencida(s).`, impacto: ava * (item.custo_correto || item.custo_nota || 0), acao: 'Separe as unidades, fotografe e faça a devolução ou o pedido de troca ao fornecedor.' })
       // Sistema no instante da contagem (gravado ao salvar). Contagem depois do lançamento da nota inclui a mercadoria nova.
-      const sisM = c.sistema_no_momento === null ? null : n(c.sistema_no_momento)
+      const gravado = c.sistema_no_momento === null ? null : n(c.sistema_no_momento)
+      const naHora = saldoNaHora.get(item.chave)
+      const sisM = naHora ?? gravado
+      item.sistema_gravado = gravado
+      item.sistema_conferido_hist = !!histAte && histAte >= c.contado_em
+      const tC = Date.parse(c.contado_em), doItem = vendasPerto.filter(v => Number(v.idmercadoriavariacao) === item.idmercadoriavariacao)
+      item.vendas_antes_contagem = r4(doItem.filter(v => { const t = Date.parse(v.datahora); return t >= tC - 2 * 3600_000 && t <= tC }).reduce((a, v) => a + n(v.qtd), 0))
+      item.vendas_depois_contagem = r4(doItem.filter(v => Date.parse(v.datahora) > tC).reduce((a, v) => a + n(v.qtd), 0))
       const datasLanc = (erpDe.get(item.chave) ?? []).map(l => dataDoc.get(Number(l._iddocumento)) ?? '').filter(Boolean).sort()
       const depoisDoLanc = datasLanc.length > 0 && c.contado_em >= datasLanc[datasLanc.length - 1]
       item.contagem_apos_lancamento = depoisDoLanc
@@ -809,6 +841,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   for (const it of saida) (it as typeof it & { avaria?: unknown }).avaria = avDe.get(it.chave) ?? null
   return {
     auditoria: { ...aud, titulo: tituloDe(aud.titulo, notasRow) },
+    erp_lido: { historico_ate: histAte, vendas_ate: vendasAte },
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     notas: notasRow.map((row, k) => {
       const nt = notas[k], d = docsPorNota.get(nt.chave)
