@@ -208,7 +208,21 @@ export async function avDetalhe(db: Supabase, id: number) {
   }
   const empresa = xmlDest ? comXml(config, xmlDest, true) : comXml(config, await ultimoDest(db), false)
   const fornecedor_dados = xmlEmit ?? { empresa: dv.fornecedor, fantasia: '', cnpj: cnpjF ? fmtCnpj(cnpjF) : '', ie: '', endereco: '', telefone: '', email: '' }
-  const its = itens.map(normItem).map(i => ({ ...i, valor: valorItem(i), recebimento_id: i.origem_ref ? Number(i.origem_ref.split(':')[0]) || null : null }))
+  // Produto sem custo: usa o custo da entrada (a nota informada ou, sem ela, a última compra) e grava, se a devolução ainda pode mudar.
+  const semCusto = its0.filter(i => i.custo_unitario === null && i.idmercadoriavariacao)
+  if (semCusto.length) {
+    const cs = await db.select<{ iddocumento: number; idmercadoriavariacao: number; custo_unitario: number | null; valunitarioliquido: number | null }>('vw_compra_item',
+      `select=iddocumento,idmercadoriavariacao,custo_unitario,valunitarioliquido&idmercadoriavariacao=in.(${[...new Set(semCusto.map(i => i.idmercadoriavariacao))].join(',')})&order=datahora.desc&limit=500`).catch(() => [])
+    const custoDe = (r: (typeof cs)[number]) => num(r.custo_unitario) ?? num(r.valunitarioliquido)
+    for (const i of semCusto) {
+      const doProd = cs.filter(r => Number(r.idmercadoriavariacao) === i.idmercadoriavariacao && (custoDe(r) ?? 0) > 0)
+      const r = doProd.find(x => i.iddocumento_entrada && Number(x.iddocumento) === i.iddocumento_entrada) ?? doProd[0]
+      if (!r) continue
+      i.custo_unitario = Math.round(custoDe(r)! * 10000) / 10000
+      if (podeEditar(dv)) await db.patch('av_item', `id=eq.${i.id}`, { custo_unitario: i.custo_unitario }).catch(() => undefined)
+    }
+  }
+  const its = its0.map(i => ({ ...i, valor: valorItem(i), recebimento_id: i.origem_ref ? Number(i.origem_ref.split(':')[0]) || null : null }))
   return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config: empresa, fornecedor_dados }
 }
 

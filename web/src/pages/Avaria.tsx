@@ -395,7 +395,7 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
   const op = useApi<{ config: Config; fornecedores: { id: number; nome: string }[] }>('dash/av-opcoes')
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'erro'; txt: string } | null>(null)
   const [painel, setPainel] = useState<'' | 'incluir' | 'coleta' | 'desfecho'>('')
-  const [comValores, setComValores] = useState(false)
+  const [comValores, setComValores] = useState(true)
   const [gerando, setGerando] = useState(false)
 
   async function acao(nome: string, corpo: Record<string, unknown>, ok: string) {
@@ -432,7 +432,7 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
       <PageHead section="Estoque" title="Controle de avaria" actions={<>
         <button type="button" className="btn secondary small" onClick={voltar}><ArrowLeft size={15} aria-hidden />Devoluções</button>
         <button type="button" className="btn small" onClick={pdf} disabled={gerando || !d.itens.length}><FileDown size={15} aria-hidden />{gerando ? 'Gerando…' : 'Formulário de devolução (PDF)'}</button>
-        <label className="av-inline av-check"><input type="checkbox" checked={comValores} onChange={e => setComValores(e.target.checked)} />com custo</label>
+        <label className="av-inline av-check"><input type="checkbox" checked={comValores} onChange={e => setComValores(e.target.checked)} />com custo e valor total</label>
       </>}>
         Devolução de mercadoria ao fornecedor: produtos, formulário para o motorista levar, coleta e desfecho.
       </PageHead>

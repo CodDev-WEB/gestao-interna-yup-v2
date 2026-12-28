@@ -75,7 +75,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; forne
   const totalQtd = itens.reduce((a, i) => a + i.quantidade, 0)
   const totalValor = itens.reduce((a, i) => a + (i.custo_unitario ?? 0) * i.quantidade, 0)
   const pe = [['', `${itens.length} ${itens.length === 1 ? 'produto' : 'produtos'}`, '', '', '', num(totalQtd), '', ...(o.comValores ? ['', brl(totalValor)] : []), '', '']]
-  const w: Record<string, number> = { Data: 54, Fornecedor: 110, NF: 48, 'Cód. interno': 54, Quantidade: 52, 'Motivo da devolução': 92, 'Custo un.': 56, Total: 62, Estoquista: 70, Motorista: 70 }
+  const w: Record<string, number> = o.comValores ? { Data: 52, Fornecedor: 84, NF: 44, 'Cód. interno': 52, Quantidade: 50, 'Motivo da devolução': 78, 'Custo un.': 58, Total: 64, Estoquista: 62, Motorista: 62 } : { Data: 54, Fornecedor: 110, NF: 48, 'Cód. interno': 54, Quantidade: 52, 'Motivo da devolução': 92, 'Custo un.': 56, Total: 62, Estoquista: 70, Motorista: 70 }
   const fixo = cols.filter(c => c !== 'Produto').reduce((a, c) => a + w[c], 0)
   const larguras = cols.map(c => (c === 'Produto' ? util - fixo : w[c]))
   const centro = new Set(['NF', 'Cód. interno', 'Quantidade', 'Motivo da devolução', 'Estoquista', 'Motorista', 'Data'])
@@ -138,7 +138,6 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; forne
     }
     pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.6); pdf.line(MARGEM, H - 30, W - MARGEM, H - 30)
     fonte('normal', 7.5, COR.cinza)
-    pdf.text('Yup Intelligence · Gestão interna · controle de avaria', MARGEM, H - 18)
     pdf.text(`Página ${p} de ${total}`, W - MARGEM, H - 18, { align: 'right' })
   }
   pdf.save(`${nomeArquivo(`devolucao-${d.id}-${d.fornecedor}`)}.pdf`)
