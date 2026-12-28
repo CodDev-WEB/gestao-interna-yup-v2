@@ -83,9 +83,42 @@ async function codigosFornecedor(db: Supabase, idvar: number) {
   return { de: (idf: number | null) => (idf && porForn.get(idf)) || (porForn.size === 1 ? [...porForn.values()][0] : '') }
 }
 
+type DestXml = { cnpj: string; empresa: string; endereco: string; email: string; telefone: string }
+const fmtCnpj = (c: string) => { const d = c.replace(/\D/g, ''); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : c }
+const fmtFone = (f: string) => { const d = f.replace(/\D/g, ''); return d.length === 11 ? d.replace(/^(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3') : d.length === 10 ? d.replace(/^(\d{2})(\d{4})(\d{4})$/, '($1) $2-$3') : f }
+/** Dados da loja como DESTINATÁRIA da NF-e (razão social, CNPJ, endereço, e-mail, telefone), lidos do XML da nota. */
+export function destDoXml(dados: unknown): DestXml | null {
+  const x = dados as { dest?: { cnpj?: string | null; nome?: string | null }; danfe?: { dest?: { email?: string | null; end?: Record<string, string | null> } } } | null
+  if (!x?.dest?.cnpj && !x?.dest?.nome) return null
+  const e = x.danfe?.dest?.end ?? {}
+  const cep = (e.cep ?? '').replace(/\D/g, '')
+  const endereco = [[e.lgr, e.nro].filter(Boolean).join(', '), e.cpl, e.bairro, [e.mun, e.uf].filter(Boolean).join('/'), cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : cep].filter(Boolean).join(' - ')
+  return { cnpj: x.dest.cnpj ? fmtCnpj(x.dest.cnpj) : '', empresa: x.dest.nome?.trim() ?? '', endereco, email: x.danfe?.dest?.email?.trim() ?? '', telefone: e.fone ? fmtFone(e.fone) : '' }
+}
+/** Completa com o XML o que não foi preenchido em "Dados do formulário". Com "prefereXml", o XML da nota vale mais
+ *  (é o destinatário daquela nota, o que vai na devolução). */
+function comXml(c: Record<string, unknown>, x: DestXml | null, prefereXml: boolean) {
+  if (!x) return { ...c, origem_xml: false }
+  const out: Record<string, unknown> = { ...c }
+  let usou = false
+  for (const k of ['empresa', 'cnpj', 'endereco', 'email', 'telefone'] as const) {
+    if (x[k] && (prefereXml || !String(c[k] ?? '').trim())) { if (out[k] !== x[k]) usou = true; out[k] = x[k] }
+  }
+  return { ...out, origem_xml: usou }
+}
+async function ultimoDest(db: Supabase) {
+  const [n] = await db.select<{ dados: unknown }>('rec_nota', 'select=dados&order=id.desc&limit=1').catch(() => [])
+  return n ? destDoXml(n.dados) : null
+}
+
 export async function avConfig(db: Supabase) {
   const [c] = await db_(db.select<Record<string, unknown>>('av_config', 'select=empresa,fantasia,cnpj,endereco,email,telefone,motivos&limit=1'))
   return c ?? { empresa: '', fantasia: '', cnpj: '', endereco: '', email: '', telefone: '', motivos: ['Avaria'] }
+}
+/** Dados da empresa para o formulário: o preenchido em "Dados do formulário" e, no que faltar, o XML da última nota recebida. */
+export async function avConfigComXml(db: Supabase) {
+  const c = await avConfig(db)
+  return { ...comXml(c, await ultimoDest(db), false), xml: await ultimoDest(db) }
 }
 
 /** Lista de devoluções com o resumo de cada uma, mais os totais do painel. */
@@ -139,8 +172,19 @@ export async function avDetalhe(db: Supabase, id: number) {
     db_(db.select<Record<string, unknown>>('av_historico', `select=*&devolucao_id=eq.${id}&order=em.desc,id.desc&limit=200`)),
     avConfig(db),
   ])
+  // Dados da empresa: do XML da nota que está sendo devolvida (a loja é a destinatária dela).
+  const its0 = itens.map(normItem)
+  const auds = [...new Set(its0.map(i => Number(i.origem_ref?.split(':')[0])).filter(n => n > 0))]
+  const nums = [...new Set(its0.map(i => nNota(i.nota)).filter(n => /^\d+$/.test(n)))]
+  let xmlDest: DestXml | null = null
+  for (const filtro of [auds.length ? `auditoria_id=in.(${auds.join(',')})` : '', nums.length ? `numero=in.(${nums.map(n => `"${n}"`).join(',')})` : ''].filter(Boolean)) {
+    const [n] = await db.select<{ dados: unknown }>('rec_nota', `select=dados&${filtro}&order=id.desc&limit=1`).catch(() => [])
+    xmlDest = n ? destDoXml(n.dados) : null
+    if (xmlDest) break
+  }
+  const empresa = xmlDest ? comXml(config, xmlDest, true) : comXml(config, await ultimoDest(db), false)
   const its = itens.map(normItem).map(i => ({ ...i, valor: valorItem(i), recebimento_id: i.origem_ref ? Number(i.origem_ref.split(':')[0]) || null : null }))
-  return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config }
+  return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config: empresa }
 }
 
 /** Entradas recentes de um produto (para escolher a NF e o custo), com o código do produto no fornecedor e se a nota

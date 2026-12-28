@@ -24,7 +24,7 @@ import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 import { SimplesErro, simplesNacional } from './simples'
-import { AvErro, avConfig, avDetalhe, avDoRecebimento, avEntradas, avLista, avNotaItens, avNotas } from './avaria'
+import { AvErro, avConfig, avConfigComXml, avDetalhe, avDoRecebimento, avEntradas, avLista, avNotaItens, avNotas } from './avaria'
 import { CfErro, cfBipe, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
 
 export class DashError extends Error {}
@@ -582,8 +582,8 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
         if (path === 'av-lista') return await avLista(db, q)
         if (path === 'av-recebimento') return await avDoRecebimento(db)
         if (path === 'av-opcoes') {
-          const [config, op] = await Promise.all([avConfig(db), cfOpcoes(db, hojeBelem())])
-          return { config, fornecedores: op.fornecedores }
+          const [config, op, cx] = await Promise.all([avConfig(db), cfOpcoes(db, hojeBelem()), avConfigComXml(db)])
+          return { config, xml: cx.xml, fornecedores: op.fornecedores }
         }
         const id = Number(q.get('id'))
         if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"id" inválido.')

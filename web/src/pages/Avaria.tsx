@@ -10,7 +10,8 @@ import { baixarFormularioDevolucao, type EmpresaForm } from '../formularioDevolu
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type Status = 'aberta' | 'aguardando_coleta' | 'enviada' | 'resolvida' | 'cancelada'
-type Config = EmpresaForm & { motivos: string[] }
+type Config = EmpresaForm & { motivos: string[]; origem_xml?: boolean }
+type DestXml = { cnpj: string; empresa: string; endereco: string; email: string; telefone: string }
 type Resumo = { itens: number; unidades: number; valor: number; sem_custo: number; primeira: string | null }
 type Dev = Resumo & {
   id: number; idfornecedor: number | null; fornecedor: string; status: Status; estoquista: string; motorista: string; coletado_em: string | null; nf_devolucao: string
@@ -54,7 +55,7 @@ function Principal({ abrir }: { abrir: (id: number) => void }) {
   const [aba, setAba] = useParam('aba', 'devolucoes')
   const [status, setStatus] = useParam('status', 'pendentes')
   const { data: d, error, loading, reload } = useApi<Lista>(`dash/av-lista?status=${status}`)
-  const op = useApi<{ config: Config; fornecedores: { id: number; nome: string }[] }>('dash/av-opcoes')
+  const op = useApi<{ config: Config; xml?: DestXml | null; fornecedores: { id: number; nome: string }[] }>('dash/av-opcoes')
   const rec = useApi<{ pendentes: Pendente[] }>('dash/av-recebimento')
   const [cfg, setCfg] = useState(false)
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'erro'; txt: string } | null>(null)
@@ -66,7 +67,7 @@ function Principal({ abrir }: { abrir: (id: number) => void }) {
         tabs={<Tabs abas label="Seções" value={aba as 'devolucoes' | 'registrar' | 'painel'} onChange={setAba} options={[{ id: 'registrar', label: 'Registrar avaria' }, { id: 'devolucoes', label: 'Devoluções' }, { id: 'painel', label: 'Painel' }]} />}>
         Produtos avariados, vencidos ou com defeito que voltam ao fornecedor. Cada avaria entra na devolução aberta do fornecedor; dela sai o formulário de devolução (PDF), a coleta pelo motorista e o desfecho (crédito, troca, abatimento). O ERP não é alterado.
       </PageHead>
-      {cfg && op.data && <ConfigForm config={op.data.config} fechar={() => { setCfg(false); op.reload() }} />}
+      {cfg && op.data && <ConfigForm config={op.data.config} xml={op.data.xml ?? null} fechar={() => { setCfg(false); op.reload() }} />}
       {msg && <div className={`notice ${msg.tipo === 'ok' ? 'ok' : 'error'}`} role="status">{msg.txt}</div>}
       {rec.data && rec.data.pendentes.length > 0 && <DoRecebimento pendentes={rec.data.pendentes} motivos={op.data?.config.motivos ?? ['Avaria']} pronto={(t, ok) => { setMsg({ tipo: ok ? 'ok' : 'erro', txt: t }); recarregar() }} />}
       {error ? <ErrorState message={error} onRetry={reload} /> : !d ? <Loading rows={6} /> : <>
@@ -358,8 +359,10 @@ function DoRecebimento({ pendentes, motivos, pronto }: { pendentes: Pendente[]; 
 
 // ───────────────────────────── Dados da empresa e motivos ─────────────────────────────
 
-function ConfigForm({ config, fechar }: { config: Config; fechar: () => void }) {
-  const [c, setC] = useState<Config>(config)
+function ConfigForm({ config, xml, fechar }: { config: Config; xml: DestXml | null; fechar: () => void }) {
+  // O que estiver vazio já vem do XML da última nota recebida (a loja é a destinatária).
+  const [c, setC] = useState<Config>(() => { const o = { ...config }; if (xml) for (const k of ['empresa', 'cnpj', 'endereco', 'email', 'telefone'] as const) if (!o[k]?.trim() && xml[k]) o[k] = xml[k]; return o })
+  const puxar = () => xml && setC(v => ({ ...v, empresa: xml.empresa || v.empresa, cnpj: xml.cnpj || v.cnpj, endereco: xml.endereco || v.endereco, email: xml.email || v.email, telefone: xml.telefone || v.telefone }))
   const [motivos, setMotivos] = useState(config.motivos.join('\n'))
   const [erro, setErro] = useState(''), [salvando, setSalvando] = useState(false)
   const campo = (k: keyof EmpresaForm, rot: string, ph = '') => <div className="av-campo"><label htmlFor={`avc-${k}`}>{rot}</label><input id={`avc-${k}`} className="input" value={c[k]} placeholder={ph} onChange={e => setC({ ...c, [k]: e.target.value })} /></div>
@@ -371,7 +374,8 @@ function ConfigForm({ config, fechar }: { config: Config; fechar: () => void }) 
   return (
     <section className="panel av-sec">
       <h2>Dados do formulário</h2>
-      <p>Saem no cabeçalho do formulário de devolução. Ficam salvos no banco do sistema.</p>
+      <p>Saem no cabeçalho do formulário de devolução. Razão social, CNPJ, endereço, e-mail e telefone vêm do XML da nota que está sendo devolvida (a loja é a destinatária dela); o que você salvar aqui completa o que faltar no XML. O nome fantasia não vem na nota: digite aqui.</p>
+      {xml && <div className="notice info"><span>XML da última nota recebida: <b>{xml.empresa}</b> · CNPJ {xml.cnpj}{xml.endereco ? ` · ${xml.endereco}` : ''}. <button type="button" className="link" onClick={puxar}>Usar estes dados</button></span></div>}
       <form className="av-form" onSubmit={salvar}>
         {campo('empresa', 'Empresa (razão social)')}{campo('fantasia', 'Nome fantasia')}{campo('cnpj', 'CNPJ', '00.000.000/0000-00')}
         <div className="av-campo av-largo"><label htmlFor="avc-endereco">Endereço</label><input id="avc-endereco" className="input" value={c.endereco} onChange={e => setC({ ...c, endereco: e.target.value })} /></div>
@@ -438,7 +442,7 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
         <p className="muted">Criada em {dataHora(v.criado_em)}{v.criado_por ? ` por ${v.criado_por}` : ''}{v.coletado_em ? ` · coletada em ${dataHora(v.coletado_em)} por ${v.motorista}` : ''}{v.nf_devolucao ? ` · NF de devolução ${v.nf_devolucao}` : ''}</p>
       </div>
       {msg && <div className={`notice ${msg.tipo === 'ok' ? 'ok' : 'error'}`} role="status">{msg.txt}</div>}
-      {!d.config.empresa && !d.config.cnpj && <div className="notice"><AlertTriangle size={18} aria-hidden /><div>Os dados da empresa (razão social, CNPJ, endereço) ainda não foram preenchidos: o formulário sai sem eles. Preencha em "Dados do formulário", na lista de devoluções.</div></div>}
+      {!d.config.empresa && !d.config.cnpj && <div className="notice"><AlertTriangle size={18} aria-hidden /><div>Não há XML de nota recebida para puxar os dados da empresa (razão social, CNPJ, endereço), e eles não foram preenchidos: o formulário sai sem eles. Envie o XML na Conferência de recebimento ou preencha em "Dados do formulário".</div></div>}
 
       <div className="metrics av-metrics">
         <Metric icon={<ClipboardList size={18} />} label="Produtos" value={int(v.itens)} detail={`${dec(v.unidades)} unidades`} />

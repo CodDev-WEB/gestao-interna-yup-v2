@@ -1,7 +1,7 @@
 // Formulário de devolução de mercadoria ao fornecedor (PDF), no padrão dos relatórios do sistema.
 // "Cód. interno" = código do produto na nota do fornecedor (cProd do XML); o código da loja vai embaixo do nome.
 // Mesmas colunas do formulário em papel: Data, Fornecedor, NF, Cód. interno, Produto, Quantidade, Motivo, Estoquista, Motorista.
-// Os dados da empresa vêm da configuração do módulo (tela "Dados do formulário"), não do código.
+// Os dados da empresa vêm do XML da nota devolvida (destinatário) e da tela "Dados do formulário", nunca do código.
 
 import { COR, MARGEM, carimbo, limpo, logoDataUrl, nomeArquivo } from './exportar'
 
