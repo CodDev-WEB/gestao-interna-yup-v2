@@ -40,6 +40,7 @@ type Item = {
   setor: string | null; markup_alvo: number | null; markup_origem: string | null; preco_venda: number | null; preco_ref: number | null; markup_atual: number | null; margem_real_pct: number | null; deixa_de_ganhar: number
   reajuste?: Reajuste | null
   ultimas_compras: { data: string; numero: string | null; custo: number; qtd: number }[]; menor_custo: number | null; pago_a_mais: number
+  avaria?: { devolucao_id: number; status: string | null; quantidade: number; motivo: string } | null
   contagem: Cont | null; dif_fornecedor: number | null; dif_estoque: number | null; valor_dif_estoque: number | null; ajuste: number | null; esperado_depois: number | null; sistema_depois: number | null
   nivel: 'erro' | 'atencao' | 'ok'
 }
@@ -225,7 +226,12 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
   const pendentes = Object.keys(edits).length
   const acao = async (rota: string, corpo: unknown, ok?: string) => {
     setMsg(null)
-    try { await api(`dash/recebimento/${rota}`, { method: 'POST', body: JSON.stringify(corpo) }); if (ok) setMsg({ tipo: 'ok', txt: ok }); reload(); return true }
+    try {
+      const r = await api<{ avarias?: { incluidas: number; alteradas: number; retiradas: number; devolucoes: number[] } }>(`dash/recebimento/${rota}`, { method: 'POST', body: JSON.stringify(corpo) })
+      const av = r?.avarias, partes = av ? [av.incluidas && `${av.incluidas} incluída(s)`, av.alteradas && `${av.alteradas} alterada(s)`, av.retiradas && `${av.retiradas} retirada(s)`].filter(Boolean) : []
+      if (ok) setMsg({ tipo: 'ok', txt: ok + (partes.length ? ` Avarias no Controle de avaria: ${partes.join(', ')}${av!.devolucoes.length ? ` (devolução ${av!.devolucoes.map(x => `#${x}`).join(', ')})` : ''}.` : '') })
+      reload(); return true
+    }
     catch (e) { setMsg({ tipo: 'erro', txt: e instanceof Error ? e.message : String(e) }); return false }
   }
   const salvar = async () => {
@@ -330,7 +336,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <div className="panel-head">
-          <div><h2>Conferência física</h2><p>Recebido: o que chegou (contado na caixa). Avariado: chegou quebrado ou vencido. Físico na loja: conte o que há na loja agora. Se a nota <b>já foi lançada</b> no ERP, conte tudo, inclusive o que chegou (sem as avariadas); se <b>ainda não foi lançada</b>, conte sem a mercadoria nova. Ao salvar, o sistema grava o saldo do ERP daquele instante e compara com ele.</p></div>
+          <div><h2>Conferência física</h2><p>Recebido: o que chegou (contado na caixa). Avariado: chegou quebrado ou vencido (ao salvar, entra sozinho no Controle de avaria, na devolução do fornecedor; o que for registrado lá para esta nota também aparece aqui). Físico na loja: conte o que há na loja agora. Se a nota <b>já foi lançada</b> no ERP, conte tudo, inclusive o que chegou (sem as avariadas); se <b>ainda não foi lançada</b>, conte sem a mercadoria nova. Ao salvar, o sistema grava o saldo do ERP daquele instante e compara com ele.</p></div>
           <div className="rec-botoes" data-exportar="nao">
             {([false, true] as const).map(cega => (
             <button key={String(cega)} type="button" className="btn secondary small" disabled={gerandoFolha}
@@ -364,7 +370,12 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
                   {!fechada && <button type="button" className="link rec-vinc" data-exportar="nao" onClick={() => setVincular(v => v === i.chave ? null : i.chave)}><Link2 size={13} aria-hidden />{i.idmercadoriavariacao ? 'Trocar vínculo / fator' : 'Vincular'}</button>}</div></td>
                 <td data-label="Nota (un.)" className="r"><div className="log-cel"><b>{dec(i.qtd_total)}</b>{i.qtd_bonificada > 0 && <small>{dec(i.qtd_faturada)} fat. + {dec(i.qtd_bonificada)} bonif.</small>}</div></td>
                 <td data-label="Recebido" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Recebido de ${nomeDe(i)}`} value={valor(i, 'recebido')} onChange={e => mudar(i, 'recebido', e.target.value)} disabled={fechada} /></td>
-                <td data-label="Avariado" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Avariado de ${nomeDe(i)}`} value={valor(i, 'avariado')} onChange={e => mudar(i, 'avariado', e.target.value)} disabled={fechada} /></td>
+                <td data-label="Avariado" className="r">{(() => {
+                  const av = i.avaria, travada = !!av && av.status !== 'aberta' && av.status !== 'aguardando_coleta'
+                  return <div className="log-cel"><input className="rec-in" inputMode="decimal" aria-label={`Avariado de ${nomeDe(i)}`} value={valor(i, 'avariado')} onChange={e => mudar(i, 'avariado', e.target.value)} disabled={fechada || travada}
+                    title={travada ? `Já está na devolução #${av!.devolucao_id} ao fornecedor. Para mudar, reabra a devolução no Controle de avaria.` : 'Ao salvar, a avaria entra (ou é atualizada) no Controle de avaria, na devolução do fornecedor.'} />
+                    {av && <a className="rec-av-link" href={`/avaria?id=${av.devolucao_id}`} data-exportar="nao">devolução #{av.devolucao_id}{travada ? ' (enviada)' : ''}</a>}</div>
+                })()}</td>
                 <td data-label="Físico na loja" className="r"><input className="rec-in" inputMode="decimal" aria-label={`Físico na loja de ${nomeDe(i)}`} value={valor(i, 'fisico')} onChange={e => mudar(i, 'fisico', e.target.value)} disabled={fechada} /></td>
                 <td data-label="Sistema na contagem" className="r"><div className="log-cel">{i.sistema_contagem !== null ? <>{dec(i.sistema_contagem)}<small>{i.contagem_apos_lancamento ? 'com esta nota' : 'sem esta nota'} · {i.contagem ? new Date(i.contagem.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : ''}</small></> : i.estoque_sistema === null ? '—' : <>{dec(i.estoque_sistema)}<small>agora{i.lancado ? ' · nota já lançada: conte com a mercadoria nova' : ' · conte sem a mercadoria nova'}</small></>}</div></td>
                 <td data-label="Fornecedor" className="r"><span className={i.dif_fornecedor ? 'bon-ruim' : ''}>{sinal(i.dif_fornecedor)}</span></td>

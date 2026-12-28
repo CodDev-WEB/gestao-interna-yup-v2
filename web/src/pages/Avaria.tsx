@@ -17,8 +17,8 @@ type Dev = Resumo & {
   resolucao: string | null; valor_resolvido: number | null; resolvido_em: string | null; observacao: string; criado_por: string | null; criado_em: string; atualizado_em: string
 }
 type Item = {
-  id: number; devolucao_id: number; data: string; idmercadoriavariacao: number | null; descricao: string; codigobarras: string | null; iddocumento_entrada: number | null; nota: string
-  data_entrada: string | null; quantidade: number; motivo: string; custo_unitario: number | null; lote: string; validade: string | null; observacao: string; origem: string
+  id: number; devolucao_id: number; data: string; idmercadoriavariacao: number | null; descricao: string; codigobarras: string | null; codigo_fornecedor: string; iddocumento_entrada: number | null; nota: string
+  recebimento_id: number | null; data_entrada: string | null; quantidade: number; motivo: string; custo_unitario: number | null; lote: string; validade: string | null; observacao: string; origem: string
   registrado_por: string | null; registrado_em: string; valor: number | null
 }
 type Grupo = { nome: string; itens: number; unidades: number; valor: number }
@@ -26,7 +26,7 @@ type Soma = { devolucoes: number; unidades: number; valor: number }
 type Lista = { rows: Dev[]; painel: { total: Soma; pendentes: Soma; resolvidas: Soma & { recuperado: number; perda: number }; aguardando_coleta: Soma; enviadas_sem_desfecho: Soma; mais_antiga_pendente_dias: number | null; por_fornecedor: Grupo[]; por_motivo: Grupo[]; por_produto: Grupo[] } }
 type Detalhe = { devolucao: Dev; itens: Item[]; historico: { id: number; acao: string; detalhe: string; por: string | null; em: string }[]; config: Config }
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; estoque_atual: number | string | null }
-type Entrada = { iddocumento: number; numero: string | null; datahora: string; idfornecedor: number | null; fornecedor: string | null; qtd: number | null; custo: number | null; lote: string; validade: string | null }
+type Entrada = { iddocumento: number; numero: string | null; datahora: string; idfornecedor: number | null; fornecedor: string | null; qtd: number | null; custo: number | null; lote: string; validade: string | null; codigo_fornecedor: string; recebimento_id: number | null }
 type Pendente = { ref: string; auditoria_id: number; conferencia: string; idmercadoriavariacao: number | null; descricao: string; quantidade: number; nota: string; fornecedor: string | null; contado_por: string | null; contado_em: string; observacao: string }
 
 const SIT: Record<Status, { rotulo: string; classe: string }> = {
@@ -131,13 +131,13 @@ function Painel({ p }: { p: Lista['painel'] }) {
 
 // ───────────────────────────── Registrar avaria ─────────────────────────────
 
-function Registrar({ config, fornecedores, pronto, devolucao }: { config: Config; fornecedores: { id: number; nome: string }[]; pronto: (msg: string, dev?: number) => void; devolucao?: { id: number; fornecedor: string; idfornecedor: number | null } }) {
+function RegistrarProduto({ config, fornecedores, pronto, devolucao }: { config: Config; fornecedores: { id: number; nome: string }[]; pronto: (msg: string, dev?: number) => void; devolucao?: { id: number; fornecedor: string; idfornecedor: number | null } }) {
   const [busca, setBusca] = useState(''), [termo, setTermo] = useState('')
   const [prod, setProd] = useState<Prod | null>(null)
   const [entrada, setEntrada] = useState<number | ''>('')
   const [forn, setForn] = useState<{ id: number | null; nome: string }>(devolucao ? { id: devolucao.idfornecedor, nome: devolucao.fornecedor } : { id: null, nome: '' })
   const [qtd, setQtd] = useState('1'), [motivo, setMotivo] = useState(config.motivos[0] ?? 'Avaria'), [dia, setDia] = useState(hoje())
-  const [custo, setCusto] = useState(''), [lote, setLote] = useState(''), [validade, setValidade] = useState(''), [nota, setNota] = useState(''), [obs, setObs] = useState('')
+  const [custo, setCusto] = useState(''), [lote, setLote] = useState(''), [validade, setValidade] = useState(''), [nota, setNota] = useState(''), [obs, setObs] = useState(''), [codForn, setCodForn] = useState('')
   const [salvando, setSalvando] = useState(false), [erro, setErro] = useState('')
   const qtdRef = useRef<HTMLInputElement>(null)
   const r = useApi<{ rows: Prod[] }>(termo.trim().length >= 2 ? `dash/produtos?busca=${encodeURIComponent(termo.trim())}&limit=8&offset=0` : null)
@@ -157,10 +157,10 @@ function Registrar({ config, fornecedores, pronto, devolucao }: { config: Config
   function escolher(p: Prod) { setProd(p); setEntrada(''); setNota(''); setCusto(''); setLote(''); setValidade(''); setTimeout(() => qtdRef.current?.select(), 50) }
   function usarEntrada(e: Entrada | undefined) {
     if (!e) { setEntrada(''); return }
-    setEntrada(e.iddocumento); setNota(e.numero ?? ''); setCusto(e.custo !== null ? String(e.custo).replace('.', ',') : ''); setLote(e.lote); setValidade(e.validade ?? '')
+    setEntrada(e.iddocumento); setNota(e.numero ?? ''); setCodForn(e.codigo_fornecedor ?? ''); setCusto(e.custo !== null ? String(e.custo).replace('.', ',') : ''); setLote(e.lote); setValidade(e.validade ?? '')
     if (!devolucao && e.fornecedor) setForn({ id: e.idfornecedor, nome: e.fornecedor })
   }
-  function limpar() { setProd(null); setBusca(''); setTermo(''); setQtd('1'); setObs(''); setEntrada(''); setNota(''); setCusto(''); setLote(''); setValidade(''); if (!devolucao) setForn({ id: null, nome: '' }) }
+  function limpar() { setCodForn(''); setProd(null); setBusca(''); setTermo(''); setQtd('1'); setObs(''); setEntrada(''); setNota(''); setCusto(''); setLote(''); setValidade(''); if (!devolucao) setForn({ id: null, nome: '' }) }
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault(); setErro('')
@@ -170,12 +170,12 @@ function Registrar({ config, fornecedores, pronto, devolucao }: { config: Config
     const e1 = ent.data?.entradas.find(x => x.iddocumento === entrada)
     setSalvando(true)
     try {
-      const res = await api<{ devolucao_id: number }>('dash/av/item', { method: 'POST', body: JSON.stringify({
+      const res = await api<{ devolucao_id: number; recebimento_id?: number; total?: number; somado_a?: number | null }>('dash/av/item', { method: 'POST', body: JSON.stringify({
         devolucao_id: devolucao?.id, fornecedor: forn.nome.trim(), idfornecedor: forn.id, data: dia, idmercadoriavariacao: prod.idmercadoriavariacao, descricao: prod.descricao,
-        codigobarras: prod.codigobarras, iddocumento_entrada: e1?.iddocumento ?? null, nota, data_entrada: e1?.datahora ?? null, quantidade: q, motivo,
+        codigobarras: prod.codigobarras, codigo_fornecedor: codForn, iddocumento_entrada: e1?.iddocumento ?? null, nota, data_entrada: e1?.datahora ?? null, quantidade: q, motivo,
         custo_unitario: custo.trim() ? lerNum(custo) : null, lote, validade: validade || null, observacao: obs,
       }) })
-      pronto(`${prod.descricao}: ${dec(q)} un. (${motivo}) registrado na devolução #${res.devolucao_id} de ${forn.nome}.`, res.devolucao_id)
+      pronto(`${prod.descricao}: ${dec(q)} un. (${motivo}) registrado na devolução #${res.devolucao_id}${res.somado_a ? `, somado às ${dec(res.somado_a)} un. já registradas (total ${dec(res.total)})` : ''}.${res.recebimento_id ? ` A avaria também foi lançada na conferência de recebimento #${res.recebimento_id}.` : ''}`, res.devolucao_id)
       bipe(true); limpar()
     } catch (x) { setErro(erroTxt(x)); bipe(false) } finally { setSalvando(false) }
   }
@@ -201,9 +201,11 @@ function Registrar({ config, fornecedores, pronto, devolucao }: { config: Config
             <label htmlFor="av-nota">Nota de entrada</label>
             <select id="av-nota" className="select" value={entrada} onChange={e => usarEntrada(entradas.find(x => x.iddocumento === Number(e.target.value)))}>
               <option value="">{ent.loading ? 'Carregando entradas…' : entradas.length ? 'Sem nota (digitar abaixo)' : 'Nenhuma entrada no ERP'}</option>
-              {entradas.map(x => <option key={x.iddocumento} value={x.iddocumento}>NF {x.numero ?? '—'} · {data(x.datahora)} · {x.fornecedor ?? 'fornecedor —'} · {dec(x.qtd)} un.{x.custo !== null ? ` · ${brl(x.custo)}/un.` : ''}</option>)}
+              {entradas.map(x => <option key={x.iddocumento} value={x.iddocumento}>NF {x.numero ?? '—'}{x.recebimento_id ? ' (na conferência de recebimento)' : ''} · {data(x.datahora)} · {x.fornecedor ?? 'fornecedor —'} · {dec(x.qtd)} un.{x.custo !== null ? ` · ${brl(x.custo)}/un.` : ''}</option>)}
             </select>
           </div>
+          {(() => { const e1 = entradas.find(x => x.iddocumento === entrada); return e1?.recebimento_id ? <div className="notice info av-largo av-aviso"><span>Esta nota está na <a href={`/recebimento?id=${e1.recebimento_id}`}>conferência de recebimento #{e1.recebimento_id}</a>: a avaria entra lá também, no campo Avariado.</span></div> : null })()}
+          <div className="av-campo"><label htmlFor="av-cod">Cód. interno (na NF)</label><input id="av-cod" className="input" value={codForn} onChange={e => setCodForn(e.target.value)} maxLength={60} placeholder="código do fornecedor" /></div>
           {!entrada && <div className="av-campo"><label htmlFor="av-nf">Nº da NF</label><input id="av-nf" className="input" value={nota} onChange={e => setNota(e.target.value)} maxLength={60} /></div>}
           <div className="av-campo av-largo">
             <label htmlFor="av-forn">Fornecedor</label>
@@ -229,6 +231,100 @@ function Registrar({ config, fornecedores, pronto, devolucao }: { config: Config
   )
 }
 
+type ItemNota = { chave: string; idmercadoriavariacao: number | null; descricao: string; codigo_fornecedor: string; codigobarras: string | null; qtd_nota: number | null; avariado: number | null; motivo: string | null; custo: number | null; nota?: string; devolucao: { id: number; status: Status; editavel: boolean } | null }
+type NotasOp = { recebimento: { auditoria_id: number; numero: string | null; fornecedor: string | null; emissao: string | null; fechada: boolean }[]; erp: { iddocumento: number; numero: string | null; fornecedor: string | null; datahora: string }[] }
+type NotaItens = { tipo: 'recebimento' | 'erp'; titulo?: string; fechada?: boolean; numero?: string | null; fornecedor?: string | null; notas?: { numero: string; fornecedor: string | null; emissao: string | null; lancada: boolean }[]; itens: ItemNota[] }
+
+function Registrar(p: { config: Config; fornecedores: { id: number; nome: string }[]; pronto: (msg: string, dev?: number) => void; devolucao?: { id: number; fornecedor: string; idfornecedor: number | null } }) {
+  const [modo, setModo] = useParam('modo', p.devolucao ? 'produto' : 'nota')
+  return <>
+    {!p.devolucao && <div className="av-modo"><Tabs label="Como registrar" value={modo as 'nota' | 'produto'} onChange={setModo} options={[{ id: 'nota', label: 'Pela nota fiscal' }, { id: 'produto', label: 'Por produto (bipar ou procurar)' }]} /></div>}
+    {modo === 'nota' && !p.devolucao ? <RegistrarNota config={p.config} pronto={p.pronto} /> : <RegistrarProduto {...p} />}
+  </>
+}
+
+/** Avaria pela nota fiscal: escolhe a nota, digita a quantidade avariada de cada produto. A mesma avaria da conferência de recebimento. */
+function RegistrarNota({ config, pronto }: { config: Config; pronto: (msg: string, dev?: number) => void }) {
+  const ops = useApi<NotasOp>('dash/av-notas')
+  const [sel, setSel] = useState('')
+  const [filtro, setFiltro] = useState('')
+  const url = sel.startsWith('r') ? `dash/av-nota-itens?auditoria=${sel.slice(1)}` : sel.startsWith('e') ? `dash/av-nota-itens?doc=${sel.slice(1)}` : null
+  const n = useApi<NotaItens>(url)
+  const [qtds, setQtds] = useState<Record<string, string>>({}), [motivos, setMotivos] = useState<Record<string, string>>({})
+  const [motivo, setMotivo] = useState(config.motivos[0] ?? 'Avaria'), [salvando, setSalvando] = useState(false), [erro, setErro] = useState('')
+  useEffect(() => { setQtds({}); setMotivos({}); setErro('') }, [sel])
+  const itens = n.data?.itens ?? []
+  const valorDe = (i: ItemNota) => qtds[i.chave] ?? (i.avariado !== null ? String(i.avariado).replace('.', ',') : '')
+  const mudados = itens.filter(i => (qtds[i.chave] !== undefined && (lerNum(qtds[i.chave] || '0') || 0) !== (i.avariado ?? 0)) || (motivos[i.chave] !== undefined && motivos[i.chave] !== i.motivo && (i.avariado || lerNum(qtds[i.chave] || '0'))))
+  const visiveis = itens.filter(i => !filtro.trim() || `${i.descricao} ${i.codigo_fornecedor} ${i.codigobarras ?? ''} ${i.idmercadoriavariacao ?? ''}`.toLowerCase().includes(filtro.trim().toLowerCase()))
+  // Leitor USB: bipou um produto da nota, vai para a quantidade dele.
+  useLeitorUsb(c => {
+    const semZ = c.replace(/^0+/, '')
+    const i = itens.find(x => [x.codigobarras, x.codigo_fornecedor, String(x.idmercadoriavariacao ?? '')].some(k => k && k.replace(/^0+/, '') === semZ))
+    if (!i) { bipe(false); return }
+    bipe(true); setFiltro(''); setTimeout(() => { const el = document.getElementById(`avn-${i.chave}`) as HTMLInputElement | null; el?.focus(); el?.select() }, 30)
+  }, !!itens.length)
+
+  async function salvar() {
+    setErro(''); setSalvando(true)
+    try {
+      const corpo = { ...(sel.startsWith('r') ? { auditoria_id: Number(sel.slice(1)) } : { iddocumento: Number(sel.slice(1)) }), motivo,
+        itens: mudados.map(i => ({ chave: i.chave, quantidade: (qtds[i.chave] ?? String(i.avariado ?? '')).replace(',', '.'), motivo: motivos[i.chave] ?? i.motivo ?? motivo })) }
+      const r = await api<{ incluidas: number; alteradas: number; retiradas: number; devolucoes: number[] }>('dash/av/nota', { method: 'POST', body: JSON.stringify(corpo) })
+      const partes = [r.incluidas && `${r.incluidas} incluída(s)`, r.alteradas && `${r.alteradas} alterada(s)`, r.retiradas && `${r.retiradas} retirada(s)`].filter(Boolean)
+      pronto(`Avarias da nota salvas: ${partes.join(', ') || 'nada mudou'}${r.devolucoes.length ? ` (devolução ${r.devolucoes.map(x => `#${x}`).join(', ')})` : ''}.${sel.startsWith('r') ? ` Lançadas também na conferência de recebimento #${sel.slice(1)}.` : ''}`, r.devolucoes[0])
+      n.reload(); setQtds({}); setMotivos({})
+    } catch (x) { setErro(erroTxt(x)) } finally { setSalvando(false) }
+  }
+
+  const o = ops.data
+  return (
+    <section className="panel av-sec">
+      <h2>Registrar avaria pela nota fiscal</h2>
+      <p>Escolha a nota que chegou com avaria e digite quantas unidades de cada produto vieram avariadas. Se a nota está numa conferência de recebimento, é a mesma avaria de lá: o campo Avariado da conferência é preenchido junto (e o que já foi anotado lá aparece aqui).</p>
+      <div className="av-form">
+        <div className="av-campo av-largo">
+          <label htmlFor="avn-nota">Nota fiscal</label>
+          <select id="avn-nota" className="select" value={sel} onChange={e => setSel(e.target.value)}>
+            <option value="">{ops.loading ? 'Carregando notas…' : 'Escolha a nota'}</option>
+            {o && o.recebimento.length > 0 && <optgroup label="Na conferência de recebimento (XML)">{o.recebimento.map(x => <option key={`r${x.auditoria_id}-${x.numero}`} value={`r${x.auditoria_id}`}>NF {x.numero ?? '—'} · {x.fornecedor ?? '—'}{x.emissao ? ` · ${data(x.emissao)}` : ''}{x.fechada ? ' · conferência fechada' : ''}</option>)}</optgroup>}
+            {o && o.erp.length > 0 && <optgroup label="Entradas no ERP (últimos 60 dias)">{o.erp.map(x => <option key={`e${x.iddocumento}`} value={`e${x.iddocumento}`}>NF {x.numero ?? '—'} · {x.fornecedor ?? '—'} · {data(x.datahora)}</option>)}</optgroup>}
+          </select>
+        </div>
+        <div className="av-campo"><label htmlFor="avn-motivo">Motivo (padrão)</label><select id="avn-motivo" className="select" value={motivo} onChange={e => setMotivo(e.target.value)}>{config.motivos.map(m => <option key={m}>{m}</option>)}</select></div>
+        {itens.length > 6 && <div className="av-campo"><label htmlFor="avn-filtro">Procurar na nota</label><input id="avn-filtro" className="input" value={filtro} onChange={e => setFiltro(e.target.value)} placeholder="nome ou código" /></div>}
+      </div>
+      {n.error && <ErrorState message={n.error} onRetry={n.reload} />}
+      {url && n.loading && !n.data && <Loading rows={4} />}
+      {n.data && <>
+        {n.data.fechada && <div className="notice av-aviso"><AlertTriangle size={18} aria-hidden /><div>A conferência de recebimento desta nota está fechada. Reabra-a na Conferência de recebimento para mudar as avarias.</div></div>}
+        <p className="muted av-nota-info">{n.data.tipo === 'recebimento' ? `${n.data.titulo} · ${n.data.notas?.map(x => `NF ${x.numero}${x.lancada ? '' : ' (não lançada no ERP)'}`).join(', ')}` : `NF ${n.data.numero ?? '—'} · ${n.data.fornecedor ?? '—'}`} · {itens.length} produto(s). Bipe um produto para ir direto à quantidade dele.</p>
+        <div className="table-wrap cards-sm"><table>
+          <caption className="sr-only">Produtos da nota</caption>
+          <thead><tr><th>Cód. interno</th><th>Produto</th><th className="r">Na nota</th><th className="r">Avariado</th><th>Motivo</th><th>Devolução</th></tr></thead>
+          <tbody>{visiveis.map(i => {
+            const trav = !!n.data!.fechada || (!!i.devolucao && !i.devolucao.editavel)
+            const mud = mudados.includes(i)
+            return <tr key={i.chave} className={mud ? 'av-mudou' : ''}>
+              <td data-label="Cód. interno" className="av-nw">{i.codigo_fornecedor || '—'}<small>loja {i.idmercadoriavariacao ?? 'sem cadastro'}</small></td>
+              <td data-label="Produto" className="wrap"><b>{i.descricao}</b>{i.codigobarras && <small>EAN {i.codigobarras}</small>}</td>
+              <td data-label="Na nota" className="r">{dec(i.qtd_nota)}</td>
+              <td data-label="Avariado" className="r"><input id={`avn-${i.chave}`} className="rec-in" inputMode="decimal" value={valorDe(i)} disabled={trav} placeholder="0" aria-label={`Avariado de ${i.descricao}`}
+                onChange={e => setQtds(q => ({ ...q, [i.chave]: e.target.value.replace(/[^\d,.]/g, '') }))}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); const k = visiveis.indexOf(i); (document.getElementById(`avn-${visiveis[k + 1]?.chave}`) as HTMLInputElement | null)?.focus() } }} /></td>
+              <td data-label="Motivo"><select className="select av-sel-mini" value={motivos[i.chave] ?? i.motivo ?? motivo} disabled={trav} onChange={e => setMotivos(m => ({ ...m, [i.chave]: e.target.value }))}>{config.motivos.map(m => <option key={m}>{m}</option>)}</select></td>
+              <td data-label="Devolução">{i.devolucao ? <a href={`/avaria?id=${i.devolucao.id}`}>#{i.devolucao.id}<small>{SIT[i.devolucao.status].rotulo}</small></a> : '—'}</td>
+            </tr>
+          })}</tbody>
+        </table></div>
+        {erro && <div className="notice error" role="alert">{erro}</div>}
+        <div className="av-acoes"><span className="muted">{mudados.length ? `${mudados.length} produto(s) alterado(s)` : 'Digite a quantidade avariada nos produtos que chegaram com problema.'}</span>
+          <button type="button" className="btn" onClick={salvar} disabled={!mudados.length || salvando}><CheckCircle2 size={16} aria-hidden />{salvando ? 'Salvando…' : 'Salvar avarias da nota'}</button></div>
+      </>}
+    </section>
+  )
+}
+
 // ───────────────────────────── Avarias da conferência de recebimento ─────────────────────────────
 
 function DoRecebimento({ pendentes, motivos, pronto }: { pendentes: Pendente[]; motivos: string[]; pronto: (msg: string, ok: boolean) => void }) {
@@ -244,7 +340,7 @@ function DoRecebimento({ pendentes, motivos, pronto }: { pendentes: Pendente[]; 
     <div className="notice info av-rec">
       <AlertTriangle size={18} aria-hidden />
       <div className="av-rec-corpo">
-        <b>{pendentes.length} avaria(s) anotada(s) na Conferência de recebimento ainda não estão aqui</b> ({dec(pendentes.reduce((a, p) => a + p.quantidade, 0))} unidades).
+        <b>{pendentes.length} avaria(s) anotada(s) na Conferência de recebimento antes da ligação automática ainda não estão aqui</b> ({dec(pendentes.reduce((a, p) => a + p.quantidade, 0))} unidades).
         {' '}<button type="button" className="link" onClick={() => setAberto(v => !v)} aria-expanded={aberto}>{aberto ? 'Fechar' : 'Ver e incluir'}</button>
         {aberto && <>
           <ul className="av-rec-lista">{pendentes.map(p => (
@@ -379,8 +475,8 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
               <tr key={i.id}>
                 <td data-label="Data" className="av-nw">{data(i.data)}<small title={`registrado em ${dataHora(i.registrado_em)}`}>{(i.registrado_por ?? '—').split('@')[0]}</small></td>
                 <td data-label="NF" className="av-nw">{i.nota || '—'}{i.data_entrada && <small>{data(i.data_entrada)}</small>}</td>
-                <td data-label="Cód. interno">{i.idmercadoriavariacao ?? '—'}</td>
-                <td data-label="Produto" className="wrap"><b>{i.descricao}</b><small>{[i.codigobarras && `EAN ${i.codigobarras}`, i.lote && `lote ${i.lote}`, i.validade && `val. ${data(i.validade)}`, i.origem === 'recebimento' && 'da conferência de recebimento', i.observacao && `"${i.observacao}"`].filter(Boolean).join(' · ')}</small></td>
+                <td data-label="Cód. interno">{i.codigo_fornecedor || '—'}<small>loja {i.idmercadoriavariacao ?? '—'}</small></td>
+                <td data-label="Produto" className="wrap"><b>{i.descricao}</b>{i.recebimento_id && <a className="av-rec-tag" href={`/recebimento?id=${i.recebimento_id}`}>conferência de recebimento #{i.recebimento_id}</a>}<small>{[i.codigobarras && `EAN ${i.codigobarras}`, i.lote && `lote ${i.lote}`, i.validade && `val. ${data(i.validade)}`, i.observacao && `"${i.observacao}"`].filter(Boolean).join(' · ')}</small></td>
                 <td data-label="Qtd." className="r"><b>{dec(i.quantidade)}</b></td>
                 <td data-label="Motivo">{i.motivo}</td>
                 <td data-label="Custo un." className="r money">{i.custo_unitario === null ? '—' : brl(i.custo_unitario)}</td>

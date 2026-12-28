@@ -24,7 +24,7 @@ import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 import { SimplesErro, simplesNacional } from './simples'
-import { AvErro, avConfig, avDetalhe, avDoRecebimento, avEntradas, avLista } from './avaria'
+import { AvErro, avConfig, avDetalhe, avDoRecebimento, avEntradas, avLista, avNotaItens, avNotas } from './avaria'
 import { CfErro, cfBipe, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
 
 export class DashError extends Error {}
@@ -575,8 +575,10 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     }
 
     // Conferência física: só lê o espelho do ERP; grava apenas nas tabelas cf_* (ações em index.ts).
-    case 'av-lista': case 'av-devolucao': case 'av-entradas': case 'av-recebimento': case 'av-opcoes': {
+    case 'av-lista': case 'av-devolucao': case 'av-entradas': case 'av-recebimento': case 'av-opcoes': case 'av-notas': case 'av-nota-itens': {
       try {
+        if (path === 'av-notas') return await avNotas(db, hojeBelem())
+        if (path === 'av-nota-itens') return await avNotaItens(db, q)
         if (path === 'av-lista') return await avLista(db, q)
         if (path === 'av-recebimento') return await avDoRecebimento(db)
         if (path === 'av-opcoes') {

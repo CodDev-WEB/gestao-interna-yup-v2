@@ -28,10 +28,10 @@ import { acaoMovel } from './gondolas'
 import { definirPin, FaltaErro, rotaFaltas } from './faltas'
 import { acaoVetAdmin, rotaVet, VetErro } from './veterinario'
 import { cfAcao, CfErro } from './conferenciaFisica'
-import { avAcao, AvErro } from './avaria'
+import { avAcao, AvErro, salvarContagemComAvaria } from './avaria'
 import { excluirNota, salvarNota } from './controleNotas'
 import { excluirPedido, salvarPedido, situacaoPedido } from './pedidosSalvos'
-import { excluirRecebimento, novoRecebimento, salvarConfigRecebimento, salvarContagemRecebimento, statusRecebimento, vincularItem } from './recebimento'
+import { excluirRecebimento, novoRecebimento, salvarConfigRecebimento, statusRecebimento, vincularItem } from './recebimento'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
@@ -269,13 +269,13 @@ export default {
         try {
           const b = await body(req)
           return json(acao === 'novo' ? await novoRecebimento(db, b, quem)
-            : acao === 'contagem' ? await salvarContagemRecebimento(db, b, quem)
+            : acao === 'contagem' ? await salvarContagemComAvaria(db, b, quem)
             : acao === 'vincular' ? await vincularItem(db, b, quem)
             : acao === 'config' ? await salvarConfigRecebimento(db, b, quem)
             : acao === 'status' ? await statusRecebimento(db, b, quem)
             : acao === 'excluir' ? await excluirRecebimento(db, b)
             : (() => { throw new DashError('Ação desconhecida.') })())
-        } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+        } catch (e) { if (e instanceof AvErro) throw new BadRequest(e.message); if (e instanceof DashError) throw new BadRequest(e.message); throw e }
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/dash/av/')) {
         try { return json(await avAcao(new Supabase(env), url.pathname.slice('/api/dash/av/'.length), await body(req), auth.who ? String(auth.who) : null)) }

@@ -1,11 +1,12 @@
 // Formulário de devolução de mercadoria ao fornecedor (PDF), no padrão dos relatórios do sistema.
+// "Cód. interno" = código do produto na nota do fornecedor (cProd do XML); o código da loja vai embaixo do nome.
 // Mesmas colunas do formulário em papel: Data, Fornecedor, NF, Cód. interno, Produto, Quantidade, Motivo, Estoquista, Motorista.
 // Os dados da empresa vêm da configuração do módulo (tela "Dados do formulário"), não do código.
 
 import { COR, MARGEM, carimbo, limpo, logoDataUrl, nomeArquivo } from './exportar'
 
 export type EmpresaForm = { empresa: string; fantasia: string; cnpj: string; endereco: string; email: string; telefone: string }
-export type ItemForm = { data: string; nota: string; idmercadoriavariacao: number | null; codigobarras: string | null; descricao: string; quantidade: number; motivo: string; lote: string; validade: string | null; custo_unitario: number | null; registrado_por: string | null }
+export type ItemForm = { data: string; nota: string; idmercadoriavariacao: number | null; codigobarras: string | null; codigo_fornecedor?: string; descricao: string; quantidade: number; motivo: string; lote: string; validade: string | null; custo_unitario: number | null; registrado_por: string | null }
 export type DevolucaoForm = { id: number; fornecedor: string; estoquista: string; motorista: string; nf_devolucao: string; coletado_em: string | null; observacao: string }
 
 const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
@@ -53,7 +54,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; devol
   const itens = [...o.itens].sort((a, b) => a.data.localeCompare(b.data) || a.descricao.localeCompare(b.descricao, 'pt-BR'))
   const cols = ['Data', 'Fornecedor', 'NF', 'Cód. interno', 'Produto', 'Quantidade', 'Motivo da devolução', ...(o.comValores ? ['Custo un.', 'Total'] : []), 'Estoquista', 'Motorista']
   const corpo = itens.map(i => [
-    data(i.data), limpo(d.fornecedor), limpo(i.nota || '—'), i.idmercadoriavariacao ? String(i.idmercadoriavariacao) : '—',
+    data(i.data), limpo(d.fornecedor), limpo(i.nota || '—'), limpo(i.codigo_fornecedor || (i.idmercadoriavariacao ? String(i.idmercadoriavariacao) : '—')),
     '',
     num(i.quantidade), limpo(i.motivo.toUpperCase()),
     ...(o.comValores ? [i.custo_unitario === null ? '—' : brl(i.custo_unitario), i.custo_unitario === null ? '—' : brl(i.custo_unitario * i.quantidade)] : []),
@@ -70,7 +71,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; devol
   const iProd = cols.indexOf('Produto')
   const topoPaginas = 64, rodape = 46
   const linhasProduto = (it: ItemForm, larg: number) => {
-    const det = [it.codigobarras ? `EAN ${it.codigobarras}` : '', it.lote ? `Lote ${it.lote}` : '', it.validade ? `Val. ${data(it.validade)}` : ''].filter(Boolean).join(' · ')
+    const det = [it.codigo_fornecedor && it.idmercadoriavariacao ? `Cód. loja ${it.idmercadoriavariacao}` : '', it.codigobarras ? `EAN ${it.codigobarras}` : '', it.lote ? `Lote ${it.lote}` : '', it.validade ? `Val. ${data(it.validade)}` : ''].filter(Boolean).join(' · ')
     fonte('bold', 8, COR.tinta); const ls = pdf.splitTextToSize(limpo(it.descricao), larg) as string[]
     fonte('normal', 7, COR.cinza); const l2 = det ? (pdf.splitTextToSize(limpo(det), larg) as string[]) : []
     return { ls, l2 }

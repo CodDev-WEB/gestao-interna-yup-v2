@@ -2784,3 +2784,10 @@ th button.cf-th { white-space: nowrap; }
 .av-barra { display: block; height: 8px; border-radius: 4px; background: var(--turquoise); }
 @media (max-width: 900px) { .av-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .av-painel { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .av-form { grid-template-columns: 1fr; } .av-largo { grid-column: auto; } .av-barra-cel { display: none; } }
+.rec-av-link { font-size: 11.5px; color: var(--turquoise-ink); white-space: nowrap; }
+.av-modo { margin-bottom: 12px; }
+.av-aviso { margin: 0; }
+.av-nota-info { margin: 14px 0 8px; font-size: 13px; }
+.av-sel-mini { height: 34px; font-size: 13px; padding: 0 8px; }
+tr.av-mudou td { background: var(--gold-soft); }
+.av-rec-tag { display: inline-block; margin-left: 8px; font-size: 11.5px; color: var(--turquoise-ink); white-space: nowrap; }

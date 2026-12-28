@@ -1,19 +1,24 @@
 // Controle de avaria (Estoque → Controle de avaria).
 // Produtos avariados/vencidos que voltam ao fornecedor: registro, formulário de devolução, coleta e desfecho.
-// Só LÊ o espelho do ERP (erp_*, vw_compra_item) e a conferência de recebimento (rec_*); grava apenas nas tabelas av_*.
+// A avaria anotada na Conferência de recebimento e a registrada aqui são UM registro só (av_item.origem_ref =
+// "<conferência>:<item>"): o que se lança numa tela aparece na outra, sem digitar duas vezes.
+// Só LÊ o espelho do ERP (erp_*, vw_compra_item); grava nas tabelas av_* e no campo "avariado" da contagem do
+// recebimento (rec_contagem). Não grava nada no ERP.
 
 import { SupabaseError, type Supabase } from './supabase/client'
+import { detalheRecebimento, salvarContagemRecebimento } from './recebimento'
+import { cfOpcoes } from './conferenciaFisica'
 
 export class AvErro extends Error {}
 
-const FALTA = 'O controle de avaria ainda não foi instalado no banco. Rode no SQL Editor do Supabase o arquivo 20270101000000_avaria.sql.'
+export const AV_FALTA = 'O controle de avaria ainda não foi instalado no banco. Rode no SQL Editor do Supabase o arquivo 20270101000000_avaria.sql.'
 const STATUS = ['aberta', 'aguardando_coleta', 'enviada', 'resolvida', 'cancelada'] as const
 const RESOLUCOES = ['credito', 'troca', 'abatimento', 'reembolso', 'recusada', 'parcial'] as const
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
 function traduz(e: unknown): never {
   if (e instanceof SupabaseError) {
-    if (/av_|PGRST20[25]|42P01/.test(e.message) && /does not exist|Could not find|PGRST20[25]|42P01/.test(e.message)) throw new AvErro(FALTA)
+    if (/av_|PGRST20[0-5]|42P01|42703/.test(e.message) && /does not exist|Could not find|PGRST20[0-5]|42P01|42703/.test(e.message)) throw new AvErro(AV_FALTA)
     if (e.status === 400 || e.status === 409) throw new AvErro(e.message.replace(/^Supabase \d+: /, ''))
   }
   throw e
@@ -21,29 +26,35 @@ function traduz(e: unknown): never {
 const db_ = <T>(p: Promise<T>) => p.catch(traduz)
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v))
 const idOk = (v: unknown) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null }
-const txt = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const txt = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : typeof v === 'number' ? String(v).slice(0, max) : '')
 const r2 = (n: number) => Math.round(n * 100) / 100
+const r3 = (n: number) => Math.round(n * 1000) / 1000
+const qtdOuNull = (v: unknown) => { if (v === undefined || v === null || v === '') return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n > 0 ? r3(n) : null }
+/** Número da NF sem zeros à esquerda (o XML e o ERP às vezes diferem). */
+const nNota = (s: unknown) => { const t = String(s ?? '').trim(); return /^\d+$/.test(t) ? String(Number(t)) : t }
+const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
 
 type Dev = {
-  id: number; idfornecedor: number | null; fornecedor: string; status: typeof STATUS[number]; estoquista: string; motorista: string; coletado_em: string | null
+  id: number; idfornecedor: number | null; fornecedor: string; cnpj_fornecedor: string; status: typeof STATUS[number]; estoquista: string; motorista: string; coletado_em: string | null
   nf_devolucao: string; resolucao: string | null; valor_resolvido: number | null; resolvido_em: string | null; observacao: string; criado_por: string | null; criado_em: string; atualizado_em: string
 }
 type It = {
-  id: number; devolucao_id: number; data: string; idmercadoriavariacao: number | null; descricao: string; codigobarras: string | null; iddocumento_entrada: number | null
+  id: number; devolucao_id: number; data: string; idmercadoriavariacao: number | null; descricao: string; codigobarras: string | null; codigo_fornecedor: string; iddocumento_entrada: number | null
   nota: string; data_entrada: string | null; quantidade: number; motivo: string; custo_unitario: number | null; lote: string; validade: string | null; observacao: string
   origem: string; origem_ref: string | null; registrado_por: string | null; registrado_em: string
 }
-const normItem = (r: Record<string, unknown>) => ({ ...r, id: Number(r.id), devolucao_id: Number(r.devolucao_id), quantidade: Number(r.quantidade), custo_unitario: num(r.custo_unitario), idmercadoriavariacao: num(r.idmercadoriavariacao), iddocumento_entrada: num(r.iddocumento_entrada) }) as It
-const normDev = (r: Record<string, unknown>) => ({ ...r, id: Number(r.id), idfornecedor: num(r.idfornecedor), valor_resolvido: num(r.valor_resolvido) }) as Dev
+const normItem = (r: Record<string, unknown>) => ({ ...r, id: Number(r.id), devolucao_id: Number(r.devolucao_id), quantidade: Number(r.quantidade), custo_unitario: num(r.custo_unitario), idmercadoriavariacao: num(r.idmercadoriavariacao), iddocumento_entrada: num(r.iddocumento_entrada), codigo_fornecedor: String(r.codigo_fornecedor ?? '') }) as It
+const normDev = (r: Record<string, unknown>) => ({ ...r, id: Number(r.id), idfornecedor: num(r.idfornecedor), valor_resolvido: num(r.valor_resolvido), cnpj_fornecedor: String(r.cnpj_fornecedor ?? '') }) as Dev
 const valorItem = (i: It) => (i.custo_unitario === null ? null : r2(i.quantidade * i.custo_unitario))
+const podeEditar = (d: Dev) => d.status === 'aberta' || d.status === 'aguardando_coleta'
+const editavel = (d: Dev) => { if (!podeEditar(d)) throw new AvErro(`A devolução #${d.id} já foi ${d.status === 'cancelada' ? 'cancelada' : 'enviada ao fornecedor'}: os produtos dela não podem mais ser alterados. Reabra a devolução no Controle de avaria se precisar corrigir.`) }
 
 function resumo(itens: It[]) {
-  const semCusto = itens.filter(i => i.custo_unitario === null).length
   return {
     itens: itens.length,
-    unidades: itens.reduce((a, i) => a + i.quantidade, 0),
+    unidades: r3(itens.reduce((a, i) => a + i.quantidade, 0)),
     valor: r2(itens.reduce((a, i) => a + (valorItem(i) ?? 0), 0)),
-    sem_custo: semCusto,
+    sem_custo: itens.filter(i => i.custo_unitario === null).length,
     primeira: itens.reduce<string | null>((a, i) => (!a || i.data < a ? i.data : a), null),
   }
 }
@@ -52,6 +63,24 @@ async function nomesPessoas(db: Supabase, ids: number[]) {
   if (!ids.length) return new Map<number, string>()
   const ps = await db.select<{ _idpessoa: number; nome: string | null; sobrenome: string | null }>('erp_pessoa', `select=_idpessoa,nome,sobrenome&_idpessoa=in.(${ids.join(',')})`)
   return new Map(ps.map(p => [Number(p._idpessoa), [p.nome, p.sobrenome].filter(Boolean).join(' ').trim() || `Fornecedor ${p._idpessoa}`]))
+}
+/** Fornecedor (já unificado) de um documento do ERP. */
+async function fornecedorDoDoc(db: Supabase, iddoc: number | null) {
+  if (!iddoc) return null
+  const [d] = await db.select<{ idpessoa: number | null }>('erp_documento', `select=idpessoa&_iddocumento=eq.${iddoc}`)
+  const p = Number(d?.idpessoa); if (!p) return null
+  const [u] = await db.select<{ idprincipal: number }>('fornecedor_unificado', `select=idprincipal&idpessoa=eq.${p}`).catch(() => [])
+  return u ? Number(u.idprincipal) : p
+}
+/** Código do produto no cadastro do fornecedor (o "cód. interno" da nota dele), pelo cadastro de fornecedores do ERP. */
+async function codigosFornecedor(db: Supabase, idvar: number) {
+  const rows = await db.select<{ _idpessoa: number; codigoexterno: string | null }>('erp_mercadoria_fornecedor', `select=_idpessoa,codigoexterno&_idmercadoriavariacao=eq.${idvar}&sync_deleted_at=is.null`).catch(() => [])
+  const com = rows.filter(r => r.codigoexterno?.trim())
+  if (!com.length) return { de: (_: number | null) => '' }
+  const un = await db.select<{ idpessoa: number; idprincipal: number }>('fornecedor_unificado', `select=idpessoa,idprincipal&idpessoa=in.(${com.map(r => Number(r._idpessoa)).join(',')})`).catch(() => [])
+  const principal = new Map(un.map(u => [Number(u.idpessoa), Number(u.idprincipal)]))
+  const porForn = new Map(com.map(r => [principal.get(Number(r._idpessoa)) ?? Number(r._idpessoa), r.codigoexterno!.trim()]))
+  return { de: (idf: number | null) => (idf && porForn.get(idf)) || (porForn.size === 1 ? [...porForn.values()][0] : '') }
 }
 
 export async function avConfig(db: Supabase) {
@@ -67,32 +96,33 @@ export async function avLista(db: Supabase, q: URLSearchParams) {
   if (de && ISO.test(de)) filtro += `&criado_em=gte.${de}`
   if (ate && ISO.test(ate)) filtro += `&criado_em=lt.${new Date(Date.parse(ate) + 86400_000).toISOString().slice(0, 10)}`
   const devs = (await db_(db.select<Record<string, unknown>>('av_devolucao', `select=*${filtro}&order=id.desc&limit=500`))).map(normDev)
-  const itens = devs.length ? (await db_(db.selectAll<Record<string, unknown>>('av_item', `select=*&devolucao_id=in.(${devs.map(d => d.id).join(',')})`))).map(normItem) : []
+  // O painel considera todas as devoluções (não só o filtro da lista).
+  const todas = filtro ? (await db_(db.select<Record<string, unknown>>('av_devolucao', 'select=*&order=id.desc&limit=2000'))).map(normDev) : devs
+  const itens = todas.length ? (await db_(db.selectAll<Record<string, unknown>>('av_item', `select=*&devolucao_id=in.(${todas.map(d => d.id).join(',')})`))).map(normItem) : []
   const porDev = new Map<number, It[]>()
   for (const i of itens) porDev.set(i.devolucao_id, [...(porDev.get(i.devolucao_id) ?? []), i])
-  const rows = devs.map(d => ({ ...d, ...resumo(porDev.get(d.id) ?? []) }))
-
-  // Painel: valor por situação, por fornecedor e por motivo; produtos que mais voltam.
-  const ativos = rows.filter(r => r.status !== 'cancelada')
-  const soma = (rs: typeof rows) => ({ devolucoes: rs.length, unidades: rs.reduce((a, r) => a + r.unidades, 0), valor: r2(rs.reduce((a, r) => a + r.valor, 0)) })
+  const comResumo = (d: Dev) => ({ ...d, ...resumo(porDev.get(d.id) ?? []) })
+  const rows = devs.map(comResumo)
+  const ativos = todas.map(comResumo).filter(r => r.status !== 'cancelada')
+  const soma = (rs: typeof rows) => ({ devolucoes: rs.length, unidades: r3(rs.reduce((a, r) => a + r.unidades, 0)), valor: r2(rs.reduce((a, r) => a + r.valor, 0)) })
   const pendentes = ativos.filter(r => r.status !== 'resolvida')
   const resolvidas = ativos.filter(r => r.status === 'resolvida')
   const recuperado = r2(resolvidas.reduce((a, r) => a + (r.valor_resolvido ?? 0), 0))
-  const itensAtivos = itens.filter(i => ativos.some(r => r.id === i.devolucao_id))
+  const idsAtivos = new Set(ativos.map(r => r.id))
+  const itensAtivos = itens.filter(i => idsAtivos.has(i.devolucao_id))
   const agrupa = (chave: (i: It) => string) => {
     const m = new Map<string, { nome: string; itens: number; unidades: number; valor: number }>()
-    for (const i of itensAtivos) { const k = chave(i); const g = m.get(k) ?? { nome: k, itens: 0, unidades: 0, valor: 0 }; g.itens++; g.unidades += i.quantidade; g.valor = r2(g.valor + (valorItem(i) ?? 0)); m.set(k, g) }
+    for (const i of itensAtivos) { const k = chave(i); const g = m.get(k) ?? { nome: k, itens: 0, unidades: 0, valor: 0 }; g.itens++; g.unidades = r3(g.unidades + i.quantidade); g.valor = r2(g.valor + (valorItem(i) ?? 0)); m.set(k, g) }
     return [...m.values()].sort((a, b) => b.valor - a.valor || b.unidades - a.unidades)
   }
-  const fornDe = new Map(devs.map(d => [d.id, d.fornecedor]))
-  const hoje = Date.now()
+  const fornDe = new Map(todas.map(d => [d.id, d.fornecedor]))
   return {
     rows,
     painel: {
       total: soma(ativos), pendentes: soma(pendentes), resolvidas: { ...soma(resolvidas), recuperado, perda: r2(soma(resolvidas).valor - recuperado) },
       aguardando_coleta: soma(ativos.filter(r => r.status === 'aguardando_coleta' || r.status === 'aberta')),
       enviadas_sem_desfecho: soma(ativos.filter(r => r.status === 'enviada')),
-      mais_antiga_pendente_dias: pendentes.length ? Math.floor((hoje - Math.min(...pendentes.map(p => Date.parse(p.criado_em)))) / 86400_000) : null,
+      mais_antiga_pendente_dias: pendentes.length ? Math.floor((Date.now() - Math.min(...pendentes.map(p => Date.parse(p.criado_em)))) / 86400_000) : null,
       por_fornecedor: agrupa(i => fornDe.get(i.devolucao_id) ?? '—').slice(0, 15),
       por_motivo: agrupa(i => i.motivo),
       por_produto: agrupa(i => i.descricao).slice(0, 15),
@@ -109,70 +139,268 @@ export async function avDetalhe(db: Supabase, id: number) {
     db_(db.select<Record<string, unknown>>('av_historico', `select=*&devolucao_id=eq.${id}&order=em.desc,id.desc&limit=200`)),
     avConfig(db),
   ])
-  const its = itens.map(normItem).map(i => ({ ...i, valor: valorItem(i) }))
+  const its = itens.map(normItem).map(i => ({ ...i, valor: valorItem(i), recebimento_id: i.origem_ref ? Number(i.origem_ref.split(':')[0]) || null : null }))
   return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config }
 }
 
-/** Entradas recentes de um produto (para escolher a NF e o custo) e o fornecedor de cada uma. */
+/** Entradas recentes de um produto (para escolher a NF e o custo), com o código do produto no fornecedor e se a nota
+ *  está numa conferência de recebimento (aí a avaria aparece lá também). */
 export async function avEntradas(db: Supabase, idvar: number) {
   const rows = await db.select<{ iddocumento: number; datahora: string; idfornecedor: number | null; qtdestoque: number | null; custo_unitario: number | null; valunitarioliquido: number | null; lote: string | null; dtvalidade: string | null }>('vw_compra_item',
     `select=iddocumento,datahora,idfornecedor,qtdestoque,custo_unitario,valunitarioliquido,lote,dtvalidade&idmercadoriavariacao=eq.${idvar}&order=datahora.desc&limit=8`)
   const docs = [...new Set(rows.map(r => Number(r.iddocumento)))]
-  const [nums, nomes] = await Promise.all([
+  const [nums, nomes, cods] = await Promise.all([
     docs.length ? db.select<{ _iddocumento: number; numero: string | null }>('erp_documento', `select=_iddocumento,numero&_iddocumento=in.(${docs.join(',')})`) : Promise.resolve([]),
     nomesPessoas(db, [...new Set(rows.map(r => Number(r.idfornecedor)).filter(n => n > 0))]),
+    codigosFornecedor(db, idvar),
   ])
   const numero = new Map(nums.map(n => [Number(n._iddocumento), n.numero]))
+  const numeros = [...new Set(nums.map(n => nNota(n.numero)).filter(Boolean))]
+  const recs = numeros.length ? await db.select<{ auditoria_id: number; numero: string }>('rec_nota', `select=auditoria_id,numero&numero=in.(${numeros.map(n => `"${n.replace(/"/g, '')}"`).join(',')})&order=auditoria_id.desc`).catch(() => []) : []
+  const recDe = new Map<string, number>(); for (const r of recs) if (!recDe.has(nNota(r.numero))) recDe.set(nNota(r.numero), Number(r.auditoria_id))
   return {
-    entradas: rows.map(r => ({
-      iddocumento: Number(r.iddocumento), numero: numero.get(Number(r.iddocumento)) ?? null, datahora: r.datahora,
-      idfornecedor: num(r.idfornecedor), fornecedor: r.idfornecedor ? nomes.get(Number(r.idfornecedor)) ?? null : null,
-      qtd: num(r.qtdestoque), custo: num(r.custo_unitario) ?? num(r.valunitarioliquido), lote: r.lote ?? '', validade: r.dtvalidade ? String(r.dtvalidade).slice(0, 10) : null,
-    })),
-  }
-}
-
-/** Avarias anotadas nas conferências de recebimento que ainda não entraram no controle. */
-export async function avDoRecebimento(db: Supabase) {
-  const conts = await db.select<{ auditoria_id: number; chave_item: string; idmercadoriavariacao: number | null; avariado: number; observacao: string; contado_por: string | null; contado_em: string }>('rec_contagem',
-    'select=auditoria_id,chave_item,idmercadoriavariacao,avariado,observacao,contado_por,contado_em&avariado=gt.0&order=contado_em.desc&limit=500').catch(() => [])
-  if (!conts.length) return { pendentes: [] }
-  const refs = conts.map(c => `${c.auditoria_id}:${c.chave_item}`)
-  const ja = new Set<string>()
-  for (let k = 0; k < refs.length; k += 100) {
-    const lote = refs.slice(k, k + 100).map(r => `"${r.replace(/"/g, '')}"`).join(',')
-    for (const x of await db_(db.select<{ origem_ref: string }>('av_item', `select=origem_ref&origem_ref=in.(${encodeURIComponent(lote)})`))) ja.add(x.origem_ref)
-  }
-  const novos = conts.filter(c => !ja.has(`${c.auditoria_id}:${c.chave_item}`))
-  if (!novos.length) return { pendentes: [] }
-  const auds = [...new Set(novos.map(c => Number(c.auditoria_id)))]
-  const ids = [...new Set(novos.map(c => Number(c.idmercadoriavariacao)).filter(n => n > 0))]
-  const [notas, titulos, vars] = await Promise.all([
-    db.select<{ auditoria_id: number; numero: string | null; emit_nome: string | null; emissao: string | null; dados: { itens?: { cprod?: string; ean?: string | null; descricao?: string; lotes?: { lote: string; validade: string | null }[] }[] } }>('rec_nota', `select=auditoria_id,numero,emit_nome,emissao,dados&auditoria_id=in.(${auds.join(',')})`),
-    db.select<{ id: number; titulo: string }>('rec_auditoria', `select=id,titulo&id=in.(${auds.join(',')})`),
-    ids.length ? db.select<{ _idmercadoriavariacao: number; idmercadoria: number | null; codigobarras: string | null }>('erp_mercadoria_variacao', `select=_idmercadoriavariacao,idmercadoria,codigobarras&_idmercadoriavariacao=in.(${ids.join(',')})`) : Promise.resolve([]),
-  ])
-  const mercs = [...new Set(vars.map(v => Number(v.idmercadoria)).filter(n => n > 0))]
-  const ms = mercs.length ? await db.select<{ _idmercadoria: number; descricao: string | null }>('erp_mercadoria', `select=_idmercadoria,descricao&_idmercadoria=in.(${mercs.join(',')})`) : []
-  const nomeM = new Map(ms.map(m => [Number(m._idmercadoria), m.descricao]))
-  const varInfo = new Map(vars.map(v => [Number(v._idmercadoriavariacao), { nome: nomeM.get(Number(v.idmercadoria)) ?? null, ean: v.codigobarras }]))
-  const tit = new Map(titulos.map(t => [Number(t.id), t.titulo]))
-  return {
-    pendentes: novos.map(c => {
-      const ns = notas.filter(n => Number(n.auditoria_id) === Number(c.auditoria_id))
-      const cprod = c.chave_item.split('|').pop() ?? ''
-      const doXml = ns.flatMap(n => n.dados?.itens ?? []).find(i => i.cprod === cprod)
-      const v = c.idmercadoriavariacao ? varInfo.get(Number(c.idmercadoriavariacao)) : undefined
+    entradas: rows.map(r => {
+      const nf = numero.get(Number(r.iddocumento)) ?? null
       return {
-        ref: `${c.auditoria_id}:${c.chave_item}`, auditoria_id: Number(c.auditoria_id), conferencia: tit.get(Number(c.auditoria_id)) ?? `Conferência ${c.auditoria_id}`,
-        idmercadoriavariacao: num(c.idmercadoriavariacao), descricao: v?.nome ?? doXml?.descricao ?? c.chave_item, codigobarras: v?.ean ?? doXml?.ean ?? null,
-        quantidade: Number(c.avariado), observacao: c.observacao, contado_por: c.contado_por, contado_em: c.contado_em,
-        lote: doXml?.lotes?.[0]?.lote ?? '', validade: doXml?.lotes?.[0]?.validade?.slice(0, 10) ?? null,
-        nota: ns.map(n => n.numero).filter(Boolean).join(', '), fornecedor: ns.find(n => n.emit_nome)?.emit_nome ?? null, data_entrada: ns[0]?.emissao ?? null,
+        iddocumento: Number(r.iddocumento), numero: nf, datahora: r.datahora,
+        idfornecedor: num(r.idfornecedor), fornecedor: r.idfornecedor ? nomes.get(Number(r.idfornecedor)) ?? null : null,
+        qtd: num(r.qtdestoque), custo: num(r.custo_unitario) ?? num(r.valunitarioliquido), lote: r.lote ?? '', validade: r.dtvalidade ? String(r.dtvalidade).slice(0, 10) : null,
+        codigo_fornecedor: cods.de(num(r.idfornecedor)), recebimento_id: nf ? recDe.get(nNota(nf)) ?? null : null,
       }
     }),
   }
 }
+
+// ───────────────────────────── Ligação com a conferência de recebimento ─────────────────────────────
+
+type Det = Awaited<ReturnType<typeof detalheRecebimento>>
+type ItemRec = Det['itens'][number]
+type AlvoRec = { auditoria_id: number; ref: string; fechada: boolean; titulo: string; item: ItemRec; avariado: number | null; existe: boolean; nota: Det['notas'][number] | undefined }
+
+const carregarRec = (db: Supabase, id: number) => detalheRecebimento(db, new URLSearchParams({ id: String(id) })) as Promise<Det>
+function alvoDe(det: Det, achar: (i: ItemRec) => boolean): AlvoRec | null {
+  const it = det.itens.find(achar)
+  if (!it) return null
+  return {
+    auditoria_id: Number(det.auditoria.id), ref: `${det.auditoria.id}:${it.chave}`, fechada: det.auditoria.status === 'fechada', titulo: det.auditoria.titulo, item: it,
+    avariado: it.contagem?.avariado ?? null, existe: !!it.contagem, nota: det.notas.find(n => it.notas.includes(n.numero)) ?? det.notas[0],
+  }
+}
+/** Conferências de recebimento que têm a nota (pelo número). */
+async function recDaNota(db: Supabase, numero: string) {
+  const n = nNota(numero); if (!n) return []
+  const rs = await db.select<{ auditoria_id: number }>('rec_nota', `select=auditoria_id&numero=eq.${encodeURIComponent(n)}&order=auditoria_id.desc&limit=5`).catch(() => [])
+  return [...new Set(rs.map(r => Number(r.auditoria_id)))]
+}
+async function vinculado(db: Supabase, ref: string) {
+  const [r] = await db_(db.select<Record<string, unknown>>('av_item', `select=*&origem_ref=eq.${encodeURIComponent(ref)}`))
+  if (!r) return null
+  const it = normItem(r)
+  const [d] = await db_(db.select<Record<string, unknown>>('av_devolucao', `select=*&id=eq.${it.devolucao_id}`))
+  return { item: it, dev: normDev(d) }
+}
+/** Grava o "avariado" na contagem da conferência de recebimento (a mesma avaria). */
+async function gravarAvariadoRec(db: Supabase, alvo: AlvoRec, qtd: number | null, por: string) {
+  if (alvo.fechada) throw new AvErro(`A conferência de recebimento #${alvo.auditoria_id} (${alvo.titulo}) está fechada: reabra-a para mudar a avaria de ${alvo.item.produto ?? alvo.item.descricao_nota}.`)
+  if ((alvo.avariado ?? null) === qtd) return
+  const chave = alvo.ref.slice(String(alvo.auditoria_id).length + 1)
+  if (alvo.existe) await db.patch('rec_contagem', `auditoria_id=eq.${alvo.auditoria_id}&chave_item=eq.${encodeURIComponent(chave)}`, { avariado: qtd })
+  else await db.insert('rec_contagem', { auditoria_id: alvo.auditoria_id, chave_item: chave, idmercadoriavariacao: alvo.item.idmercadoriavariacao, avariado: qtd, observacao: '', contado_por: por })
+  alvo.avariado = qtd; alvo.existe = true
+  await db.patch('rec_auditoria', `id=eq.${alvo.auditoria_id}`, { atualizado_em: new Date().toISOString() })
+}
+
+/** Devolução aberta do fornecedor (pelo cadastro do ERP, pelo CNPJ da nota ou pelo nome), ou uma nova. */
+async function abertaDo(db: Supabase, f: { nome: string; idf: number | null; cnpj: string }, por: string) {
+  const conds = [f.idf ? `idfornecedor.eq.${f.idf}` : '', f.cnpj ? `cnpj_fornecedor.eq.${f.cnpj}` : ''].filter(Boolean)
+  const filtro = conds.length ? `or=(${conds.join(',')})` : `fornecedor=eq.${encodeURIComponent(f.nome)}`
+  const [d] = await db_(db.select<{ id: number; idfornecedor: number | null; cnpj_fornecedor: string }>('av_devolucao', `select=id,idfornecedor,cnpj_fornecedor&${filtro}&status=eq.aberta&order=id.desc&limit=1`))
+  if (d) {
+    // Completa a identificação que faltava (assim a próxima avaria, venha de onde vier, cai na mesma devolução).
+    const falta: Record<string, unknown> = {}
+    if (f.idf && !d.idfornecedor) falta.idfornecedor = f.idf
+    if (f.cnpj && !d.cnpj_fornecedor) falta.cnpj_fornecedor = f.cnpj
+    if (Object.keys(falta).length) await db_(db.patch('av_devolucao', `id=eq.${d.id}`, falta))
+    return Number(d.id)
+  }
+  const [n] = await db_(db.insert<{ id: number }>('av_devolucao', { fornecedor: f.nome.slice(0, 200), idfornecedor: f.idf, cnpj_fornecedor: f.cnpj.slice(0, 20), criado_por: por }))
+  await historico(db, Number(n.id), 'criada', `Devolução para ${f.nome}`, por)
+  return Number(n.id)
+}
+
+/** Deixa a avaria do item da conferência de recebimento igual a "total" no Controle de avaria (cria, altera ou retira). */
+async function aplicarNoControle(db: Supabase, alvo: AlvoRec, total: number | null, por: string, o: { motivo?: string; observacao?: string; origem: 'manual' | 'recebimento'; data?: string }) {
+  const atual = await vinculado(db, alvo.ref)
+  const nome = alvo.item.produto ?? alvo.item.descricao_nota
+  if (total && total > 0) {
+    if (atual) {
+      if (atual.item.quantidade === total && (!o.motivo || o.motivo === atual.item.motivo)) return { devolucao_id: atual.dev.id, acao: 'igual' as const }
+      editavel(atual.dev)
+      await db_(db.patch('av_item', `id=eq.${atual.item.id}`, { quantidade: total, ...(o.motivo ? { motivo: o.motivo } : {}) }))
+      await historico(db, atual.dev.id, 'produto alterado', `${nome}: ${atual.item.quantidade} → ${total}${o.origem === 'recebimento' ? ` (na conferência de recebimento #${alvo.auditoria_id})` : ''}`, por)
+      return { devolucao_id: atual.dev.id, acao: 'alterada' as const }
+    }
+    const nota = alvo.nota
+    const iddoc = nota?.erp?.iddocumento ? Number(nota.erp.iddocumento) : null
+    const idf = await fornecedorDoDoc(db, iddoc)
+    const nomeForn = nota?.emit.nome ?? (idf ? (await nomesPessoas(db, [idf])).get(idf) : null) ?? 'Fornecedor não identificado'
+    const dev = await abertaDo(db, { nome: nomeForn, idf, cnpj: (nota?.emit.cnpj ?? '').replace(/\D/g, '') }, por)
+    const lote = alvo.item.lotes[0]
+    await db_(db.insert('av_item', {
+      devolucao_id: dev, data: o.data ?? hoje(), idmercadoriavariacao: alvo.item.idmercadoriavariacao, descricao: nome.slice(0, 300), codigobarras: alvo.item.ean,
+      codigo_fornecedor: String(alvo.item.cprod ?? '').slice(0, 60), iddocumento_entrada: iddoc, nota: String(nota?.numero ?? alvo.item.notas.join(', ')).slice(0, 60),
+      data_entrada: nota?.emissao ?? null, quantidade: total, motivo: (o.motivo || 'Avaria').slice(0, 80),
+      custo_unitario: alvo.item.custo_nota ?? (alvo.item.custo_correto || null), lote: (lote?.lote ?? '').slice(0, 60),
+      validade: lote?.validade && ISO.test(String(lote.validade).slice(0, 10)) ? String(lote.validade).slice(0, 10) : null,
+      observacao: (o.observacao ?? alvo.item.contagem?.observacao ?? '').slice(0, 500), origem: o.origem, origem_ref: alvo.ref, registrado_por: por,
+    }))
+    await historico(db, dev, 'produto incluído', `${nome}: ${total} (${o.motivo || 'Avaria'})${o.origem === 'recebimento' ? ` · anotado na conferência de recebimento #${alvo.auditoria_id}` : ` · também na conferência de recebimento #${alvo.auditoria_id}`}`, por)
+    await db_(db.patch('av_devolucao', `id=eq.${dev}`, { atualizado_em: new Date().toISOString() }))
+    return { devolucao_id: dev, acao: 'incluida' as const }
+  }
+  if (atual) {
+    editavel(atual.dev)
+    await db_(db.deleteWhere('av_item', `id=eq.${atual.item.id}`))
+    await historico(db, atual.dev.id, 'produto retirado', `${nome}: ${atual.item.quantidade}${o.origem === 'recebimento' ? ` (avaria zerada na conferência de recebimento #${alvo.auditoria_id})` : ''}`, por)
+    return { devolucao_id: atual.dev.id, acao: 'retirada' as const }
+  }
+  return { devolucao_id: null, acao: 'igual' as const }
+}
+
+/** Salvar contagem da conferência de recebimento: o "avariado" de cada produto vai junto para o Controle de avaria. */
+export async function salvarContagemComAvaria(db: Supabase, b: Record<string, unknown>, quem: string | null) {
+  const por = (quem ?? 'desconhecido').slice(0, 120)
+  const id = idOk(b.auditoria_id)
+  const linhas = Array.isArray(b.itens) ? (b.itens as Record<string, unknown>[]) : []
+  if (!id) return salvarContagemRecebimento(db, b, quem)
+  const antes = new Map((await db.select<{ chave_item: string; avariado: number | null }>('rec_contagem', `auditoria_id=eq.${id}&select=chave_item,avariado`).catch(() => [])).map(r => [r.chave_item, num(r.avariado)]))
+  const mudou = linhas.map(x => ({ chave: String(x?.chave_item ?? ''), novo: qtdOuNull(x?.avariado) })).filter(m => m.chave && (m.novo ?? 0) !== (antes.get(m.chave) ?? 0))
+  // Antes de gravar: avaria já enviada ao fornecedor não muda por aqui.
+  let instalado = true
+  for (const m of mudou) {
+    try {
+      const v = await vinculado(db, `${id}:${m.chave}`)
+      if (v && !podeEditar(v.dev)) throw new AvErro(`${v.item.descricao}: a avaria já está na devolução #${v.dev.id} ao fornecedor (${v.dev.status.replace('_', ' ')}). Para mudar a quantidade avariada, reabra a devolução no Controle de avaria.`)
+    } catch (e) { if (e instanceof AvErro && e.message === AV_FALTA) { instalado = false; break } throw e }
+  }
+  const r = await salvarContagemRecebimento(db, b, quem)
+  if (!instalado || !mudou.length) return r
+  const det = await carregarRec(db, id)
+  const feito = { incluidas: 0, alteradas: 0, retiradas: 0, devolucoes: new Set<number>() }
+  for (const m of mudou) {
+    const alvo = alvoDe(det, i => i.chave === m.chave); if (!alvo) continue
+    const x = await aplicarNoControle(db, alvo, m.novo, por, { origem: 'recebimento' })
+    if (x.devolucao_id) feito.devolucoes.add(x.devolucao_id)
+    if (x.acao === 'incluida') feito.incluidas++; else if (x.acao === 'alterada') feito.alteradas++; else if (x.acao === 'retirada') feito.retiradas++
+  }
+  return { ...r, avarias: { incluidas: feito.incluidas, alteradas: feito.alteradas, retiradas: feito.retiradas, devolucoes: [...feito.devolucoes] } }
+}
+
+/** Avarias anotadas em conferências de recebimento ANTES da ligação automática (ainda sem devolução). */
+export async function avDoRecebimento(db: Supabase) {
+  const conts = await db.select<{ auditoria_id: number; chave_item: string; avariado: number; contado_por: string | null; contado_em: string }>('rec_contagem',
+    'select=auditoria_id,chave_item,avariado,contado_por,contado_em&avariado=gt.0&order=contado_em.desc&limit=300').catch(() => [])
+  if (!conts.length) return { pendentes: [] }
+  const ja = new Set<string>()
+  const refs = conts.map(c => `${c.auditoria_id}:${c.chave_item}`)
+  for (let k = 0; k < refs.length; k += 80) {
+    const lote = refs.slice(k, k + 80).map(r => `"${r.replace(/"/g, '')}"`).join(',')
+    for (const x of await db_(db.select<{ origem_ref: string }>('av_item', `select=origem_ref&origem_ref=in.(${encodeURIComponent(lote)})`))) ja.add(x.origem_ref)
+  }
+  const novos = conts.filter(c => !ja.has(`${c.auditoria_id}:${c.chave_item}`))
+  const pendentes = []
+  for (const aud of [...new Set(novos.map(c => Number(c.auditoria_id)))].slice(0, 15)) {
+    const det = await carregarRec(db, aud).catch(() => null); if (!det) continue
+    for (const c of novos.filter(x => Number(x.auditoria_id) === aud)) {
+      const a = alvoDe(det, i => i.chave === c.chave_item); if (!a) continue
+      pendentes.push({
+        ref: a.ref, auditoria_id: aud, conferencia: det.auditoria.titulo, fechada: a.fechada, idmercadoriavariacao: a.item.idmercadoriavariacao, descricao: a.item.produto ?? a.item.descricao_nota,
+        codigo_fornecedor: a.item.cprod, quantidade: Number(c.avariado), nota: a.nota?.numero ?? '', fornecedor: a.nota?.emit.nome ?? null, contado_por: c.contado_por, contado_em: c.contado_em, observacao: a.item.contagem?.observacao ?? '',
+      })
+    }
+  }
+  return { pendentes }
+}
+
+// ───────────────────────────── Registro por nota fiscal ─────────────────────────────
+
+/** Notas para registrar avaria: as das conferências de recebimento (XML) e as entradas recentes do ERP. */
+export async function avNotas(db: Supabase, hojeIso: string) {
+  const desde = new Date(Date.parse(hojeIso + 'T12:00:00Z') - 90 * 86400_000).toISOString()
+  const [recs, op] = await Promise.all([
+    db.select<{ auditoria_id: number; numero: string | null; emit_nome: string | null; emissao: string | null; enviado_em: string }>('rec_nota', `select=auditoria_id,numero,emit_nome,emissao,enviado_em&enviado_em=gte.${desde}&order=enviado_em.desc&limit=200`).catch(() => []),
+    cfOpcoes(db, hojeIso),
+  ])
+  const auds = [...new Set(recs.map(r => Number(r.auditoria_id)))]
+  const st = auds.length ? await db.select<{ id: number; status: string; titulo: string }>('rec_auditoria', `select=id,status,titulo&id=in.(${auds.join(',')})`).catch(() => []) : []
+  const stDe = new Map(st.map(s => [Number(s.id), s]))
+  const noRec = new Set(recs.map(r => nNota(r.numero)))
+  const limite = Date.parse(hojeIso) - 60 * 86400_000
+  return {
+    recebimento: recs.map(r => ({ auditoria_id: Number(r.auditoria_id), numero: r.numero, fornecedor: r.emit_nome, emissao: r.emissao, fechada: stDe.get(Number(r.auditoria_id))?.status === 'fechada' })),
+    erp: op.notas.filter(n => !noRec.has(nNota(n.numero)) && Date.parse(n.datahora) >= limite).map(n => ({ iddocumento: n.id, numero: n.numero, fornecedor: n.fornecedor, idfornecedor: n.idfornecedor, datahora: n.datahora })),
+  }
+}
+
+/** Produtos de uma nota, com a avaria já registrada de cada um. */
+export async function avNotaItens(db: Supabase, q: URLSearchParams) {
+  const aud = idOk(q.get('auditoria')), doc = idOk(q.get('doc'))
+  if (aud) {
+    const det = await carregarRec(db, aud)
+    const refs = det.itens.map(i => `${aud}:${i.chave}`)
+    const vinc = refs.length ? (await db_(db.select<Record<string, unknown>>('av_item', `select=*&origem_ref=in.(${encodeURIComponent(refs.map(r => `"${r.replace(/"/g, '')}"`).join(','))})`))).map(normItem) : []
+    const devs = vinc.length ? (await db_(db.select<Record<string, unknown>>('av_devolucao', `select=*&id=in.(${[...new Set(vinc.map(v => v.devolucao_id))].join(',')})`))).map(normDev) : []
+    const porRef = new Map(vinc.map(v => [v.origem_ref!, v])), devDe = new Map(devs.map(d => [d.id, d]))
+    return {
+      tipo: 'recebimento' as const, auditoria_id: aud, titulo: det.auditoria.titulo, fechada: det.auditoria.status === 'fechada',
+      notas: det.notas.map(n => ({ numero: n.numero, fornecedor: n.emit.nome, emissao: n.emissao, lancada: !!n.erp })),
+      itens: det.itens.map(i => {
+        const v = porRef.get(`${aud}:${i.chave}`), d = v ? devDe.get(v.devolucao_id) : undefined
+        return {
+          chave: i.chave, idmercadoriavariacao: i.idmercadoriavariacao, descricao: i.produto ?? i.descricao_nota, codigo_fornecedor: i.cprod, codigobarras: i.ean,
+          qtd_nota: i.qtd_total, avariado: v?.quantidade ?? i.contagem?.avariado ?? null, motivo: v?.motivo ?? null, custo: i.custo_nota ?? (i.custo_correto || null), nota: i.notas.join(', '),
+          devolucao: d ? { id: d.id, status: d.status, editavel: podeEditar(d) } : null,
+        }
+      }),
+    }
+  }
+  if (!doc) throw new AvErro('Escolha a nota.')
+  const rows = await db.select<{ idmercadoriavariacao: number; descricao: string | null; qtdestoque: number | null; custo_unitario: number | null; valunitarioliquido: number | null; lote: string | null; dtvalidade: string | null; idfornecedor: number | null; datahora: string }>('vw_compra_item',
+    `select=idmercadoriavariacao,descricao,qtdestoque,custo_unitario,valunitarioliquido,lote,dtvalidade,idfornecedor,datahora&iddocumento=eq.${doc}`)
+  const ids = [...new Set(rows.map(r => Number(r.idmercadoriavariacao)).filter(n => n > 0))]
+  const [vars, docRow, ja, codRows] = await Promise.all([
+    ids.length ? db.select<{ _idmercadoriavariacao: number; idmercadoria: number | null; codigobarras: string | null }>('erp_mercadoria_variacao', `select=_idmercadoriavariacao,idmercadoria,codigobarras&_idmercadoriavariacao=in.(${ids.join(',')})`) : Promise.resolve([]),
+    db.select<{ numero: string | null }>('erp_documento', `select=numero&_iddocumento=eq.${doc}`),
+    db_(db.select<Record<string, unknown>>('av_item', `select=*&iddocumento_entrada=eq.${doc}`)).then(x => x.map(normItem)),
+    ids.length ? db.select<{ _idmercadoriavariacao: number; _idpessoa: number; codigoexterno: string | null }>('erp_mercadoria_fornecedor', `select=_idmercadoriavariacao,_idpessoa,codigoexterno&_idmercadoriavariacao=in.(${ids.join(',')})&sync_deleted_at=is.null`).catch(() => []) : Promise.resolve([]),
+  ])
+  const mercs = [...new Set(vars.map(v => Number(v.idmercadoria)).filter(n => n > 0))]
+  const ms = mercs.length ? await db.select<{ _idmercadoria: number; descricao: string | null }>('erp_mercadoria', `select=_idmercadoria,descricao&_idmercadoria=in.(${mercs.join(',')})`) : []
+  const nomeM = new Map(ms.map(m => [Number(m._idmercadoria), m.descricao])), varDe = new Map(vars.map(v => [Number(v._idmercadoriavariacao), v]))
+  const idf = num(rows[0]?.idfornecedor)
+  const un = idf ? await db.select<{ idpessoa: number }>('fornecedor_unificado', `select=idpessoa&idprincipal=eq.${idf}`).catch(() => []) : []
+  const pessoasForn = new Set([idf, ...un.map(u => Number(u.idpessoa))])
+  const codDe = new Map<number, string>()
+  for (const c of codRows) if (c.codigoexterno?.trim() && (pessoasForn.has(Number(c._idpessoa)) || !codDe.has(Number(c._idmercadoriavariacao)))) codDe.set(Number(c._idmercadoriavariacao), c.codigoexterno.trim())
+  const devs = ja.length ? (await db_(db.select<Record<string, unknown>>('av_devolucao', `select=*&id=in.(${[...new Set(ja.map(v => v.devolucao_id))].join(',')})`))).map(normDev) : []
+  const devDe = new Map(devs.map(d => [d.id, d]))
+  const nomeForn = idf ? (await nomesPessoas(db, [idf])).get(idf) ?? null : null
+  return {
+    tipo: 'erp' as const, iddocumento: doc, numero: docRow[0]?.numero ?? null, fornecedor: nomeForn, idfornecedor: idf, datahora: rows[0]?.datahora ?? null,
+    itens: rows.map(r => {
+      const idv = Number(r.idmercadoriavariacao), v = varDe.get(idv)
+      const meus = ja.filter(a => a.idmercadoriavariacao === idv), d = meus[0] ? devDe.get(meus[0].devolucao_id) : undefined
+      return {
+        chave: String(idv), idmercadoriavariacao: idv, descricao: (r.descricao?.trim() || nomeM.get(Number(v?.idmercadoria))?.trim() || `Produto ${idv}`), codigo_fornecedor: codDe.get(idv) ?? '',
+        codigobarras: v?.codigobarras ?? null, qtd_nota: num(r.qtdestoque), avariado: meus.length ? r3(meus.reduce((a, m) => a + m.quantidade, 0)) : null, motivo: meus[0]?.motivo ?? null,
+        custo: num(r.custo_unitario) ?? num(r.valunitarioliquido), lote: r.lote ?? '', validade: r.dtvalidade ? String(r.dtvalidade).slice(0, 10) : null,
+        devolucao: d ? { id: d.id, status: d.status, editavel: podeEditar(d) } : null,
+      }
+    }),
+  }
+}
+
+// ───────────────────────────── Ações ─────────────────────────────
 
 async function historico(db: Supabase, devolucao_id: number, acao: string, detalhe: string, por: string) {
   await db_(db.insert('av_historico', { devolucao_id, acao, detalhe: detalhe.slice(0, 1000), por }))
@@ -182,33 +410,39 @@ async function devolucao(db: Supabase, id: number) {
   if (!d) throw new AvErro('Devolução não encontrada.')
   return normDev(d)
 }
-const editavel = (d: Dev) => { if (d.status !== 'aberta' && d.status !== 'aguardando_coleta') throw new AvErro('Esta devolução já foi enviada ao fornecedor: os produtos não podem mais ser alterados. Reabra se precisar corrigir.') }
-const qtdOk = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')); if (!Number.isFinite(n) || n <= 0) throw new AvErro('Quantidade precisa ser maior que zero.'); return Math.round(n * 1000) / 1000 }
+const qtdOk = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')); if (!Number.isFinite(n) || n <= 0) throw new AvErro('Quantidade precisa ser maior que zero.'); return r3(n) }
 const custoOk = (v: unknown) => { if (v === null || v === undefined || v === '') return null; const n = Number(String(v).replace(',', '.')); if (!Number.isFinite(n) || n < 0) throw new AvErro('Custo inválido.'); return n }
-const dataOk = (v: unknown) => (typeof v === 'string' && ISO.test(v) ? v : new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10))
+const dataOk = (v: unknown) => (typeof v === 'string' && ISO.test(v) ? v : hoje())
 
 function camposItem(b: Record<string, unknown>) {
   const descricao = txt(b.descricao, 300); if (!descricao) throw new AvErro('Informe o produto.')
   const motivo = txt(b.motivo, 80); if (!motivo) throw new AvErro('Informe o motivo.')
   return {
-    data: dataOk(b.data), idmercadoriavariacao: idOk(b.idmercadoriavariacao), descricao, codigobarras: txt(b.codigobarras, 20) || null,
+    data: dataOk(b.data), idmercadoriavariacao: idOk(b.idmercadoriavariacao), descricao, codigobarras: txt(b.codigobarras, 20) || null, codigo_fornecedor: txt(b.codigo_fornecedor, 60),
     iddocumento_entrada: idOk(b.iddocumento_entrada), nota: txt(b.nota, 60), data_entrada: typeof b.data_entrada === 'string' && b.data_entrada ? b.data_entrada : null,
     quantidade: qtdOk(b.quantidade), motivo, custo_unitario: custoOk(b.custo_unitario), lote: txt(b.lote, 60),
     validade: typeof b.validade === 'string' && ISO.test(b.validade) ? b.validade : null, observacao: txt(b.observacao, 500),
   }
 }
 
-/** Devolução aberta do fornecedor (ou uma nova). */
-async function abertaDo(db: Supabase, fornecedor: string, idfornecedor: number | null, por: string) {
-  const filtro = idfornecedor ? `idfornecedor=eq.${idfornecedor}` : `fornecedor=eq.${encodeURIComponent(fornecedor)}`
-  const [d] = await db_(db.select<{ id: number }>('av_devolucao', `select=id&${filtro}&status=eq.aberta&order=id.desc&limit=1`))
-  if (d) return Number(d.id)
-  const [n] = await db_(db.insert<{ id: number }>('av_devolucao', { fornecedor: fornecedor.slice(0, 200), idfornecedor, criado_por: por }))
-  await historico(db, Number(n.id), 'criada', `Devolução para ${fornecedor}`, por)
-  return Number(n.id)
+/** Alvo na conferência de recebimento para um produto de uma nota (se a nota estiver numa conferência). */
+async function alvoPorNota(db: Supabase, nota: string, idvar: number | null) {
+  if (!idvar || !nota) return null
+  for (const aud of await recDaNota(db, nota)) {
+    const det = await carregarRec(db, aud).catch(() => null)
+    const a = det ? alvoDe(det, i => i.idmercadoriavariacao === idvar) : null
+    if (a) return a
+  }
+  return null
+}
+async function alvoPorRef(db: Supabase, ref: string | null) {
+  if (!ref) return null
+  const aud = Number(ref.split(':')[0]); if (!aud) return null
+  const det = await carregarRec(db, aud).catch(() => null)
+  return det ? alvoDe(det, i => `${aud}:${i.chave}` === ref) : null
 }
 
-/** Ações (POST /api/dash/av/{acao}). Só gravam nas tabelas av_*. */
+/** Ações (POST /api/dash/av/{acao}). Gravam nas tabelas av_* e no "avariado" da conferência de recebimento ligada. */
 export async function avAcao(db: Supabase, acao: string, b: Record<string, unknown>, quem: string | null) {
   const por = (quem ?? 'desconhecido').slice(0, 120)
   switch (acao) {
@@ -223,69 +457,126 @@ export async function avAcao(db: Supabase, acao: string, b: Record<string, unkno
     }
     case 'criar': {
       const fornecedor = txt(b.fornecedor, 200); if (!fornecedor) throw new AvErro('Informe o fornecedor.')
-      const idf = idOk(b.idfornecedor)
-      const [n] = await db_(db.insert<{ id: number }>('av_devolucao', { fornecedor, idfornecedor: idf, estoquista: txt(b.estoquista, 120), criado_por: por, observacao: txt(b.observacao, 1000) }))
+      const [n] = await db_(db.insert<{ id: number }>('av_devolucao', { fornecedor, idfornecedor: idOk(b.idfornecedor), estoquista: txt(b.estoquista, 120), criado_por: por, observacao: txt(b.observacao, 1000) }))
       await historico(db, Number(n.id), 'criada', `Devolução para ${fornecedor}`, por)
       return { ok: true, id: Number(n.id) }
     }
     case 'item': {
-      // Novo produto: numa devolução indicada ou na devolução aberta do fornecedor (cria se não houver).
+      // Avaria de um produto. Se a nota estiver numa conferência de recebimento, é a MESMA avaria de lá:
+      // soma na linha ligada e atualiza o "avariado" da conferência.
       const c = camposItem(b)
+      const alvo = await alvoPorNota(db, c.nota, c.idmercadoriavariacao)
+      if (alvo) {
+        const atual = await vinculado(db, alvo.ref)
+        if (atual) editavel(atual.dev)
+        const antes = atual?.item.quantidade ?? alvo.avariado ?? 0
+        const total = r3(antes + c.quantidade)
+        await gravarAvariadoRec(db, alvo, total, por)
+        const x = await aplicarNoControle(db, alvo, total, por, { motivo: c.motivo, observacao: c.observacao, origem: 'manual', data: c.data })
+        return { ok: true, devolucao_id: x.devolucao_id, recebimento_id: alvo.auditoria_id, total, somado_a: antes || null }
+      }
       let id = idOk(b.devolucao_id)
       if (!id) {
         const forn = txt(b.fornecedor, 200); if (!forn) throw new AvErro('Informe o fornecedor.')
-        id = await abertaDo(db, forn, idOk(b.idfornecedor), por)
+        id = await abertaDo(db, { nome: forn, idf: idOk(b.idfornecedor), cnpj: '' }, por)
       }
       editavel(await devolucao(db, id))
+      // Mesma nota e mesmo produto na mesma devolução: soma (não cria linha repetida).
+      const [igual] = c.idmercadoriavariacao && c.nota ? await db_(db.select<Record<string, unknown>>('av_item', `select=*&devolucao_id=eq.${id}&idmercadoriavariacao=eq.${c.idmercadoriavariacao}&nota=eq.${encodeURIComponent(c.nota)}&origem_ref=is.null&limit=1`)) : []
+      if (igual) {
+        const it = normItem(igual), total = r3(it.quantidade + c.quantidade)
+        await db_(db.patch('av_item', `id=eq.${it.id}`, { quantidade: total, motivo: c.motivo }))
+        await historico(db, id, 'produto alterado', `${c.descricao}: ${it.quantidade} → ${total}`, por)
+        return { ok: true, id: it.id, devolucao_id: id, total, somado_a: it.quantidade }
+      }
       const [n] = await db_(db.insert<{ id: number }>('av_item', { ...c, devolucao_id: id, origem: 'manual', registrado_por: por }))
       await historico(db, id, 'produto incluído', `${c.descricao}: ${c.quantidade} (${c.motivo})`, por)
       await db_(db.patch('av_devolucao', `id=eq.${id}`, { atualizado_em: new Date().toISOString() }))
-      return { ok: true, id: Number(n.id), devolucao_id: id }
+      return { ok: true, id: Number(n.id), devolucao_id: id, total: c.quantidade }
+    }
+    case 'nota': {
+      // Avaria por nota fiscal: a quantidade avariada de cada produto da nota (valor final, não soma).
+      const motivoPadrao = txt(b.motivo, 80) || 'Avaria'
+      const itens = Array.isArray(b.itens) ? (b.itens as Record<string, unknown>[]).slice(0, 500) : []
+      const aud = idOk(b.auditoria_id), doc = idOk(b.iddocumento)
+      const feito = { incluidas: 0, alteradas: 0, retiradas: 0, devolucoes: new Set<number>() }
+      const conta = (x: { devolucao_id: number | null; acao: string }) => { if (x.devolucao_id) feito.devolucoes.add(x.devolucao_id); if (x.acao === 'incluida') feito.incluidas++; else if (x.acao === 'alterada') feito.alteradas++; else if (x.acao === 'retirada') feito.retiradas++ }
+      if (aud) {
+        const det = await carregarRec(db, aud)
+        if (det.auditoria.status === 'fechada') throw new AvErro(`A conferência de recebimento #${aud} está fechada: reabra-a para mudar as avarias.`)
+        for (const x of itens) {
+          const alvo = alvoDe(det, i => i.chave === String(x.chave ?? '')); if (!alvo) continue
+          const total = qtdOuNull(x.quantidade)
+          const atual = await vinculado(db, alvo.ref)
+          if ((atual?.item.quantidade ?? alvo.avariado ?? null) === total && (!total || !x.motivo || x.motivo === atual?.item.motivo)) continue
+          if (atual) editavel(atual.dev)
+          await gravarAvariadoRec(db, alvo, total, por)
+          conta(await aplicarNoControle(db, alvo, total, por, { motivo: txt(x.motivo, 80) || motivoPadrao, origem: 'manual' }))
+        }
+      } else if (doc) {
+        const nota = await avNotaItens(db, new URLSearchParams({ doc: String(doc) })) as Extract<Awaited<ReturnType<typeof avNotaItens>>, { tipo: 'erp' }>
+        for (const x of itens) {
+          const it = nota.itens.find(i => i.chave === String(x.chave ?? '')); if (!it) continue
+          const total = qtdOuNull(x.quantidade), motivo = txt(x.motivo, 80) || motivoPadrao
+          const ja = (await db_(db.select<Record<string, unknown>>('av_item', `select=*&iddocumento_entrada=eq.${doc}&idmercadoriavariacao=eq.${it.idmercadoriavariacao}&order=id.asc`))).map(normItem)
+          const somaJa = ja.length ? r3(ja.reduce((a, m) => a + m.quantidade, 0)) : null
+          if (somaJa === total && (!total || motivo === ja[0]?.motivo)) continue
+          // Mantém uma linha só por produto da nota.
+          for (const extra of ja.slice(1)) { const d = await devolucao(db, extra.devolucao_id); editavel(d); await db_(db.deleteWhere('av_item', `id=eq.${extra.id}`)) }
+          if (ja[0]) {
+            const d = await devolucao(db, ja[0].devolucao_id); editavel(d)
+            if (total) { await db_(db.patch('av_item', `id=eq.${ja[0].id}`, { quantidade: total, motivo })); await historico(db, d.id, 'produto alterado', `${it.descricao}: ${somaJa} → ${total}`, por); conta({ devolucao_id: d.id, acao: 'alterada' }) }
+            else { await db_(db.deleteWhere('av_item', `id=eq.${ja[0].id}`)); await historico(db, d.id, 'produto retirado', `${it.descricao}: ${somaJa}`, por); conta({ devolucao_id: d.id, acao: 'retirada' }) }
+            continue
+          }
+          if (!total) continue
+          const dev = await abertaDo(db, { nome: nota.fornecedor ?? 'Fornecedor não identificado', idf: nota.idfornecedor, cnpj: '' }, por)
+          await db_(db.insert('av_item', {
+            devolucao_id: dev, data: hoje(), idmercadoriavariacao: it.idmercadoriavariacao, descricao: it.descricao.slice(0, 300), codigobarras: it.codigobarras, codigo_fornecedor: it.codigo_fornecedor.slice(0, 60),
+            iddocumento_entrada: doc, nota: String(nota.numero ?? '').slice(0, 60), data_entrada: nota.datahora, quantidade: total, motivo, custo_unitario: it.custo,
+            lote: (it.lote ?? '').slice(0, 60), validade: it.validade, origem: 'manual', registrado_por: por,
+          }))
+          await historico(db, dev, 'produto incluído', `${it.descricao}: ${total} (${motivo}) · NF ${nota.numero ?? '—'}`, por)
+          conta({ devolucao_id: dev, acao: 'incluida' })
+        }
+      } else throw new AvErro('Escolha a nota.')
+      return { ok: true, incluidas: feito.incluidas, alteradas: feito.alteradas, retiradas: feito.retiradas, devolucoes: [...feito.devolucoes] }
     }
     case 'item-editar': {
       const item = idOk(b.id); if (!item) throw new AvErro('Produto inválido.')
       const [it] = await db_(db.select<Record<string, unknown>>('av_item', `select=*&id=eq.${item}`)); if (!it) throw new AvErro('Produto não encontrado.')
       const ant = normItem(it); editavel(await devolucao(db, ant.devolucao_id))
       const c = camposItem({ ...ant, ...b })
+      if (ant.origem_ref && c.quantidade !== ant.quantidade) {
+        const alvo = await alvoPorRef(db, ant.origem_ref)
+        if (alvo) await gravarAvariadoRec(db, alvo, c.quantidade, por)
+      }
       await db_(db.patch('av_item', `id=eq.${item}`, c))
-      const mud = (['quantidade', 'motivo', 'nota', 'custo_unitario', 'data', 'lote', 'validade', 'observacao'] as const).filter(k => String(ant[k] ?? '') !== String(c[k] ?? '')).map(k => `${k}: ${ant[k] ?? '—'} → ${c[k] ?? '—'}`)
-      if (mud.length) await historico(db, ant.devolucao_id, 'produto alterado', `${ant.descricao}: ${mud.join('; ')}`, por)
+      const mud = (['quantidade', 'motivo', 'nota', 'custo_unitario', 'data', 'lote', 'validade', 'observacao', 'codigo_fornecedor'] as const).filter(k => String(ant[k] ?? '') !== String(c[k] ?? '')).map(k => `${k.replace('_', ' ')}: ${ant[k] ?? '—'} → ${c[k] ?? '—'}`)
+      if (mud.length) await historico(db, ant.devolucao_id, 'produto alterado', `${ant.descricao}: ${mud.join('; ')}${ant.origem_ref ? ` (também na conferência de recebimento #${ant.origem_ref.split(':')[0]})` : ''}`, por)
       return { ok: true }
     }
     case 'item-excluir': {
       const item = idOk(b.id); if (!item) throw new AvErro('Produto inválido.')
       const [it] = await db_(db.select<Record<string, unknown>>('av_item', `select=*&id=eq.${item}`)); if (!it) throw new AvErro('Produto não encontrado.')
       const ant = normItem(it); editavel(await devolucao(db, ant.devolucao_id))
+      if (ant.origem_ref) { const alvo = await alvoPorRef(db, ant.origem_ref); if (alvo) await gravarAvariadoRec(db, alvo, null, por) }
       await db_(db.deleteWhere('av_item', `id=eq.${item}`))
-      await historico(db, ant.devolucao_id, 'produto retirado', `${ant.descricao}: ${ant.quantidade} (${ant.motivo})`, por)
+      await historico(db, ant.devolucao_id, 'produto retirado', `${ant.descricao}: ${ant.quantidade} (${ant.motivo})${ant.origem_ref ? ` · avaria zerada também na conferência de recebimento #${ant.origem_ref.split(':')[0]}` : ''}`, por)
       return { ok: true }
     }
     case 'importar': {
-      // Avarias das conferências de recebimento → devolução aberta do fornecedor de cada nota.
+      // Avarias anotadas no recebimento antes da ligação automática → devolução aberta do fornecedor de cada nota.
       const refs = Array.isArray(b.refs) ? new Set(b.refs.map(String)) : null
       const motivo = txt(b.motivo, 80) || 'Avaria'
       const { pendentes } = await avDoRecebimento(db)
       const escolhidos = pendentes.filter(p => !refs || refs.has(p.ref))
       if (!escolhidos.length) throw new AvErro('Nenhuma avaria nova nas conferências de recebimento.')
-      // Custo: o da última entrada do produto no ERP (a mesma nota, quando já lançada).
       let n = 0
       for (const p of escolhidos) {
-        let custo: number | null = null, iddoc: number | null = null, idf: number | null = null, fornecedor = p.fornecedor ?? 'Fornecedor não identificado'
-        if (p.idmercadoriavariacao) {
-          const { entradas } = await avEntradas(db, p.idmercadoriavariacao)
-          const e = entradas.find(x => p.nota && x.numero && p.nota.split(', ').includes(String(x.numero))) ?? entradas[0]
-          if (e) { custo = e.custo; iddoc = p.nota && e.numero && p.nota.split(', ').includes(String(e.numero)) ? e.iddocumento : null; idf = e.idfornecedor; if (!p.fornecedor && e.fornecedor) fornecedor = e.fornecedor }
-        }
-        const dev = await abertaDo(db, fornecedor, idf, por)
-        try {
-          await db_(db.insert('av_item', {
-            devolucao_id: dev, data: (p.contado_em ?? '').slice(0, 10) || dataOk(null), idmercadoriavariacao: p.idmercadoriavariacao, descricao: String(p.descricao).slice(0, 300),
-            codigobarras: p.codigobarras, iddocumento_entrada: iddoc, nota: p.nota.slice(0, 60), data_entrada: p.data_entrada, quantidade: p.quantidade, motivo,
-            custo_unitario: custo, lote: String(p.lote).slice(0, 60), validade: p.validade && ISO.test(p.validade) ? p.validade : null, observacao: (p.observacao ?? '').slice(0, 500), origem: 'recebimento', origem_ref: p.ref, registrado_por: p.contado_por ?? por,
-          }))
-          await historico(db, dev, 'produto incluído', `${p.descricao}: ${p.quantidade} (da conferência de recebimento #${p.auditoria_id})`, por)
-          n++
-        } catch (e) { if (!(e instanceof AvErro && /duplicate|unique/i.test(e.message))) throw e }
+        const alvo = await alvoPorRef(db, p.ref); if (!alvo) continue
+        const x = await aplicarNoControle(db, alvo, p.quantidade, por, { motivo, origem: 'recebimento', data: (p.contado_em ?? '').slice(0, 10) || undefined })
+        if (x.acao === 'incluida') n++
       }
       return { ok: true, importados: n }
     }
@@ -325,7 +616,6 @@ export async function avAcao(db: Supabase, acao: string, b: Record<string, unkno
       return { ok: true }
     }
     case 'dados': {
-      // Estoquista, motorista, NF de devolução e observação (sem mudar a situação).
       const id = idOk(b.id); if (!id) throw new AvErro('Devolução inválida.')
       const d = await devolucao(db, id)
       const novo = { estoquista: txt(b.estoquista ?? d.estoquista, 120), motorista: txt(b.motorista ?? d.motorista, 120), nf_devolucao: txt(b.nf_devolucao ?? d.nf_devolucao, 60), observacao: txt(b.observacao ?? d.observacao, 1000) }
@@ -341,6 +631,9 @@ export async function avAcao(db: Supabase, acao: string, b: Record<string, unkno
       if (d.status === 'enviada' || d.status === 'resolvida') {
         if (txt(b.confirmacao, 20).toUpperCase() !== 'EXCLUIR') throw new AvErro('Esta devolução já foi enviada ao fornecedor. Para excluir, digite EXCLUIR na confirmação.')
       }
+      // Avarias ligadas à conferência de recebimento: zera lá também (conferência aberta), para as duas telas baterem.
+      const ligados = (await db_(db.select<Record<string, unknown>>('av_item', `select=*&devolucao_id=eq.${id}&origem_ref=not.is.null`))).map(normItem)
+      for (const l of ligados) { const alvo = await alvoPorRef(db, l.origem_ref); if (alvo && !alvo.fechada) await gravarAvariadoRec(db, alvo, null, por) }
       await db_(db.deleteWhere('av_devolucao', `id=eq.${id}`))
       return { ok: true }
     }

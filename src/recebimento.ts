@@ -796,6 +796,12 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
     { id: 'ajuste', nome: 'Estoque ajustado', ok: contados === saida.length && saida.length > 0 && saida.every(i => !i.ajuste || Math.abs(i.ajuste) < 0.001), detalhe: `${saida.filter(i => i.ajuste && Math.abs(i.ajuste) >= 0.001).length} produto(s) com ajuste pendente` },
     { id: 'fechada', nome: 'Conferência fechada', ok: aud.status === 'fechada', detalhe: aud.status === 'fechada' ? `por ${aud.fechado_por ?? '—'} em ${br(diaDe(aud.fechado_em!))}` : 'aberta' },
   ]
+  // Avaria de cada produto no Controle de avaria (a mesma avaria: av_item.origem_ref = "<conferência>:<item>").
+  const avarias = await db.select<{ origem_ref: string; devolucao_id: number; quantidade: number; motivo: string }>('av_item', `origem_ref=like.${aud.id}:*&select=origem_ref,devolucao_id,quantidade,motivo`).catch(() => [])
+  const devsAv = avarias.length ? await db.select<{ id: number; status: string }>('av_devolucao', `id=in.(${[...new Set(avarias.map(x => Number(x.devolucao_id)))].join(',')})&select=id,status`).catch(() => []) : []
+  const stAv = new Map(devsAv.map(d => [Number(d.id), d.status]))
+  const avDe = new Map(avarias.map(x => [x.origem_ref.slice(String(aud.id).length + 1), { devolucao_id: Number(x.devolucao_id), status: stAv.get(Number(x.devolucao_id)) ?? null, quantidade: Number(x.quantidade), motivo: x.motivo }]))
+  for (const it of saida) (it as typeof it & { avaria?: unknown }).avaria = avDe.get(it.chave) ?? null
   return {
     auditoria: { ...aud, titulo: tituloDe(aud.titulo, notasRow) },
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
