@@ -6,8 +6,8 @@
 //  3. Preço: custo da nota (custo de reposição) × as 3 últimas compras normais; pago a mais = (custo − menor) × qtd.
 //     Markup padrão (×1,59) sobre o custo de reposição: preço de referência; deixa de ganhar = (ref − preço) × estoque.
 //     Margem real sobre o custo correto.
-//  4. Contagem: recebido (o que chegou na caixa), avariado e físico (o que já havia na loja, sem a mercadoria nova),
-//     contra a nota e contra o sistema. Ajuste = (físico − sistema sem a nota) + (recebido − nota) − avariado.
+//  4. Contagem: recebido (o que chegou na caixa), avariado (volta ao fornecedor) e físico (o que há na loja, contando as avariadas),
+//     contra a nota e contra o sistema. Ajuste no ERP = loja (físico + recebido se a nota não entrou) − sistema com a nota integral.
 //  5. Lançamento no ERP (quando já houver): natureza de bonificação, conta a pagar, situação, quantidade, fator de
 //     embalagem, custo lançado × correto, lote e validade × XML, linhas sem produto, atraso.
 // O ERP é só leitura: os ajustes são feitos no ERP pela equipe; aqui o sistema aponta o que fazer e confere depois.
@@ -751,14 +751,15 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       const depoisDoLanc = datasLanc.length > 0 && c.contado_em >= datasLanc[datasLanc.length - 1]
       item.contagem_apos_lancamento = depoisDoLanc
       item.sistema_contagem = sisM
-      // Diferença da loja antes desta mercadoria: contagem depois do lançamento tira o que chegou (recebido − avariado) e o que entrou no sistema.
+      // A nota entra integral no ERP e as avariadas continuam na loja (separadas) até a devolução: entram na contagem.
+      // Diferença da loja antes desta mercadoria: contagem depois do lançamento tira o que chegou (recebido, com as avariadas) e o que entrou no sistema.
       if (fis !== null && sisM !== null) {
-        const chegou = (rec ?? item.qtd_total) - ava
+        const chegou = rec ?? item.qtd_total
         item.dif_estoque = r4(depoisDoLanc ? (fis - chegou) - (sisM - item.qtd_lancada) : fis - sisM)
-        // Conciliação: loja (físico, mais o que chegou se a nota ainda não entrou) × sistema (com a nota) menos o avariado,
-        // que sai do sistema pela devolução ao fornecedor (Controle de avaria), não por ajuste. O ajuste no ERP é só o resto.
+        // Conciliação: loja (físico, com as avariadas, mais o que chegou se a nota ainda não entrou) × sistema com a nota integral.
+        // O ajuste no ERP é a diferença; o avariado sai depois, pela nota de devolução ao fornecedor (Controle de avaria).
         item.esperado_depois = r4(depoisDoLanc ? fis : fis + chegou)
-        item.sistema_depois = r4((depoisDoLanc ? sisM : sisM + item.qtd_total) - ava)
+        item.sistema_depois = r4(depoisDoLanc ? sisM : sisM + item.qtd_total)
         item.ajuste = r4(item.esperado_depois - item.sistema_depois)
         item.valor_dif_estoque = r2(item.dif_estoque * (item.novo_custo_medio ?? item.custo_medio ?? item.custo_correto))
         if (Math.abs(item.dif_estoque) > 0.001) add({ nivel: 'erro', codigo: 'divergencia_estoque', texto: (depoisDoLanc ? `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })} havia ${q(fis)} un. na loja (${q(chegou)} desta entrega + ${q(fis - chegou)} de antes) e o sistema tinha ${q(sisM)} (${q(item.qtd_lancada)} desta nota + ${q(sisM - item.qtd_lancada)} de antes).` : `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })}, sem a mercadoria nova, havia ${q(fis)} un. na loja e o sistema tinha ${q(sisM)}.`) + ` ${item.dif_estoque < 0 ? 'Faltam' : 'Sobram'} ${q(Math.abs(item.dif_estoque))} un. (${fmt(Math.abs(item.valor_dif_estoque))}).`, impacto: Math.abs(item.valor_dif_estoque), acao: item.dif_estoque < 0 ? 'Procure em outros locais (depósito, vitrine, cadastro B.O). Não achando, faça o ajuste de saída no ERP com o motivo e veja no Log de movimentações quem lançou as últimas saídas.' : 'Procure venda lançada em outro cadastro ou entrada não lançada. Confirmado, faça o ajuste de entrada no ERP.' })

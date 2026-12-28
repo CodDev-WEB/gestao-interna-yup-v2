@@ -336,7 +336,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
 
       <section className="panel rec-sec">
         <div className="panel-head">
-          <div><h2>Conferência física</h2><p><b>Nota</b>: o que a nota fiscal diz que vem. <b>Recebido</b>: o que chegou de verdade. <b>Avariado</b>: o que volta para o fornecedor (entra sozinho no Controle de avaria, na devolução do fornecedor). <b>Físico na loja</b>: o que há na loja hoje; conte mesmo se a nota ainda não entrou no ERP (aí o sistema soma o físico com o que chegou). <b>Sistema na contagem</b>: o saldo do ERP gravado ao salvar. <b>Ajuste no ERP</b>: o que falta lançar para o físico bater com o sistema, já sem o avariado, que sai pela devolução</p></div>
+          <div><h2>Conferência física</h2><p><b>Nota</b>: o que a nota fiscal diz que vem. <b>Recebido</b>: o que chegou de verdade. <b>Avariado</b>: o que volta para o fornecedor (entra sozinho no Controle de avaria, na devolução do fornecedor). <b>Físico na loja</b>: o que há na loja hoje, <b>contando as avariadas</b> (a nota entra integral no ERP; elas só saem depois, pela nota de devolução). Conte mesmo se a nota ainda não entrou no ERP: aí o sistema soma o físico com o que chegou. <b>Sistema na contagem</b>: o saldo do ERP gravado ao salvar. <b>Ajuste no ERP</b>: o que falta lançar no ERP para o físico bater com o sistema</p></div>
           <div className="rec-botoes" data-exportar="nao">
             {([false, true] as const).map(cega => (
             <button key={String(cega)} type="button" className="btn secondary small" disabled={gerandoFolha}
@@ -380,14 +380,14 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
                 <td data-label="Sistema na contagem" className="r"><div className="log-cel">{i.sistema_contagem !== null ? <>{dec(i.sistema_contagem)}<small>{i.contagem_apos_lancamento ? 'com esta nota' : 'sem esta nota'} · {i.contagem ? new Date(i.contagem.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' }) : ''}</small></> : i.estoque_sistema === null ? '—' : <>{dec(i.estoque_sistema)}<small>agora{i.lancado ? ' · nota já lançada: conte com a mercadoria nova' : ' · conte sem a mercadoria nova'}</small></>}</div></td>
                 <td data-label="Fornecedor" className="r"><span className={i.dif_fornecedor ? 'bon-ruim' : ''}>{sinal(i.dif_fornecedor)}</span></td>
                 <td data-label="Físico × sistema" className="r"><div className="log-cel"><span className={i.dif_estoque ? 'bon-ruim' : ''}>{sinal(i.dif_estoque)}</span>{i.valor_dif_estoque ? <small>{brl(i.valor_dif_estoque)}</small> : null}</div></td>
-                <td data-label="Ajuste no ERP" className="r"><div className="log-cel"><b className={i.ajuste ? 'bon-ruim' : ''}>{sinal(i.ajuste)}</b>{i.esperado_depois !== null && <small>loja {dec(i.esperado_depois)} · sistema {i.sistema_depois === null ? '—' : dec(i.sistema_depois)}{i.contagem?.avariado ? ` (já sem ${dec(i.contagem.avariado)} da devolução)` : ''}</small>}</div></td>
+                <td data-label="Ajuste no ERP" className="r"><div className="log-cel"><b className={i.ajuste ? 'bon-ruim' : ''}>{sinal(i.ajuste)}</b>{i.esperado_depois !== null && <small>loja {dec(i.esperado_depois)} · sistema {i.sistema_depois === null ? '—' : dec(i.sistema_depois)}</small>}</div></td>
                 <td data-label="Obs."><input className="rec-obs" aria-label={`Observação de ${nomeDe(i)}`} value={valor(i, 'observacao')} onChange={e => mudar(i, 'observacao', e.target.value)} disabled={fechada} maxLength={500} /></td>
               </tr>
               {vincular === i.chave && <tr className="rec-vinc-linha" data-exportar="nao"><td colSpan={10}><Vincular item={i} fechar={() => setVincular(null)} salvar={c => acao('vincular', c, 'Vínculo salvo.').then(ok => { if (ok) setVincular(null) })} /></td></tr>}
             </Fragment>))}</tbody>
         </table></div>
         {comAjuste.length > 0 && <div className="notice info rec-ajustes"><ClipboardCheck size={18} aria-hidden /><div><b>Ajustes a fazer no ERP depois do lançamento</b>
-          <ul>{comAjuste.map(i => <li key={i.chave}>{nomeDe(i)}: {i.ajuste! > 0 ? 'entrada' : 'saída'} de {dec(Math.abs(i.ajuste!))} un. (sistema {dec(i.sistema_depois ?? 0)} → {dec(i.esperado_depois ?? 0)}){i.dif_fornecedor && i.dif_fornecedor < 0 ? ` · inclui ${dec(-i.dif_fornecedor)} que o fornecedor não entregou (cobrar)` : ''}{i.contagem?.avariado ? ` · as ${dec(i.contagem.avariado)} avariadas saem pela devolução ao fornecedor, não por ajuste` : ''}</li>)}</ul></div></div>}
+          <ul>{comAjuste.map(i => <li key={i.chave}>{nomeDe(i)}: {i.ajuste! > 0 ? 'entrada' : 'saída'} de {dec(Math.abs(i.ajuste!))} un. (sistema {dec(i.sistema_depois ?? 0)} → {dec(i.esperado_depois ?? 0)}){i.dif_fornecedor && i.dif_fornecedor < 0 ? ` · inclui ${dec(-i.dif_fornecedor)} que o fornecedor não entregou (cobrar)` : ''}</li>)}</ul></div></div>}
       </section>
 
       <section className="panel rec-sec">
