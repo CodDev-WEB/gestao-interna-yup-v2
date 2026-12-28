@@ -135,16 +135,22 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Resp
   const vTot = itens.reduce((a, i) => a + (i.custo_unitario ?? 0) * i.quantidade, 0)
   const e2 = o.empresa
   const gapA = 24, wa = (util - 2 * gapA) / 3
+  // Nome e função são medidos e empilhados: nome longo quebra em linhas e a função desce junto, sem sobrepor.
   const assinatura = (x: number, yl: number, nome: string, funcao: string) => {
     pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(x, yl, x + wa, yl)
-    if (nome) { fonte('bold', 8, COR.tinta); pdf.text(limpo(nome), x + wa / 2, yl + 10, { align: 'center', maxWidth: wa }) }
-    fonte('normal', 7, COR.cinza); pdf.text(limpo(funcao), x + wa / 2, yl + 19, { align: 'center', maxWidth: wa })
+    let yt = yl + 10
+    if (nome) {
+      fonte('bold', 8, COR.tinta); const ls = pdf.splitTextToSize(limpo(nome), wa - 4) as string[]
+      ls.forEach((l, k) => pdf.text(l, x + wa / 2, yt + k * 9.5, { align: 'center' })); yt += ls.length * 9.5
+    } else yt += 9.5 // sem nome: a função fica na mesma altura das outras colunas
+    fonte('normal', 7, COR.cinza); const lf = pdf.splitTextToSize(limpo(funcao), wa - 4) as string[]
+    lf.forEach((l, k) => pdf.text(l, x + wa / 2, yt + k * 8.5, { align: 'center' }))
   }
   const caixa = (x: number, yc: number, marcada: boolean) => {
     pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.8); pdf.rect(x, yc - 8, 9, 9)
     if (marcada) { pdf.setLineWidth(1.1); pdf.line(x + 1.8, yc - 6.2, x + 7.2, yc - 0.8); pdf.line(x + 7.2, yc - 6.2, x + 1.8, yc - 0.8) }
   }
-  const hBloco = 150
+  const hBloco = 162
   if (y + hBloco > H - rodape) { pdf.addPage(); y = topoPaginas + 4 }
 
   // 1) Entrega da mercadoria.
@@ -170,7 +176,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Resp
     caixa(x, yc, d.forma_credito === chave)
     fonte('bold', 8.5, COR.tinta); pdf.text(rot, x + 14, yc); const wr = pdf.getTextWidth(rot)
     fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`(${setor})`), x + 14 + wr + 4, yc)
-    assinatura(x, yl2, nome, `Responsável pela avaria · ${setor} · data e assinatura`)
+    assinatura(x, yl2, nome, `Responsável pela avaria (${setor}) · data e assinatura`)
   })
   // Terceira coluna: quem do fornecedor confirma a compensação.
   assinatura(ML + 2 * (wa + gapA), yl2, '', 'Fornecedor · confirma a compensação')
