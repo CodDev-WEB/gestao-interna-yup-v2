@@ -4,11 +4,11 @@
 // O documento de auditoria sai pelos botões Excel/PDF do topo (lêem a tela inteira).
 
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Printer, Receipt, Save, Search, Settings, Tag, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
+import { ArrowLeft, Boxes, FileText, CircleAlert, ClipboardCheck, FileUp, Gift, Link2, Lock, LockOpen, Percent, Printer, EyeOff, Receipt, Save, Search, Settings, Tag, Trash2, TrendingDown, TriangleAlert, Truck } from 'lucide-react'
 import { api, useApi } from '../api'
 import { brl, dec, int, pct } from '../format'
 import { Empty, ErrorState, Loading, Metric, PageHead, useParam } from '../ui'
-import { abrirFolhaConferencia } from '../folhaConferencia'
+import { baixarFolhaConferencia } from '../folhaConferencia'
 
 type Lote = { lote: string; qtd: number | null; validade: string | null; nota: string; bonificacao: boolean }
 type Cont = { recebido: number | null; avariado: number | null; fisico: number | null; observacao: string; contado_por: string | null; contado_em: string }
@@ -212,6 +212,7 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
   const [salvando, setSalvando] = useState(false)
   const [msg, setMsg] = useState<{ tipo: 'ok' | 'erro'; txt: string } | null>(null)
   const [vincular, setVincular] = useState<string | null>(null)
+  const [gerandoFolha, setGerandoFolha] = useState(false)
   const [obs, setObs] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const fechada = d?.auditoria.status === 'fechada'
@@ -331,14 +332,22 @@ function DetalheRec({ id, voltar }: { id: number; voltar: () => void }) {
         <div className="panel-head">
           <div><h2>Conferência física</h2><p>Recebido: o que chegou (contado na caixa). Avariado: chegou quebrado ou vencido. Físico na loja: conte o que há na loja agora. Se a nota <b>já foi lançada</b> no ERP, conte tudo, inclusive o que chegou (sem as avariadas); se <b>ainda não foi lançada</b>, conte sem a mercadoria nova. Ao salvar, o sistema grava o saldo do ERP daquele instante e compara com ele.</p></div>
           <div className="rec-botoes" data-exportar="nao">
-            <button type="button" className="btn secondary small" title="Lista dos produtos a conferir, com espaços para anotar à mão. Imprima ou salve em PDF."
-              onClick={() => abrirFolhaConferencia({
-                id: d.auditoria.id, titulo: d.auditoria.titulo,
-                notas: d.notas.map(n => ({ numero: n.numero, serie: n.serie, emissao: n.emissao, emitente: n.emit.nome, lancada: !!n.erp, bonificacao: n.bonificacao })),
-                itens: d.itens.map(i => ({ nome: nomeDe(i), codigo: i.idmercadoriavariacao, ean: i.ean, cprod: i.cprod, unidade: i.unidade, fator: i.fator,
-                  qtd_total: i.qtd_total, qtd_faturada: i.qtd_faturada, qtd_bonificada: i.qtd_bonificada, qtd_faturada_nota: i.qtd_faturada_nota, qtd_bonificada_nota: i.qtd_bonificada_nota,
-                  lotes: i.lotes, lancado: i.lancado, notas: i.notas })),
-              })}><Printer size={15} aria-hidden />Folha para conferir (PDF)</button>
+            {([false, true] as const).map(cega => (
+            <button key={String(cega)} type="button" className="btn secondary small" disabled={gerandoFolha}
+              title={cega ? 'Mesma folha, sem a quantidade da nota: quem confere conta sem saber quanto deveria ter.' : 'PDF com os produtos a conferir e espaços para anotar à mão (recebido, avariado, físico na loja, observação).'}
+              onClick={async () => {
+                setGerandoFolha(true)
+                try {
+                  await baixarFolhaConferencia({
+                    id: d.auditoria.id, titulo: d.auditoria.titulo, cega,
+                    notas: d.notas.map(n => ({ numero: n.numero, serie: n.serie, emissao: n.emissao, emitente: n.emit.nome, lancada: !!n.erp, bonificacao: n.bonificacao })),
+                    itens: d.itens.map(i => ({ nome: nomeDe(i), codigo: i.idmercadoriavariacao, ean: i.ean, cprod: i.cprod, unidade: i.unidade, fator: i.fator,
+                      qtd_total: i.qtd_total, qtd_faturada: i.qtd_faturada, qtd_bonificada: i.qtd_bonificada, qtd_faturada_nota: i.qtd_faturada_nota, qtd_bonificada_nota: i.qtd_bonificada_nota,
+                      lotes: i.lotes, lancado: i.lancado, notas: i.notas })),
+                  })
+                } catch (e) { setMsg({ tipo: 'erro', txt: `Não foi possível gerar o PDF: ${e instanceof Error ? e.message : String(e)}` }) }
+                finally { setGerandoFolha(false) }
+              }}>{cega ? <><EyeOff size={15} aria-hidden />Folha às cegas</> : <><Printer size={15} aria-hidden />{gerandoFolha ? 'Gerando…' : 'Folha para conferir (PDF)'}</>}</button>))}
           {!fechada && <>
             <button type="button" className="btn secondary small" onClick={preencherNota} title="Preenche o recebido com a quantidade da nota nos itens ainda sem contagem">Recebido = nota</button>
             <button type="button" className="btn small" onClick={salvar} disabled={!pendentes || salvando}><Save size={15} aria-hidden />{salvando ? 'Salvando…' : `Salvar contagem${pendentes ? ` (${pendentes})` : ''}`}</button>

@@ -32,8 +32,8 @@ export type Documento = { titulo: string; subtitulo?: string; secoes: Secao[]; a
 
 const FMT_EXCEL: Record<Tipo, string | undefined> = { texto: undefined, moeda: '"R$" #,##0.00;[Red]-"R$" #,##0.00', numero: '#,##0.###', inteiro: '#,##0', pct: '0.00"%"', data: 'dd/mm/yyyy' }
 
-const nomeArquivo = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'relatorio'
-const carimbo = () => new Date().toLocaleString('pt-BR', { timeZone: 'America/Belem' })
+export const nomeArquivo = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'relatorio'
+export const carimbo = () => new Date().toLocaleString('pt-BR', { timeZone: 'America/Belem' })
 
 function valorNumero(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null
@@ -102,16 +102,16 @@ export async function baixarExcel(doc: Documento) {
 // alinhados à direita que nunca quebram no meio, texto de apoio como 2ª linha da célula, totais alinhados às colunas
 // e rodapé com "página X de Y". Repete um cabeçalho compacto nas demais páginas.
 
-const COR = { tinta: [29, 29, 31] as const, cinza: [110, 110, 115] as const, linha: [222, 222, 228] as const, fundo: [246, 246, 248] as const, marca: [11, 127, 137] as const, cabecalho: [24, 37, 51] as const }
-const MARGEM = 40
+export const COR = { tinta: [29, 29, 31] as const, cinza: [110, 110, 115] as const, linha: [222, 222, 228] as const, fundo: [246, 246, 248] as const, marca: [11, 127, 137] as const, cabecalho: [24, 37, 51] as const }
+export const MARGEM = 40
 /** A fonte do PDF (Helvetica) não tem alguns símbolos: troca setas e sinal de menos e tira o que não seria desenhado. */
-const limpo = (x: unknown) => String(x ?? '')
+export const limpo = (x: unknown) => String(x ?? '')
   .replace(/\s*[→⟶➔]\s*/g, ' -> ').replace(/[▲↑⬆]\s*\+?/g, '+').replace(/[▼↓⬇]\s*[-−]?/g, '-')
   .replace(/[−‒–]/g, '-').replace(/[  ]/g, ' ')
   .replace(/[^\x00-\xff—…•›‘’“”€]/g, '')
   .replace(/[ \t]{2,}/g, ' ').replace(/ ?\n ?/g, '\n').trim()
 
-async function logoDataUrl(): Promise<{ url: string; w: number; h: number } | null> {
+export async function logoDataUrl(): Promise<{ url: string; w: number; h: number } | null> {
   try {
     const blob = await (await fetch(logoUrl)).blob()
     const url = await new Promise<string>((ok, erro) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = erro; r.readAsDataURL(blob) })
