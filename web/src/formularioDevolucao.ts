@@ -6,9 +6,10 @@
 import { COR, carimbo, limpo, logoDataUrl, nomeArquivo } from './exportar'
 
 export type EmpresaForm = { empresa: string; fantasia: string; cnpj: string; endereco: string; email: string; telefone: string }
+export type Responsaveis = { resp_bonificacao_setor?: string; resp_bonificacao_nome?: string; resp_boleto_setor?: string; resp_boleto_nome?: string }
 export type FornecedorForm = { empresa: string; fantasia: string; cnpj: string; ie: string; endereco: string; telefone: string; email: string }
 export type ItemForm = { data: string; nota: string; idmercadoriavariacao: number | null; codigobarras: string | null; codigo_fornecedor?: string; descricao: string; quantidade: number; motivo: string; lote: string; validade: string | null; custo_unitario: number | null; registrado_por: string | null }
-export type DevolucaoForm = { id: number; fornecedor: string; estoquista: string; motorista: string; nf_devolucao: string; coletado_em: string | null; observacao: string }
+export type DevolucaoForm = { id: number; fornecedor: string; estoquista: string; motorista: string; nf_devolucao: string; coletado_em: string | null; observacao: string; forma_credito?: 'bonificacao' | 'boleto' | null }
 
 const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
 const dinheiro = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -18,7 +19,7 @@ const CM = 72 / 2.54, ML = 3 * CM, MR = 2 * CM, MT = 3 * CM, MB = 2 * CM
 const rgb = (c: readonly number[]) => [c[0], c[1], c[2]] as [number, number, number]
 
 /** comValores: inclui custo unitário e total (para o fornecedor conferir o crédito). */
-export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; fornecedor?: FornecedorForm | null; devolucao: DevolucaoForm; itens: ItemForm[]; comValores: boolean }) {
+export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Responsaveis; fornecedor?: FornecedorForm | null; devolucao: DevolucaoForm; itens: ItemForm[]; comValores: boolean }) {
   const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logoDataUrl()])
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
   const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), util = W - (ML + MR)
@@ -127,7 +128,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; forne
   })
   y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 9
   fonte('normal', 6.8, COR.cinza); pdf.text(`Fonte: notas fiscais de entrada e registro de avarias da loja (${gerado.slice(0, 10)}).`, ML, y)
-  y += 46
+  y += 32
 
   // Assinaturas: quem entregou, quem levou e quem recebeu no fornecedor.
   if (y + 30 > H - rodape) { pdf.addPage(); y = topoPaginas + 50 }
@@ -138,6 +139,35 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; forne
     if (nome) { fonte('normal', 9, COR.tinta); pdf.text(limpo(nome), x, y - 5) }
     pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(x, y, x + wa, y)
     fonte('normal', 8, COR.cinza); pdf.text(`${rot} · nome, data e assinatura`, x, y + 11)
+  })
+
+  // Termo de compensação da avaria (bonificação ou boleto): como o fornecedor compensa o valor e quem responde por cada forma.
+  y += 18
+  const hTermo = 64
+  if (y + hTermo > H - rodape) { pdf.addPage(); y = topoPaginas + 4 }
+  pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.6); pdf.roundedRect(ML, y, util, hTermo, 3, 3, 'S')
+  let yt = y + 14
+  const vTot = itens.reduce((a, i) => a + (i.custo_unitario ?? 0) * i.quantidade, 0)
+  fonte('bold', 9.5, COR.tinta); pdf.text('Termo de compensação da avaria', ML + 10, yt)
+  fonte('normal', 7.5, COR.cinza)
+  pdf.text(limpo(`O fornecedor compensa ${vTot > 0 ? `R$ ${dinheiro(vTot)} ` : 'o valor '}desta devolução na forma marcada: bonificação (em mercadoria) ou boleto (abatimento ou ressarcimento).`), ML + 10 + pdf.getTextWidth('Termo de compensação da avaria') * 9.5 / 7.5 + 14, yt, { maxWidth: util - 200 })
+  yt += 22
+  const e2 = o.empresa
+  const opcoes: [string, 'bonificacao' | 'boleto', string, string][] = [
+    ['Bonificação', 'bonificacao', e2.resp_bonificacao_setor || 'Compras', e2.resp_bonificacao_nome || ''],
+    ['Boleto', 'boleto', e2.resp_boleto_setor || 'Financeiro', e2.resp_boleto_nome || ''],
+  ]
+  const wo = (util - 20 - 30) / 2
+  opcoes.forEach(([rot, chave, setor, nome], k) => {
+    const x = ML + 10 + k * (wo + 30)
+    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.8); pdf.rect(x, yt - 8, 10, 10)
+    if (d.forma_credito === chave) { pdf.setLineWidth(1.2); pdf.line(x + 2, yt - 6, x + 8, yt); pdf.line(x + 8, yt - 6, x + 2, yt) }
+    fonte('bold', 9, COR.tinta); pdf.text(rot, x + 16, yt)
+    const xl = x + 16 + 62
+    fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`Responsável: ${setor}${nome ? ` · ${nome}` : ''}`), xl, yt - 1)
+    // Linha de assinatura do responsável, logo abaixo.
+    pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(xl, yt + 14, x + wo, yt + 14)
+    fonte('normal', 7, COR.cinza); pdf.text('data e assinatura', xl, yt + 22)
   })
 
   const total = pdf.getNumberOfPages()

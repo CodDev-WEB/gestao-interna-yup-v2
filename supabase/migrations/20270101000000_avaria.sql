@@ -82,6 +82,15 @@ create index if not exists av_historico_dev_idx on public.av_historico (devoluca
 -- Para quem já rodou a primeira versão deste arquivo.
 alter table public.av_devolucao add column if not exists cnpj_fornecedor text not null default '';
 alter table public.av_item add column if not exists codigo_fornecedor text not null default '';
+-- Como o fornecedor paga a devolução (bonificação ou boleto) e quem responde por cada forma.
+alter table public.av_config add column if not exists resp_bonificacao_setor text not null default 'Compras';
+alter table public.av_config add column if not exists resp_bonificacao_nome text not null default '';
+alter table public.av_config add column if not exists resp_boleto_setor text not null default 'Financeiro';
+alter table public.av_config add column if not exists resp_boleto_nome text not null default '';
+alter table public.av_devolucao add column if not exists forma_credito text;
+do $$ begin
+  alter table public.av_devolucao add constraint av_devolucao_forma_credito_check check (forma_credito in ('bonificacao', 'boleto'));
+exception when duplicate_object then null; end $$;
 
 alter table public.av_config enable row level security;
 alter table public.av_devolucao enable row level security;

@@ -2795,3 +2795,5 @@ tr.av-mudou td { background: var(--gold-soft); }
 .av-est label { font-weight: 600; font-size: 13px; }
 .av-est .input { flex: 1 1 240px; max-width: 360px; }
 .av-est small { flex-basis: 100%; }
+.av-est-rot { font-weight: 600; font-size: 13px; }
+.av-sub-tit { font-size: 13px; margin: 8px 0 0; }

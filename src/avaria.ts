@@ -36,7 +36,7 @@ const hoje = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10
 
 type Dev = {
   id: number; idfornecedor: number | null; fornecedor: string; cnpj_fornecedor: string; status: typeof STATUS[number]; estoquista: string; motorista: string; coletado_em: string | null
-  nf_devolucao: string; resolucao: string | null; valor_resolvido: number | null; resolvido_em: string | null; observacao: string; criado_por: string | null; criado_em: string; atualizado_em: string
+  nf_devolucao: string; forma_credito: 'bonificacao' | 'boleto' | null; resolucao: string | null; valor_resolvido: number | null; resolvido_em: string | null; observacao: string; criado_por: string | null; criado_em: string; atualizado_em: string
 }
 type It = {
   id: number; devolucao_id: number; data: string; idmercadoriavariacao: number | null; descricao: string; codigobarras: string | null; codigo_fornecedor: string; iddocumento_entrada: number | null
@@ -125,8 +125,8 @@ async function ultimoDest(db: Supabase) {
 }
 
 export async function avConfig(db: Supabase) {
-  const [c] = await db_(db.select<Record<string, unknown>>('av_config', 'select=empresa,fantasia,cnpj,endereco,email,telefone,motivos&limit=1'))
-  return c ?? { empresa: '', fantasia: '', cnpj: '', endereco: '', email: '', telefone: '', motivos: ['Avaria'] }
+  const [c] = await db_(db.select<Record<string, unknown>>('av_config', 'select=empresa,fantasia,cnpj,endereco,email,telefone,motivos,resp_bonificacao_setor,resp_bonificacao_nome,resp_boleto_setor,resp_boleto_nome&limit=1'))
+  return c ?? { empresa: '', fantasia: '', cnpj: '', endereco: '', email: '', telefone: '', motivos: ['Avaria'], resp_bonificacao_setor: 'Compras', resp_bonificacao_nome: '', resp_boleto_setor: 'Financeiro', resp_boleto_nome: '' }
 }
 /** Dados da empresa para o formulário: o preenchido em "Dados do formulário" e, no que faltar, o XML da última nota recebida. */
 export async function avConfigComXml(db: Supabase) {
@@ -534,7 +534,9 @@ export async function avAcao(db: Supabase, acao: string, b: Record<string, unkno
       if (motivos && !motivos.length) throw new AvErro('Deixe pelo menos um motivo.')
       await db_(db.upsert('av_config', [{
         id: true, empresa: txt(b.empresa, 200), fantasia: txt(b.fantasia, 200), cnpj: txt(b.cnpj, 30), endereco: txt(b.endereco, 300),
-        email: txt(b.email, 200), telefone: txt(b.telefone, 60), ...(motivos ? { motivos } : {}), atualizado_por: por, atualizado_em: new Date().toISOString(),
+        email: txt(b.email, 200), telefone: txt(b.telefone, 60),
+        resp_bonificacao_setor: txt(b.resp_bonificacao_setor, 80) || 'Compras', resp_bonificacao_nome: txt(b.resp_bonificacao_nome, 120),
+        resp_boleto_setor: txt(b.resp_boleto_setor, 80) || 'Financeiro', resp_boleto_nome: txt(b.resp_boleto_nome, 120), ...(motivos ? { motivos } : {}), atualizado_por: por, atualizado_em: new Date().toISOString(),
       }], 'id'))
       return { ok: true }
     }
@@ -701,10 +703,11 @@ export async function avAcao(db: Supabase, acao: string, b: Record<string, unkno
     case 'dados': {
       const id = idOk(b.id); if (!id) throw new AvErro('Devolução inválida.')
       const d = await devolucao(db, id)
-      const novo = { estoquista: txt(b.estoquista ?? d.estoquista, 120), motorista: txt(b.motorista ?? d.motorista, 120), nf_devolucao: txt(b.nf_devolucao ?? d.nf_devolucao, 60), observacao: txt(b.observacao ?? d.observacao, 1000) }
-      const mud = (Object.keys(novo) as (keyof typeof novo)[]).filter(k => novo[k] !== d[k])
+      const forma = b.forma_credito === undefined ? (d.forma_credito ?? '') : b.forma_credito === 'bonificacao' || b.forma_credito === 'boleto' ? b.forma_credito : ''
+      const novo = { estoquista: txt(b.estoquista ?? d.estoquista, 120), motorista: txt(b.motorista ?? d.motorista, 120), nf_devolucao: txt(b.nf_devolucao ?? d.nf_devolucao, 60), observacao: txt(b.observacao ?? d.observacao, 1000), forma_credito: forma }
+      const mud = (Object.keys(novo) as (keyof typeof novo)[]).filter(k => novo[k] !== (d[k] ?? ''))
       if (!mud.length) return { ok: true, sem_mudanca: true }
-      await db_(db.patch('av_devolucao', `id=eq.${id}`, { ...novo, atualizado_em: new Date().toISOString() }))
+      await db_(db.patch('av_devolucao', `id=eq.${id}`, { ...novo, forma_credito: novo.forma_credito || null, atualizado_em: new Date().toISOString() }))
       await historico(db, id, 'dados alterados', mud.map(k => `${k}: ${d[k] || '—'} → ${novo[k] || '—'}`).join('; '), por)
       return { ok: true }
     }

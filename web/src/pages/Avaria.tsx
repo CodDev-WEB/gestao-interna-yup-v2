@@ -6,15 +6,15 @@ import { AlertTriangle, ArrowLeft, Ban, CheckCircle2, ClipboardList, FileDown, P
 import { api, useApi } from '../api'
 import { brl, data, dec, int } from '../format'
 import { bipe, useLeitorUsb } from '../leitorUsb'
-import { baixarFormularioDevolucao, type EmpresaForm, type FornecedorForm } from '../formularioDevolucao'
+import { baixarFormularioDevolucao, type EmpresaForm, type FornecedorForm, type Responsaveis } from '../formularioDevolucao'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type Status = 'aberta' | 'aguardando_coleta' | 'enviada' | 'resolvida' | 'cancelada'
-type Config = EmpresaForm & { motivos: string[]; origem_xml?: boolean }
+type Config = EmpresaForm & Responsaveis & { motivos: string[]; origem_xml?: boolean }
 type DestXml = { cnpj: string; empresa: string; endereco: string; email: string; telefone: string }
 type Resumo = { itens: number; unidades: number; valor: number; sem_custo: number; primeira: string | null }
 type Dev = Resumo & {
-  id: number; idfornecedor: number | null; fornecedor: string; status: Status; estoquista: string; motorista: string; coletado_em: string | null; nf_devolucao: string
+  id: number; idfornecedor: number | null; fornecedor: string; status: Status; estoquista: string; motorista: string; coletado_em: string | null; nf_devolucao: string; forma_credito?: 'bonificacao' | 'boleto' | null
   resolucao: string | null; valor_resolvido: number | null; resolvido_em: string | null; observacao: string; criado_por: string | null; criado_em: string; atualizado_em: string
 }
 type Item = {
@@ -380,6 +380,9 @@ function ConfigForm({ config, xml, fechar }: { config: Config; xml: DestXml | nu
         {campo('empresa', 'Empresa (razão social)')}{campo('fantasia', 'Nome fantasia')}{campo('cnpj', 'CNPJ', '00.000.000/0000-00')}
         <div className="av-campo av-largo"><label htmlFor="avc-endereco">Endereço</label><input id="avc-endereco" className="input" value={c.endereco} onChange={e => setC({ ...c, endereco: e.target.value })} /></div>
         {campo('email', 'E-mail')}{campo('telefone', 'Telefone')}
+        <h3 className="av-largo av-sub-tit">Termo de compensação da avaria: responsáveis</h3>
+        {([['resp_bonificacao_setor', 'Bonificação: setor', 'Compras'], ['resp_bonificacao_nome', 'Bonificação: responsável', 'Nome'], ['resp_boleto_setor', 'Boleto: setor', 'Financeiro'], ['resp_boleto_nome', 'Boleto: responsável', 'Nome']] as const).map(([k, rot, ph]) =>
+          <div className="av-campo" key={k}><label htmlFor={`avc-${k}`}>{rot}</label><input id={`avc-${k}`} className="input" value={c[k] ?? ''} placeholder={ph} maxLength={120} onChange={e => setC({ ...c, [k]: e.target.value })} /></div>)}
         <div className="av-campo av-largo"><label htmlFor="avc-motivos">Motivos de devolução (um por linha)</label><textarea id="avc-motivos" className="input av-textarea" rows={5} value={motivos} onChange={e => setMotivos(e.target.value)} /></div>
         {erro && <div className="notice error av-largo" role="alert">{erro}</div>}
         <div className="av-acoes av-largo"><button type="button" className="btn secondary" onClick={fechar}>Cancelar</button><button type="submit" className="btn" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</button></div>
@@ -471,6 +474,13 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
       <section className="panel av-sec">
         <h2>Produtos devolvidos</h2>
         <p>As mesmas colunas do formulário de devolução. Valor = quantidade × custo da nota de entrada.</p>
+        <div className="av-est" role="radiogroup" aria-label="Termo de compensação da avaria">
+          <span className="av-est-rot">Compensação da avaria</span>
+          {([['bonificacao', 'Bonificação', d.config.resp_bonificacao_setor || 'Compras', d.config.resp_bonificacao_nome], ['boleto', 'Boleto', d.config.resp_boleto_setor || 'Financeiro', d.config.resp_boleto_nome]] as const).map(([k, rot, setor, nome]) =>
+            <label key={k} className="av-inline av-check"><input type="radio" name="av-forma" checked={v.forma_credito === k} onChange={() => acao('dados', { id: v.id, forma_credito: k }, `${rot} marcado no termo de compensação da avaria.`)} />{rot} <small className="muted">({setor}{nome ? ` · ${nome}` : ''})</small></label>)}
+          {v.forma_credito && <button type="button" className="link" onClick={() => acao('dados', { id: v.id, forma_credito: '' }, 'Forma desmarcada: o termo sai com as duas caixas em branco.')}>desmarcar</button>}
+          {!v.forma_credito && <small className="muted">Sem escolha, o termo sai com as duas caixas em branco para marcar à mão.</small>}
+        </div>
         <EstoquistaCampo v={v} salvar={nome => acao('dados', { id: v.id, estoquista: nome }, nome ? `Estoquista: ${nome}. Vale para todos os produtos desta devolução e sai no formulário.` : 'Estoquista apagado: o formulário sai com o campo em branco.')} />
         {!d.itens.length ? <Empty>Nenhum produto. Use "Incluir produto".</Empty> : (
           <div className="table-wrap cards-sm"><table>
