@@ -262,7 +262,7 @@ type Det = Awaited<ReturnType<typeof detalheRecebimento>>
 type ItemRec = Det['itens'][number]
 type AlvoRec = { auditoria_id: number; ref: string; fechada: boolean; titulo: string; item: ItemRec; avariado: number | null; existe: boolean; nota: Det['notas'][number] | undefined }
 
-const carregarRec = (db: Supabase, id: number) => detalheRecebimento(db, new URLSearchParams({ id: String(id) })) as Promise<Det>
+const carregarRec = (db: Supabase, id: number) => detalheRecebimento(db, new URLSearchParams({ id: String(id), leve: '1' })) as Promise<Det>
 function alvoDe(det: Det, achar: (i: ItemRec) => boolean): AlvoRec | null {
   const it = det.itens.find(achar)
   if (!it) return null
@@ -359,7 +359,9 @@ export async function salvarContagemComAvaria(db: Supabase, b: Record<string, un
   const id = idOk(b.auditoria_id)
   const linhas = Array.isArray(b.itens) ? (b.itens as Record<string, unknown>[]) : []
   if (!id) return salvarContagemRecebimento(db, b, quem)
-  const anteriores = await db.select<{ chave_item: string; recebido: number | null; avariado: number | null; fisico: number | null; observacao: string | null }>('rec_contagem', `auditoria_id=eq.${id}&select=chave_item,recebido,avariado,fisico,observacao`).catch(() => [])
+  // Um detalhe só da conferência (o Worker tem limite de consultas por pedido): serve para salvar e para ligar a avaria.
+  const det = await carregarRec(db, id)
+  const anteriores = det.itens.filter(i => i.contagem).map(i => ({ chave_item: i.chave, recebido: i.contagem!.recebido, avariado: i.contagem!.avariado, fisico: i.contagem!.fisico, observacao: i.contagem!.observacao }))
   const antes = new Map(anteriores.map(r => [r.chave_item, num(r.avariado)]))
   const antesTudo = new Map(anteriores.map(r => [r.chave_item, r]))
   const mudou = linhas.map(x => ({ chave: String(x?.chave_item ?? ''), novo: qtdOuNull(x?.avariado) })).filter(m => m.chave && (m.novo ?? 0) !== (antes.get(m.chave) ?? 0))
@@ -371,7 +373,7 @@ export async function salvarContagemComAvaria(db: Supabase, b: Record<string, un
       if (v && !podeEditar(v.dev)) throw new AvErro(`${v.item.descricao}: a avaria já está na devolução #${v.dev.id} ao fornecedor (${v.dev.status.replace('_', ' ')}). Para mudar a quantidade avariada, reabra a devolução no Controle de avaria.`)
     } catch (e) { if (e instanceof AvErro && e.message === AV_FALTA) { instalado = false; break } throw e }
   }
-  const r = await salvarContagemRecebimento(db, b, quem)
+  const r = await salvarContagemRecebimento(db, b, quem, det)
   // Histórico: o que mudou em cada produto (de → para), quem e quando. A correção substitui o valor; o erro fica registrado aqui.
   const fmt = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v))
   const hist: Record<string, unknown>[] = []
@@ -387,7 +389,6 @@ export async function salvarContagemComAvaria(db: Supabase, b: Record<string, un
   }
   if (hist.length) await db.insert('rec_contagem_historico', hist).catch(() => undefined)
   if (!instalado || !mudou.length) return r
-  const det = await carregarRec(db, id)
   const feito = { incluidas: 0, alteradas: 0, retiradas: 0, devolucoes: new Set<number>() }
   for (const m of mudou) {
     const alvo = alvoDe(det, i => i.chave === m.chave); if (!alvo) continue

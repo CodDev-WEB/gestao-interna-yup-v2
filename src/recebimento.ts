@@ -270,14 +270,14 @@ const qtdOuNull = (v: unknown, nome: string) => {
   return x
 }
 
-export async function salvarContagemRecebimento(db: Supabase, b: Record<string, unknown>, quem: string | null) {
+export async function salvarContagemRecebimento(db: Supabase, b: Record<string, unknown>, quem: string | null, detPronto?: Awaited<ReturnType<typeof detalheRecebimento>>) {
   const id = Number(b.auditoria_id)
   if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"auditoria_id" inválido.')
   if (!Array.isArray(b.itens) || !b.itens.length || b.itens.length > 500) throw new DashError('"itens" precisa ser uma lista de 1 a 500 contagens.')
   const [a] = await db.select<Auditoria>('rec_auditoria', `id=eq.${id}&select=id,status`).catch(e => { throw faltaTabela(e) })
   if (!a) throw new DashError('Conferência não encontrada.')
   if (a.status === 'fechada') throw new DashError('Esta conferência está fechada. Reabra para mudar a contagem.')
-  const det = await detalheRecebimento(db, new URLSearchParams({ id: String(id) }))
+  const det = detPronto ?? await detalheRecebimento(db, new URLSearchParams({ id: String(id), leve: '1' }))
   const porChave = new Map(det.itens.map(i => [i.chave, i]))
   const antes = new Map(det.itens.map(i => [i.chave, i.contagem]))
   const linhas = (b.itens as Record<string, unknown>[]).map(x => {
@@ -526,29 +526,35 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   const classe = new Map(abc.map(a => [Number(a.idmercadoriavariacao), a.classe]))
   const cont = new Map(conts.map(c => [c.chave_item, c]))
   // O espelho do ERP não é em tempo real: o saldo gravado ao salvar pode não ter as vendas/compras dos últimos minutos.
-  // Quando o histórico de estoque já alcançou a hora da contagem, usa o saldo do ERP exatamente naquele instante.
-  const [syncHist, syncVendas] = await Promise.all([
+  // Quando o histórico de estoque já alcançou a hora da contagem, usa o saldo do ERP exatamente naquele instante:
+  // o saldo antes do 1º movimento depois da contagem ou, sem movimento depois, o saldo atual. Poucas consultas (limite do Worker).
+  const leve = qs.get('leve') === '1'
+  const contFis = leve ? [] : conts.filter(c => c.idmercadoriavariacao && c.fisico !== null)
+  const [syncHist, syncVendas] = leve ? [[], []] : await Promise.all([
     db.select<{ last_synced_at: string | null }>('sync_state', 'select=last_synced_at&dataset=eq.mercadoria_estoque_historico').catch(() => []),
     db.select<{ datahora: string }>('vw_venda_item', 'select=datahora&order=datahora.desc&limit=1').catch(() => []),
   ])
   const histAte = syncHist[0]?.last_synced_at ?? null, vendasAte = syncVendas[0]?.datahora ?? null
-  const contFis = conts.filter(c => c.idmercadoriavariacao && c.fisico !== null)
-  const saldoNaHora = new Map<string, number>()
-  for (let k = 0; k < contFis.length; k += 10) {
-    await Promise.all(contFis.slice(k, k + 10).map(async c => {
-      if (!histAte || histAte < c.contado_em) return
-      const [h] = await db.select<{ qtdnovosaldo: Num }>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=eq.${c.idmercadoriavariacao}&_idlocalestoque=eq.1&datahora=lte.${encodeURIComponent(c.contado_em)}&sync_deleted_at=is.null&select=qtdnovosaldo&order=datahora.desc,_idhistorico.desc&limit=1`).catch(() => [])
-      if (h && h.qtdnovosaldo !== null) saldoNaHora.set(c.chave_item, n(h.qtdnovosaldo))
-    }))
-  }
-  // Vendas perto da contagem (2 h antes até agora): mostram o que pode ter saído enquanto se contava.
-  type Vd = { idmercadoriavariacao: number; datahora: string; qtd: Num }
-  const desdeV = contFis.length ? new Date(Math.min(...contFis.map(c => Date.parse(c.contado_em))) - 2 * 3600_000).toISOString() : null
   const idsV = [...new Set(contFis.map(c => Number(c.idmercadoriavariacao)))]
-  const vendasPerto = desdeV && idsV.length ? (await Promise.all(blocos(idsV).map(b => Promise.all([
-    db.selectAll<Vd>('vw_venda_item', `idmercadoriavariacao=in.(${b.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).catch(() => [] as Vd[]),
-    db.selectAll<Vd>('vw_devolucao_item', `idmercadoriavariacao=in.(${b.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).then(x => x.map(d => ({ ...d, qtd: -n(d.qtd) }))).catch(() => [] as Vd[]),
-  ]).then(([v, d]) => [...v, ...d])))).flat() : []
+  const minCont = contFis.length ? new Date(Math.min(...contFis.map(c => Date.parse(c.contado_em)))).toISOString() : null
+  type Mv = { idmercadoriavariacao: number; datahora: string; qtdsaldoatual: Num }
+  type Vd = { idmercadoriavariacao: number; datahora: string; qtd: Num }
+  const desdeV = minCont ? new Date(Date.parse(minCont) - 2 * 3600_000).toISOString() : null
+  const [movsDepois, vendasPerto] = idsV.length && minCont && desdeV ? await Promise.all([
+    db.selectAll<Mv>('erp_mercadoria_estoque_historico', `idmercadoriavariacao=in.(${idsV.join(',')})&_idlocalestoque=eq.1&datahora=gt.${encodeURIComponent(minCont)}&sync_deleted_at=is.null&select=idmercadoriavariacao,datahora,qtdsaldoatual&order=datahora.asc,_idhistorico.asc`).catch(() => [] as Mv[]),
+    Promise.all([
+      db.selectAll<Vd>('vw_venda_item', `idmercadoriavariacao=in.(${idsV.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).catch(() => [] as Vd[]),
+      db.selectAll<Vd>('vw_devolucao_item', `idmercadoriavariacao=in.(${idsV.join(',')})&datahora=gte.${encodeURIComponent(desdeV)}&select=idmercadoriavariacao,datahora,qtd`).then(x => x.map(d => ({ ...d, qtd: -n(d.qtd) }))).catch(() => [] as Vd[]),
+    ]).then(([v, d]) => [...v, ...d]),
+  ]) : [[] as Mv[], [] as Vd[]]
+  const saldoNaHora = new Map<string, number>()
+  for (const c of contFis) {
+    if (!histAte || histAte < c.contado_em) continue
+    const prox = movsDepois.find(m => Number(m.idmercadoriavariacao) === Number(c.idmercadoriavariacao) && m.datahora > c.contado_em && m.qtdsaldoatual !== null)
+    const atual = prod.get(Number(c.idmercadoriavariacao))?.estoque_atual
+    const v = prox ? n(prox.qtdsaldoatual) : atual === null || atual === undefined ? null : n(atual)
+    if (v !== null) saldoNaHora.set(c.chave_item, v)
+  }
 
   // ----- Achados da nota (cabeçalho)
   const lojaCnpjs = cfg.cnpj_loja
@@ -842,7 +848,7 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
   return {
     auditoria: { ...aud, titulo: tituloDe(aud.titulo, notasRow) },
     erp_lido: { historico_ate: histAte, vendas_ate: vendasAte },
-    historico_contagem: await db.select<{ id: number; chave_item: string; campo: string; de: string | null; para: string | null; por: string | null; em: string }>('rec_contagem_historico', `auditoria_id=eq.${id}&select=id,chave_item,campo,de,para,por,em&order=em.desc,id.desc&limit=1000`).catch(() => []),
+    historico_contagem: leve ? [] : await db.select<{ id: number; chave_item: string; campo: string; de: string | null; para: string | null; por: string | null; em: string }>('rec_contagem_historico', `auditoria_id=eq.${id}&select=id,chave_item,campo,de,para,por,em&order=em.desc,id.desc&limit=1000`).catch(() => []),
     config: { cnpj_loja: cfg.cnpj_loja, markup_padrao: cfg.markup, setores: cfg.setores },
     notas: notasRow.map((row, k) => {
       const nt = notas[k], d = docsPorNota.get(nt.chave)
