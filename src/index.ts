@@ -28,6 +28,7 @@ import { acaoMovel } from './gondolas'
 import { definirPin, FaltaErro, rotaFaltas } from './faltas'
 import { acaoVetAdmin, rotaVet, VetErro } from './veterinario'
 import { cfAcao, CfErro } from './conferenciaFisica'
+import { avAcao, AvErro } from './avaria'
 import { excluirNota, salvarNota } from './controleNotas'
 import { excluirPedido, salvarPedido, situacaoPedido } from './pedidosSalvos'
 import { excluirRecebimento, novoRecebimento, salvarConfigRecebimento, salvarContagemRecebimento, statusRecebimento, vincularItem } from './recebimento'
@@ -275,6 +276,10 @@ export default {
             : acao === 'excluir' ? await excluirRecebimento(db, b)
             : (() => { throw new DashError('Ação desconhecida.') })())
         } catch (e) { if (e instanceof DashError) throw new BadRequest(e.message); throw e }
+      }
+      if (req.method === 'POST' && url.pathname.startsWith('/api/dash/av/')) {
+        try { return json(await avAcao(new Supabase(env), url.pathname.slice('/api/dash/av/'.length), await body(req), auth.who ? String(auth.who) : null)) }
+        catch (e) { if (e instanceof AvErro) throw new BadRequest(e.message); throw e }
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/dash/cf/')) {
         try { return json(await cfAcao(new Supabase(env), url.pathname.slice('/api/dash/cf/'.length), await body(req), auth.who ? String(auth.who) : null)) }

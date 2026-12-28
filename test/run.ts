@@ -826,4 +826,19 @@ await test('conferência física: esperada pela linha do tempo, recontagem, fina
   }
 })
 
+await test('controle de avaria: devolução, produtos, regras das tabelas e exclusão em cascata', async () => {
+  const cfg = await one<{ n: string; m: string[] }>(`select count(*)::text as n, (select motivos from av_config) as m from av_config`)
+  assert.equal(cfg.n, '1'); assert.ok(cfg.m.includes('Avaria'))
+  const d = await one<{ id: number }>(`insert into av_devolucao (fornecedor, criado_por) values ('Distribuidora Exemplo', 'teste') returning id`)
+  await sb.exec(`insert into av_item (devolucao_id, descricao, quantidade, motivo, custo_unitario, origem, origem_ref) values (${d.id}, 'RACAO EXEMPLO 15KG', 2, 'Avaria', 50, 'recebimento', '1:00000000000000|A1')`)
+  await assert.rejects(sb.query(`insert into av_item (devolucao_id, descricao, quantidade, motivo) values (${d.id}, 'X', 0, 'Avaria')`), /check/)
+  await assert.rejects(sb.query(`insert into av_item (devolucao_id, descricao, quantidade, motivo, origem_ref) values (${d.id}, 'X', 1, 'Avaria', '1:00000000000000|A1')`), /unique|duplicate/)
+  await assert.rejects(sb.query(`update av_devolucao set status = 'perdida' where id = ${d.id}`), /check/)
+  await assert.rejects(sb.query(`update av_devolucao set resolucao = 'credito', valor_resolvido = -1 where id = ${d.id}`), /check/)
+  await sb.exec(`insert into av_historico (devolucao_id, acao, por) values (${d.id}, 'criada', 'teste')`)
+  await sb.exec(`delete from av_devolucao where id = ${d.id}`)
+  const resto = await one<{ i: string; h: string }>(`select (select count(*) from av_item where devolucao_id = ${d.id})::text as i, (select count(*) from av_historico where devolucao_id = ${d.id})::text as h`)
+  assert.deepEqual(resto, { i: '0', h: '0' })
+})
+
 console.log(`\n${passed} testes passaram.`)

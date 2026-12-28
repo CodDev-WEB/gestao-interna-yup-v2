@@ -24,6 +24,7 @@ import { VetErro, vetConfigAdmin, vetFichas, vetMedicos, vetReceita, vetReceitas
 import { prateleirasGondola, prateleirasMovel, prateleirasMovimento, prateleirasResumo } from './prateleiras'
 import { moveisLista } from './gondolas'
 import { SimplesErro, simplesNacional } from './simples'
+import { AvErro, avConfig, avDetalhe, avDoRecebimento, avEntradas, avLista } from './avaria'
 import { CfErro, cfBipe, cfDetalhe, cfLista, cfMovimentos, cfOpcoes, cfRelatorio } from './conferenciaFisica'
 
 export class DashError extends Error {}
@@ -574,6 +575,19 @@ export async function dash(path: string, q: URLSearchParams, db: Supabase): Prom
     }
 
     // Conferência física: só lê o espelho do ERP; grava apenas nas tabelas cf_* (ações em index.ts).
+    case 'av-lista': case 'av-devolucao': case 'av-entradas': case 'av-recebimento': case 'av-opcoes': {
+      try {
+        if (path === 'av-lista') return await avLista(db, q)
+        if (path === 'av-recebimento') return await avDoRecebimento(db)
+        if (path === 'av-opcoes') {
+          const [config, op] = await Promise.all([avConfig(db), cfOpcoes(db, hojeBelem())])
+          return { config, fornecedores: op.fornecedores }
+        }
+        const id = Number(q.get('id'))
+        if (!Number.isSafeInteger(id) || id <= 0) throw new DashError('"id" inválido.')
+        return path === 'av-devolucao' ? await avDetalhe(db, id) : await avEntradas(db, id)
+      } catch (e) { if (e instanceof AvErro) throw new DashError(e.message); throw e }
+    }
     case 'cf-bipe': case 'cf-opcoes': case 'cf-lista': case 'cf-conferencia': case 'cf-movimentos': case 'cf-relatorio': {
       try {
         if (path === 'cf-bipe') return await cfBipe(db, q.get('codigo') ?? '')

@@ -24,6 +24,7 @@ import Compras from './pages/Compras'
 import Pedido from './pages/Pedido'
 import Bonificacao from './pages/Bonificacao'
 import Recebimento from './pages/Recebimento'
+const Avaria = lazy(() => import('./pages/Avaria'))
 import { instalarOrdenacaoTabelas } from './ordenarTabelas'
 
 instalarOrdenacaoTabelas()
@@ -228,6 +229,7 @@ function App() {
           <Route path="/pedido" element={<Pedido />} />
           <Route path="/bonificacao" element={<Bonificacao />} />
           <Route path="/recebimento" element={<Recebimento />} />
+          <Route path="/avaria" element={<Avaria />} />
           <Route path="/conciliacao" element={<Conciliacao />} />
           <Route path="/qualidade" element={<Qualidade />} />
           <Route path="/vendedoras" element={<Vendedoras />} />

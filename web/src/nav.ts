@@ -1,5 +1,5 @@
 // Menu do sistema agrupado por assunto (usado no menu lateral, no celular e no título das páginas).
-import { Calculator, ClipboardList, PackageCheck, BadgeCheck, Gift, HandCoins, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Stethoscope, Store, Truck, Users } from 'lucide-react'
+import { PackageMinus, Calculator, ClipboardList, PackageCheck, BadgeCheck, Gift, HandCoins, Landmark, ScanBarcode, ChartColumn, History, CalendarClock, CalendarRange, ClipboardCheck, FileBarChart, IdCard, LayoutDashboard, Package, PackageX, RefreshCw, Shapes, ShieldAlert, ScanLine, ShoppingCart, Stethoscope, Store, Truck, Users } from 'lucide-react'
 
 export const SUBABAS_SETORES = [
   { to: '/setores', label: 'Comparativo', end: true },
@@ -38,6 +38,7 @@ export const GRUPOS: Grupo[] = [
     { to: '/fornecedores', label: 'Fornecedores', icon: Truck },
     { to: '/recebimento', label: 'Conferência de recebimento', icon: PackageCheck },
     { to: '/bonificacao', label: 'Auditoria de bonificação', icon: Gift },
+    { to: '/avaria', label: 'Controle de avaria', icon: PackageMinus },
     { to: '/conferencia-fisica', label: 'Conferência física', icon: ScanBarcode, filhos: SUBABAS_CF },
     { to: '/conciliacao', label: 'Conciliação', icon: ClipboardCheck },
     { to: '/log', label: 'Log de movimentações', icon: History },
