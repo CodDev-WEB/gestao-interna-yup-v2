@@ -6,6 +6,7 @@
 import { COR, MARGEM, carimbo, limpo, logoDataUrl, nomeArquivo } from './exportar'
 
 export type EmpresaForm = { empresa: string; fantasia: string; cnpj: string; endereco: string; email: string; telefone: string }
+export type FornecedorForm = { empresa: string; fantasia: string; cnpj: string; ie: string; endereco: string; telefone: string; email: string }
 export type ItemForm = { data: string; nota: string; idmercadoriavariacao: number | null; codigobarras: string | null; codigo_fornecedor?: string; descricao: string; quantidade: number; motivo: string; lote: string; validade: string | null; custo_unitario: number | null; registrado_por: string | null }
 export type DevolucaoForm = { id: number; fornecedor: string; estoquista: string; motorista: string; nf_devolucao: string; coletado_em: string | null; observacao: string }
 
@@ -16,7 +17,7 @@ const rgb = (c: readonly number[]) => [c[0], c[1], c[2]] as [number, number, num
 const nomeCurto = (s: string | null) => (s ?? '').split('@')[0].toUpperCase()
 
 /** comValores: inclui custo unitário e total (para o fornecedor conferir o crédito). */
-export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; devolucao: DevolucaoForm; itens: ItemForm[]; comValores: boolean }) {
+export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; fornecedor?: FornecedorForm | null; devolucao: DevolucaoForm; itens: ItemForm[]; comValores: boolean }) {
   const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logoDataUrl()])
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
   const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), util = W - 2 * MARGEM
@@ -24,29 +25,40 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm; devol
   const fonte = (estilo: 'normal' | 'bold', tam: number, c: readonly number[]) => { pdf.setFont('helvetica', estilo); pdf.setFontSize(tam); pdf.setTextColor(...rgb(c)) }
   const { empresa: e, devolucao: d } = o
 
-  // Cabeçalho: logo + marca à esquerda, dados da empresa à direita (como no formulário de papel).
+  // Cabeçalho: logo, os dados da loja (quem devolve) e, ao lado, no mesmo modelo, os do fornecedor (quem recebe).
   let y = 32
   const hLogo = 40, wLogo = logo ? hLogo * logo.w / logo.h : 0
   if (logo) pdf.addImage(logo.url, 'PNG', MARGEM, y, wLogo, hLogo)
-  const xDados = MARGEM + wLogo + 28
-  const pares: [string, string][] = ([['Empresa', e.empresa], ['Nome fantasia', e.fantasia], ['CNPJ', e.cnpj], ['Endereço', e.endereco], ['E-mail', e.email], ['Telefone', e.telefone]] as [string, string][]).filter(([, v]) => v)
-  let yy = y + 9
-  for (const [k, v] of pares) {
-    fonte('bold', 8.5, COR.cinza); pdf.text(`${k}:`, xDados, yy)
-    fonte('normal', 8.5, COR.tinta); pdf.text(limpo(v), xDados + 70, yy)
-    yy += 11
+  const xDados = MARGEM + wLogo + 22, reservaDir = 128, gapCab = 18
+  const colW = (W - MARGEM - reservaDir - xDados - gapCab) / 2, rot = 72
+  const f = o.fornecedor ?? { empresa: d.fornecedor, fantasia: '', cnpj: '', ie: '', endereco: '', telefone: '', email: '' }
+  const bloco = (x: number, titulo: string, pares: [string, string][]) => {
+    let yb = y + 8
+    fonte('bold', 7.5, COR.marca); pdf.text(titulo.toUpperCase(), x, yb); yb += 11
+    for (const [k, v] of pares.filter(([, v]) => v)) {
+      fonte('normal', 8.5, COR.tinta); const ls = pdf.splitTextToSize(limpo(v), colW - rot) as string[]
+      fonte('bold', 8.5, COR.cinza); pdf.text(`${k}:`, x, yb)
+      fonte('normal', 8.5, COR.tinta); pdf.text(ls, x + rot, yb)
+      yb += 10.5 * ls.length + 0.5
+    }
+    return yb
   }
+  const yLoja = bloco(xDados, 'Loja (remetente)', [['Empresa', e.empresa], ['Nome fantasia', e.fantasia], ['CNPJ', e.cnpj], ['Endereço', e.endereco], ['E-mail', e.email], ['Telefone', e.telefone]])
+  const xForn = xDados + colW + gapCab
+  pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.6)
+  const yForn = bloco(xForn, 'Fornecedor (destinatário)', [['Empresa', f.empresa || d.fornecedor], ['Nome fantasia', f.fantasia], ['CNPJ', f.cnpj], ['IE', f.ie], ['Endereço', f.endereco], ['E-mail', f.email], ['Telefone', f.telefone]])
+  const yy = Math.max(yLoja, yForn)
+  pdf.line(xForn - gapCab / 2, y, xForn - gapCab / 2, yy - 6)
   fonte('normal', 8, COR.cinza); pdf.text(`Gerado em ${gerado}`, W - MARGEM, y + 9, { align: 'right' })
   fonte('bold', 11, COR.tinta); pdf.text(`Devolução nº ${d.id}`, W - MARGEM, y + 24, { align: 'right' })
   y = Math.max(y + hLogo, yy) + 18
   fonte('bold', 17, COR.tinta); pdf.text('Formulário de devolução de mercadoria ao fornecedor', MARGEM, y); y += 15
   fonte('normal', 9, COR.cinza)
   const ctx = [
-    `Fornecedor: ${d.fornecedor}`,
     [d.nf_devolucao ? `NF de devolução: ${d.nf_devolucao}` : '', d.coletado_em ? `Coletado em ${new Date(d.coletado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem', dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean).join(' · '),
     d.observacao ? `Observação: ${d.observacao}` : '',
   ].filter(Boolean).flatMap(l => pdf.splitTextToSize(limpo(l), util) as string[])
-  pdf.text(ctx, MARGEM, y); y += ctx.length * 11.5 + 4
+  if (ctx.length) { pdf.text(ctx, MARGEM, y); y += ctx.length * 11.5 + 4 } else y -= 6
   pdf.setDrawColor(...rgb(COR.marca)); pdf.setLineWidth(1.4); pdf.line(MARGEM, y, MARGEM + 60, y)
   pdf.setDrawColor(...rgb(COR.linha)); pdf.setLineWidth(0.6); pdf.line(MARGEM + 60, y, W - MARGEM, y)
   y += 14

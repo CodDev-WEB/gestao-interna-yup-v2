@@ -106,6 +106,19 @@ function comXml(c: Record<string, unknown>, x: DestXml | null, prefereXml: boole
   }
   return { ...out, origem_xml: usou }
 }
+type EmitXml = { empresa: string; fantasia: string; cnpj: string; ie: string; endereco: string; telefone: string; email: string }
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+const enderecoTxt = (e: Record<string, string | null>) => {
+  const cep = (e.cep ?? '').replace(/\D/g, '')
+  return [[e.lgr, e.nro].filter(Boolean).join(', '), e.cpl, e.bairro, [e.mun, e.uf].filter(Boolean).join('/'), cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : cep].filter(Boolean).join(' - ')
+}
+/** Dados do fornecedor como EMITENTE da NF-e (razão social, fantasia, CNPJ, IE, endereço, telefone). */
+export function emitDoXml(dados: unknown): EmitXml | null {
+  const x = dados as { emit?: { cnpj?: string | null; nome?: string | null }; danfe?: { emit?: { fantasia?: string | null; ie?: string | null; end?: Record<string, string | null> } } } | null
+  if (!x?.emit?.cnpj && !x?.emit?.nome) return null
+  const e = x.danfe?.emit?.end ?? {}
+  return { empresa: x.emit.nome?.trim() ?? '', fantasia: x.danfe?.emit?.fantasia?.trim() ?? '', cnpj: x.emit.cnpj ? fmtCnpj(x.emit.cnpj) : '', ie: x.danfe?.emit?.ie?.trim() ?? '', endereco: enderecoTxt(e), telefone: e.fone ? fmtFone(e.fone) : '', email: '' }
+}
 async function ultimoDest(db: Supabase) {
   const [n] = await db.select<{ dados: unknown }>('rec_nota', 'select=dados&order=id.desc&limit=1').catch(() => [])
   return n ? destDoXml(n.dados) : null
@@ -176,15 +189,27 @@ export async function avDetalhe(db: Supabase, id: number) {
   const its0 = itens.map(normItem)
   const auds = [...new Set(its0.map(i => Number(i.origem_ref?.split(':')[0])).filter(n => n > 0))]
   const nums = [...new Set(its0.map(i => nNota(i.nota)).filter(n => /^\d+$/.test(n)))]
-  let xmlDest: DestXml | null = null
-  for (const filtro of [auds.length ? `auditoria_id=in.(${auds.join(',')})` : '', nums.length ? `numero=in.(${nums.map(n => `"${n}"`).join(',')})` : ''].filter(Boolean)) {
+  // Fornecedor: do mesmo XML (emitente), pelo CNPJ da devolução quando houver.
+  const dv = normDev(d)
+  const cnpjF = dv.cnpj_fornecedor.replace(/\D/g, '')
+  let xmlDest: DestXml | null = null, xmlEmit: EmitXml | null = null
+  const filtros = [
+    auds.length && cnpjF ? `auditoria_id=in.(${auds.join(',')})&emit_cnpj=eq.${cnpjF}` : '', nums.length && cnpjF ? `numero=in.(${nums.map(n => `"${n}"`).join(',')})&emit_cnpj=eq.${cnpjF}` : '',
+    auds.length ? `auditoria_id=in.(${auds.join(',')})` : '', nums.length ? `numero=in.(${nums.map(n => `"${n}"`).join(',')})` : '', cnpjF ? `emit_cnpj=eq.${cnpjF}` : '',
+  ].filter(Boolean)
+  for (const filtro of filtros) {
     const [n] = await db.select<{ dados: unknown }>('rec_nota', `select=dados&${filtro}&order=id.desc&limit=1`).catch(() => [])
-    xmlDest = n ? destDoXml(n.dados) : null
-    if (xmlDest) break
+    if (!n) continue
+    xmlDest ??= destDoXml(n.dados)
+    const em = emitDoXml(n.dados)
+    // Só vale o emitente se for o fornecedor desta devolução (CNPJ igual, ou devolução sem CNPJ e nome parecido).
+    if (em && !xmlEmit && (cnpjF ? em.cnpj.replace(/\D/g, '') === cnpjF : semAcento(em.empresa).includes(semAcento(dv.fornecedor).split(' ')[0] ?? ''))) xmlEmit = em
+    if (xmlDest && xmlEmit) break
   }
   const empresa = xmlDest ? comXml(config, xmlDest, true) : comXml(config, await ultimoDest(db), false)
+  const fornecedor_dados = xmlEmit ?? { empresa: dv.fornecedor, fantasia: '', cnpj: cnpjF ? fmtCnpj(cnpjF) : '', ie: '', endereco: '', telefone: '', email: '' }
   const its = itens.map(normItem).map(i => ({ ...i, valor: valorItem(i), recebimento_id: i.origem_ref ? Number(i.origem_ref.split(':')[0]) || null : null }))
-  return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config: empresa }
+  return { devolucao: { ...normDev(d), ...resumo(its) }, itens: its, historico, config: empresa, fornecedor_dados }
 }
 
 /** Entradas recentes de um produto (para escolher a NF e o custo), com o código do produto no fornecedor e se a nota

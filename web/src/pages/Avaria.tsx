@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowLeft, Ban, CheckCircle2, ClipboardList, FileDown, P
 import { api, useApi } from '../api'
 import { brl, data, dec, int } from '../format'
 import { bipe, useLeitorUsb } from '../leitorUsb'
-import { baixarFormularioDevolucao, type EmpresaForm } from '../formularioDevolucao'
+import { baixarFormularioDevolucao, type EmpresaForm, type FornecedorForm } from '../formularioDevolucao'
 import { Empty, ErrorState, Loading, Metric, PageHead, Tabs, useParam } from '../ui'
 
 type Status = 'aberta' | 'aguardando_coleta' | 'enviada' | 'resolvida' | 'cancelada'
@@ -25,7 +25,7 @@ type Item = {
 type Grupo = { nome: string; itens: number; unidades: number; valor: number }
 type Soma = { devolucoes: number; unidades: number; valor: number }
 type Lista = { rows: Dev[]; painel: { total: Soma; pendentes: Soma; resolvidas: Soma & { recuperado: number; perda: number }; aguardando_coleta: Soma; enviadas_sem_desfecho: Soma; mais_antiga_pendente_dias: number | null; por_fornecedor: Grupo[]; por_motivo: Grupo[]; por_produto: Grupo[] } }
-type Detalhe = { devolucao: Dev; itens: Item[]; historico: { id: number; acao: string; detalhe: string; por: string | null; em: string }[]; config: Config }
+type Detalhe = { devolucao: Dev; itens: Item[]; historico: { id: number; acao: string; detalhe: string; por: string | null; em: string }[]; config: Config; fornecedor_dados?: FornecedorForm | null }
 type Prod = { idmercadoriavariacao: number; descricao: string; codigobarras: string | null; estoque_atual: number | string | null }
 type Entrada = { iddocumento: number; numero: string | null; datahora: string; idfornecedor: number | null; fornecedor: string | null; qtd: number | null; custo: number | null; lote: string; validade: string | null; codigo_fornecedor: string; recebimento_id: number | null }
 type Pendente = { ref: string; auditoria_id: number; conferencia: string; idmercadoriavariacao: number | null; descricao: string; quantidade: number; nota: string; fornecedor: string | null; contado_por: string | null; contado_em: string; observacao: string }
@@ -409,7 +409,7 @@ function DetalheDev({ id, voltar }: { id: number; voltar: () => void }) {
 
   async function pdf() {
     setGerando(true)
-    try { await baixarFormularioDevolucao({ empresa: d!.config, devolucao: v, itens: d!.itens, comValores }) }
+    try { await baixarFormularioDevolucao({ empresa: d!.config, fornecedor: d!.fornecedor_dados, devolucao: v, itens: d!.itens, comValores }) }
     catch (e) { setMsg({ tipo: 'erro', txt: `Não foi possível gerar o PDF: ${erroTxt(e)}` }) } finally { setGerando(false) }
   }
   async function excluir() {
