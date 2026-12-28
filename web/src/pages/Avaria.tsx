@@ -537,7 +537,7 @@ function Coleta({ v, enviar }: { v: Dev; enviar: (c: Record<string, unknown>) =>
   return (
     <form className="av-form av-sub" onSubmit={e => { e.preventDefault(); enviar({ motorista, estoquista, nf_devolucao: nf, coletado_em: quando + ':00-03:00' }) }}>
       <div className="av-campo"><label htmlFor="col-mot">Motorista</label><input id="col-mot" className="input" value={motorista} onChange={e => setMotorista(e.target.value)} required maxLength={120} /></div>
-      <div className="av-campo"><label htmlFor="col-est">Estoquista (entregou)</label><input id="col-est" className="input" value={estoquista} onChange={e => setEstoquista(e.target.value)} required maxLength={120} /></div>
+      <div className="av-campo"><label htmlFor="col-est">Estoquista</label><input id="col-est" className="input" value={estoquista} onChange={e => setEstoquista(e.target.value)} required maxLength={120} /></div>
       <div className="av-campo"><label htmlFor="col-nf">NF de devolução (se emitida)</label><input id="col-nf" className="input" value={nf} onChange={e => setNf(e.target.value)} maxLength={60} /></div>
       <div className="av-campo"><label htmlFor="col-qd">Data e hora da coleta</label><input id="col-qd" type="datetime-local" className="input" value={quando} onChange={e => setQuando(e.target.value)} required /></div>
       <div className="av-acoes av-largo"><button type="submit" className="btn"><Truck size={16} aria-hidden />Confirmar coleta</button></div>

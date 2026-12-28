@@ -133,7 +133,7 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Resp
   // Assinaturas: quem entregou, quem levou e quem recebeu no fornecedor.
   if (y + 30 > H - rodape) { pdf.addPage(); y = topoPaginas + 50 }
   const gap = 24, wa = (util - 2 * gap) / 3
-  const ass: [string, string][] = [['Estoquista (entregou)', d.estoquista], ['Motorista (levou)', d.motorista], ['Recebido pelo fornecedor', '']]
+  const ass: [string, string][] = [['Estoquista', d.estoquista], ['Motorista', d.motorista], ['Recebido pelo fornecedor', '']]
   ass.forEach(([rot, nome], k) => {
     const x = ML + k * (wa + gap)
     if (nome) { fonte('normal', 9, COR.tinta); pdf.text(limpo(nome), x, y - 5) }
@@ -164,10 +164,11 @@ export async function baixarFormularioDevolucao(o: { empresa: EmpresaForm & Resp
     if (d.forma_credito === chave) { pdf.setLineWidth(1.2); pdf.line(x + 2, yt - 6, x + 8, yt); pdf.line(x + 8, yt - 6, x + 2, yt) }
     fonte('bold', 9, COR.tinta); pdf.text(rot, x + 16, yt)
     const xl = x + 16 + 62
-    fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`Responsável: ${setor}${nome ? ` · ${nome}` : ''}`), xl, yt - 1)
-    // Linha de assinatura do responsável, logo abaixo.
+    fonte('normal', 7.5, COR.cinza); pdf.text(limpo(`Responsável: ${setor}`), xl, yt - 1)
+    // Linha de assinatura com o nome da responsável pela avaria embaixo.
     pdf.setDrawColor(...rgb(COR.tinta)); pdf.setLineWidth(0.6); pdf.line(xl, yt + 14, x + wo, yt + 14)
-    fonte('normal', 7, COR.cinza); pdf.text('data e assinatura', xl, yt + 22)
+    fonte('bold', 7.5, COR.tinta); pdf.text(limpo(nome || '________________________'), xl, yt + 23)
+    fonte('normal', 7, COR.cinza); pdf.text(limpo(`${setor} · responsável pela avaria · data e assinatura`), x + wo, yt + 23, { align: 'right' })
   })
 
   const total = pdf.getNumberOfPages()
