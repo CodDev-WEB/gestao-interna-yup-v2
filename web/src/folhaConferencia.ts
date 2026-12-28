@@ -27,7 +27,7 @@ export async function baixarFolhaConferencia(o: { id: number; titulo: string; no
   const lancadas = o.notas.filter(n => n.lancada).length
   const misto = lancadas > 0 && lancadas < o.notas.length
   const regra = lancadas === o.notas.length
-    ? 'Nota já lançada no ERP: em "Físico na loja", conte tudo o que há na loja, inclusive o que chegou e as avariadas (elas só saem do sistema pela nota de devolução).'
+    ? 'Nota já lançada no ERP: em "Físico na loja", conte tudo o que há na loja, inclusive o que chegou, SEM as avariadas (o ajuste no ERP retira a avaria).'
     : lancadas === 0
       ? 'Nota ainda não lançada no ERP: em "Físico na loja", conte o que há na loja SEM a mercadoria que acabou de chegar.'
       : 'Há nota lançada e nota não lançada: veja em cada produto se conta com ou sem a mercadoria nova.'
