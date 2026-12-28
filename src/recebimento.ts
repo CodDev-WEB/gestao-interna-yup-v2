@@ -755,9 +755,11 @@ export async function detalheRecebimento(db: Supabase, qs: URLSearchParams) {
       if (fis !== null && sisM !== null) {
         const chegou = (rec ?? item.qtd_total) - ava
         item.dif_estoque = r4(depoisDoLanc ? (fis - chegou) - (sisM - item.qtd_lancada) : fis - sisM)
-        item.ajuste = r4(depoisDoLanc ? fis - sisM : (fis + chegou) - (sisM + item.qtd_total))
+        // Conciliação: loja (físico, mais o que chegou se a nota ainda não entrou) × sistema (com a nota) menos o avariado,
+        // que sai do sistema pela devolução ao fornecedor (Controle de avaria), não por ajuste. O ajuste no ERP é só o resto.
         item.esperado_depois = r4(depoisDoLanc ? fis : fis + chegou)
-        item.sistema_depois = r4(depoisDoLanc ? sisM : sisM + item.qtd_total)
+        item.sistema_depois = r4((depoisDoLanc ? sisM : sisM + item.qtd_total) - ava)
+        item.ajuste = r4(item.esperado_depois - item.sistema_depois)
         item.valor_dif_estoque = r2(item.dif_estoque * (item.novo_custo_medio ?? item.custo_medio ?? item.custo_correto))
         if (Math.abs(item.dif_estoque) > 0.001) add({ nivel: 'erro', codigo: 'divergencia_estoque', texto: (depoisDoLanc ? `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })} havia ${q(fis)} un. na loja (${q(chegou)} desta entrega + ${q(fis - chegou)} de antes) e o sistema tinha ${q(sisM)} (${q(item.qtd_lancada)} desta nota + ${q(sisM - item.qtd_lancada)} de antes).` : `${nome}: na contagem de ${new Date(c.contado_em).toLocaleString('pt-BR', { timeZone: 'America/Belem' })}, sem a mercadoria nova, havia ${q(fis)} un. na loja e o sistema tinha ${q(sisM)}.`) + ` ${item.dif_estoque < 0 ? 'Faltam' : 'Sobram'} ${q(Math.abs(item.dif_estoque))} un. (${fmt(Math.abs(item.valor_dif_estoque))}).`, impacto: Math.abs(item.valor_dif_estoque), acao: item.dif_estoque < 0 ? 'Procure em outros locais (depósito, vitrine, cadastro B.O). Não achando, faça o ajuste de saída no ERP com o motivo e veja no Log de movimentações quem lançou as últimas saídas.' : 'Procure venda lançada em outro cadastro ou entrada não lançada. Confirmado, faça o ajuste de entrada no ERP.' })
       }
